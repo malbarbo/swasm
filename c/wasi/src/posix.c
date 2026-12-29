@@ -1234,6 +1234,12 @@ readlinkat_dup(os_file_handle handle, const char *path, size_t *p_len,
     if (error != __WASI_ESUCCESS) {
         stat.st_size = 0;
     }
+    else if (stat.st_filetype != __WASI_FILETYPE_SYMBOLIC_LINK) {
+        /* what the system says of it, without another call */
+        *p_len = 0;
+        *out_buf = NULL;
+        return __WASI_EINVAL;
+    }
 
     /*
      * Some magic symlinks report `st_size` as zero. In that case, take
