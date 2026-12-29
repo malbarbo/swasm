@@ -20,9 +20,11 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from dataclasses import dataclass
 from pathlib import Path
+from typing import BinaryIO
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT))
@@ -82,14 +84,6 @@ class Finding:
     place: str
 
 
-def execute(command: list[str], log: Path) -> None:
-    with log.open("a") as output:
-        print("$", *command, file=output, flush=True)
-        status = subprocess.run(command, stdout=output, stderr=output, check=False)
-    if status.returncode != 0:
-        raise SystemExit(f"{command[0]} failed, see {log}")
-
-
 def build(interpreter: str, jobs: int) -> Path:
     directory = OUT / interpreter / "build"
     directory.mkdir(parents=True, exist_ok=True)
@@ -102,12 +96,12 @@ def build(interpreter: str, jobs: int) -> Path:
     target = OUT / "reference"
     manifest = str(ROOT / "tests/fuzz/reference/Cargo.toml")
     reference = ["cargo", "build", "--locked", "--release", "--target-dir"]
-    execute([*reference, str(target), "--manifest-path", manifest], log)
+    spec.execute([*reference, str(target), "--manifest-path", manifest], ROOT, log)
     configure = ["cmake", "-S", str(ROOT / "tests/fuzz"), "-B", str(directory)]
     configure += [f"-DFUZZ_REFERENCE={target / 'release/libreference.a'}"]
     configure += [f"-DCMAKE_C_COMPILER={compiler}", f"-DFUZZ_CLASSIC={classic}"]
-    execute(configure, log)
-    execute(["cmake", "--build", str(directory), "-j", str(jobs)], log)
+    spec.execute(configure, ROOT, log)
+    spec.execute(["cmake", "--build", str(directory), "-j", str(jobs)], ROOT, log)
     return directory / "fuzz_loader"
 
 
@@ -214,19 +208,28 @@ def finding_of(log: str) -> Finding | None:
     return Finding(what, places[0] if places else "no place in c/")
 
 
+def run_fuzzer(
+    fuzzer: Path, arguments: list[str], output: BinaryIO, cwd: Path = ROOT
+) -> int:
+    """Runs it with the limits of each input. Returns its status."""
+    limits = [f"-timeout={INPUT_SECONDS}", f"-rss_limit_mb={PROCESS_MEGABYTES}"]
+    return subprocess.run(
+        [str(fuzzer), *limits, *arguments],
+        env={**os.environ, **SANITIZERS},
+        stdout=output,
+        stderr=output,
+        cwd=cwd,
+        check=False,
+    ).returncode
+
+
 def run_input(fuzzer: Path, path: Path) -> tuple[Finding | None, str]:
     """What an input does in a process of its own, and its log."""
-    command = [str(fuzzer), f"-timeout={INPUT_SECONDS}"]
-    command += [f"-rss_limit_mb={PROCESS_MEGABYTES}", str(path)]
-    done = subprocess.run(
-        command,
-        env={**os.environ, **SANITIZERS},
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        check=False,
-    )
-    log = done.stdout.decode(errors="replace")
-    if done.returncode == 0:
+    with tempfile.TemporaryFile() as output:
+        status = run_fuzzer(fuzzer, [str(path)], output)
+        output.seek(0)
+        log = output.read().decode(errors="replace")
+    if status == 0:
         return None, log
     return finding_of(log) or Finding("an unknown failure", ""), log
 
@@ -234,15 +237,10 @@ def run_input(fuzzer: Path, path: Path) -> tuple[Finding | None, str]:
 def make_small(fuzzer: Path, path: Path, finding: Finding, directory: Path) -> Path:
     """A smaller input with the same finding, or the same input."""
     small = directory / "small"
-    command = [str(fuzzer), "-minimize_crash=1", f"-timeout={INPUT_SECONDS}"]
-    command += [f"-max_total_time={SMALL_SECONDS}", f"-exact_artifact_path={small}"]
-    subprocess.run(
-        [*command, str(path)],
-        env={**os.environ, **SANITIZERS},
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        check=False,
-    )
+    arguments = ["-minimize_crash=1", f"-max_total_time={SMALL_SECONDS}"]
+    arguments += [f"-exact_artifact_path={small}", str(path)]
+    with (directory / "small.log").open("wb") as output:
+        run_fuzzer(fuzzer, arguments, output)
     # It keeps any failure, which can be another finding
     if small.exists() and run_input(fuzzer, small)[0] == finding:
         return small
@@ -272,20 +270,12 @@ def fuzz(interpreter: str, seconds: int, jobs: int, seeds: Path) -> int:
     inputs.mkdir(parents=True)
     # libFuzzer cuts the longer ones
     longest = max(path.stat().st_size for path in seeds.iterdir())
-    command = [str(fuzzer), f"-fork={jobs}", f"-max_total_time={seconds}"]
-    command += ["-ignore_crashes=1", "-ignore_ooms=1", "-ignore_timeouts=1"]
-    command += [f"-timeout={INPUT_SECONDS}", f"-rss_limit_mb={PROCESS_MEGABYTES}"]
-    command += [f"-max_len={longest}", f"-artifact_prefix={inputs}/"]
+    arguments = [f"-fork={jobs}", f"-max_total_time={seconds}"]
+    arguments += ["-ignore_crashes=1", "-ignore_ooms=1", "-ignore_timeouts=1"]
+    arguments += [f"-max_len={longest}", f"-artifact_prefix={inputs}/"]
     log = findings / "fuzz.log"
     with log.open("wb") as output:
-        subprocess.run(
-            [*command, str(corpus), str(seeds)],
-            env={**os.environ, **SANITIZERS},
-            stdout=output,
-            stderr=output,
-            cwd=findings,
-            check=False,
-        )
+        run_fuzzer(fuzzer, [*arguments, str(corpus), str(seeds)], output, findings)
     progress = re.findall(
         r"^#\d+: cov: .*", log.read_text(errors="replace"), re.MULTILINE
     )
@@ -322,7 +312,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
-    parser.add_argument("interpreters", nargs="*", choices=[*INTERPRETERS, []])
+    parser.add_argument("interpreters", nargs="*", choices=INTERPRETERS)
     parser.add_argument("--seconds", type=int, default=60, help="of each interpreter")
     parser.add_argument("-j", "--jobs", type=int, default=os.cpu_count() or 1)
     parser.add_argument("--case", type=Path, help="run only this file")

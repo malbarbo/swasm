@@ -89,17 +89,16 @@ fn validate(module: &[u8], classic: bool) -> (Verdict, String) {
     }
 }
 
+/// The cause of a name, if it has a 0.
+fn zero_in_name(name: &str) -> u32 {
+    if name.contains('\0') { ZERO_IN_NAME } else { 0 }
+}
+
 /// What a valid module has that the loader may refuse.
 fn causes(module: &[u8]) -> wasmparser::Result<u32> {
     let mut causes = 0;
     let mut most_params = 0;
     let mut exports_memory = false;
-    let mut name = |name: &str| {
-        if name.contains('\0') {
-            causes |= ZERO_IN_NAME;
-        }
-    };
-    let mut others = 0;
     for payload in Parser::new(0).parse_all(module) {
         match payload? {
             Payload::TypeSection(types) => {
@@ -112,10 +111,9 @@ fn causes(module: &[u8]) -> wasmparser::Result<u32> {
             Payload::ImportSection(imports) => {
                 for import in imports.into_imports() {
                     let import = import?;
-                    name(import.module);
-                    name(import.name);
+                    causes |= zero_in_name(import.module) | zero_in_name(import.name);
                     let spectest = import.module == "spectest";
-                    others |= match import.ty {
+                    causes |= match import.ty {
                         TypeRef::Table(table) => {
                             (if spectest { SPECTEST } else { 0 })
                                 | (if table.element_type.is_nullable() {
@@ -129,14 +127,14 @@ fn causes(module: &[u8]) -> wasmparser::Result<u32> {
                         _ => 0,
                     };
                     if ["wasi_unstable", "wasi_snapshot_preview1"].contains(&import.module) {
-                        others |= WASI;
+                        causes |= WASI;
                     }
                 }
             }
             Payload::ExportSection(exports) => {
                 for export in exports {
                     let export = export?;
-                    name(export.name);
+                    causes |= zero_in_name(export.name);
                     exports_memory |=
                         export.kind == ExternalKind::Memory && export.name == "memory";
                 }
@@ -149,16 +147,15 @@ fn causes(module: &[u8]) -> wasmparser::Result<u32> {
                 // A value takes up to 2 cells, and an instruction leaves one or takes a
                 // constant.
                 if 2 * (locals + body.range().len() as u64) > MAX_CELLS {
-                    others |= LARGE_FUNC;
+                    causes |= LARGE_FUNC;
                 }
             }
             Payload::CustomSection(custom) => {
-                name(custom.name());
+                causes |= zero_in_name(custom.name());
             }
             _ => {}
         }
     }
-    causes |= others;
     if causes & WASI != 0 && !exports_memory {
         causes |= WASI_WITHOUT_MEMORY;
     }

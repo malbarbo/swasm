@@ -234,7 +234,10 @@ compare_with_reference(const uint8 *bytes, size_t size, const char *error)
 int
 LLVMFuzzerTestOneInput(const uint8_t *input, size_t size)
 {
-    LoadError error, lazy_error;
+    LoadError error;
+#if WASM_ENABLE_LAZY_TRANSLATION != 0
+    LoadError lazy_error;
+#endif
 
     /* With no module there is no block for the copy */
     if (size < 2)
@@ -255,8 +258,6 @@ LLVMFuzzerTestOneInput(const uint8_t *input, size_t size)
     if ((error[0] == '\0') != (lazy_error[0] == '\0'))
         different("the lazy translation answers another thing", error,
                   lazy_error);
-#else
-    (void)lazy_error;
 #endif
     compare_with_reference(input + 1, size - 1, error);
     return 0;
