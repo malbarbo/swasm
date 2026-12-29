@@ -515,9 +515,10 @@ INSTANTIATE_TEST_SUITE_P(
     CountPastTheEnd, LoaderChecksTest,
     testing::Values(
         many_in_section("types", 0x01), many_in_section("imports", 0x02),
-        many_in_section("tables", 0x04), many_in_section("globals", 0x06),
-        many_in_section("exports", 0x07), many_in_section("segments", 0x09),
-        many_in_section("data", 0x0b), many_in_section("tags", 0x0d),
+        many_in_section("tables", 0x04), many_in_section("memories", 0x05),
+        many_in_section("globals", 0x06), many_in_section("exports", 0x07),
+        many_in_section("segments", 0x09), many_in_section("data", 0x0b),
+        many_in_section("tags", 0x0d),
         LoadCase{ "functions",
                   module_of_sections({ joined({ 0x03 }, too_many),
                                        joined({ 0x0a }, too_many) }),

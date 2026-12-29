@@ -4755,6 +4755,7 @@ load_memory_section(const uint8 *buf, const uint8 *buf_end, WASMModule *module,
     WASMMemory *memory;
 
     read_leb_uint32(p, p_end, memory_count);
+    CHECK_COUNT(p, p_end, memory_count);
 
 #if WASM_ENABLE_MULTI_MEMORY == 0
     /* a total of one memory is allowed */
