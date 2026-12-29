@@ -120,9 +120,14 @@ const LOOP: &str = r#"(module $forever
         (drop (call $write (i32.const 1) (i32.const 0) (i32.const 1) (i32.const 16)))
         (loop $l (if (call $stop) (then unreachable)) (br $l))))"#;
 
+/// An end of a pipe, as the stdio of the options.
+fn file(end: impl Into<OwnedFd>) -> File {
+    File::from(end.into())
+}
+
 /// The reader of a pipe, and the options of a WASI that writes to it.
 fn with_stdout_to_a_pipe() -> (io::PipeReader, Options) {
     let (reader, writer) = io::pipe().unwrap();
-    let options = with_wasi(|wasi| wasi.stdout = File::from(OwnedFd::from(writer)));
+    let options = with_wasi(|wasi| wasi.stdout = file(writer));
     (reader, options)
 }

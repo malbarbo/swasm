@@ -1,13 +1,14 @@
 //! A module that calls the functions of WASI with what a test gives, and the
 //! directory that it sees.
 
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use swasm::{Dir, HostFunction, Options, Session};
+use swasm::{Dir, Export, HostFunction, Options, Session};
 
-use crate::{instantiate, with_wasi};
+use crate::{exports, with_wasi};
 
 /// An error of WASI, by its number.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -143,7 +144,8 @@ pub enum Wait {
 /// What it gets: the place in the list of what it waited for, and the error.
 pub type Event = (u64, Errno);
 
-pub struct Guest(Session<Call>);
+/// The session, and the `run` of the module of each function that was called.
+pub struct Guest(Session<Call>, HashMap<&'static str, Export>);
 
 impl Guest {
     pub fn new(options: Options) -> Guest {
@@ -168,7 +170,7 @@ impl Guest {
         };
         let mut session = Session::with_host(call, options, functions).unwrap();
         session.start();
-        Guest(session)
+        Guest(session, HashMap::new())
     }
 
     /// One that sees `dir`.
@@ -182,16 +184,18 @@ impl Guest {
     }
 
     pub fn call(&mut self, name: &str, args: &[i64]) -> Result<(), Errno> {
-        let (_, types) = FUNCTIONS.iter().find(|(other, _)| *other == name).unwrap();
+        let &(name, types) = FUNCTIONS.iter().find(|(other, _)| *other == name).unwrap();
         assert_eq!(types.len(), args.len(), "{name}");
         {
             let mut call = self.0.state_mut();
             call.args = args.to_vec();
             call.result = None;
         }
-        let instance = instantiate(&mut self.0, &module(name, types)).unwrap();
-        let run = self.0.export(instance, "run").unwrap();
-        self.0.call(&run).unwrap();
+        let run = self.1.entry(name).or_insert_with(|| {
+            let [run] = exports(&mut self.0, &module(name, types), ["run"]);
+            run
+        });
+        self.0.call(run).unwrap();
         let result = self.0.state_mut().result;
         match result.unwrap() {
             0 => Ok(()),

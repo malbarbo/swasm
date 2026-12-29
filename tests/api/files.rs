@@ -3,7 +3,6 @@
 
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
-use std::os::fd::OwnedFd;
 use std::path::Path;
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
@@ -12,7 +11,7 @@ use crate::guest::{
     APPEND, CREATE, DIR, DIRECTORY, EBADF, EEXIST, EINVAL, EISDIR, ENOENT, ENOTCAPABLE, ENOTDIR,
     ENOTEMPTY, EPIPE, EXCLUSIVE, Errno, Guest, Kind, SYNC, TRUNCATE, Temporary, Wait,
 };
-use crate::{run, with, with_wasi};
+use crate::{file, run, with, with_wasi};
 
 const START: i64 = 0;
 const PLACE: i64 = 1;
@@ -571,8 +570,8 @@ fn the_stdio_can_be_pipes() {
     let (stdin, mut to_stdin) = io::pipe().unwrap();
     let (mut from_stdout, stdout) = io::pipe().unwrap();
     let mut guest = Guest::new(with_wasi(|wasi| {
-        wasi.stdin = File::from(OwnedFd::from(stdin));
-        wasi.stdout = File::from(OwnedFd::from(stdout));
+        wasi.stdin = file(stdin);
+        wasi.stdout = file(stdout);
     }));
     // A read gives what is there, and does not wait to fill the buffers.
     to_stdin.write_all(b"abc").unwrap();
@@ -649,7 +648,7 @@ mod unix {
     fn a_poll_waits_for_a_pipe() {
         let (stdin, mut to_stdin) = io::pipe().unwrap();
         let mut guest = Guest::new(with_wasi(|wasi| {
-            wasi.stdin = File::from(OwnedFd::from(stdin));
+            wasi.stdin = file(stdin);
         }));
         let waits = [Wait::Read(0), Wait::Time(20_000_000)];
         assert_eq!(guest.poll(&waits), Ok(vec![(1, Errno(0))]));
