@@ -17107,8 +17107,7 @@ re_scan:
                             }
                         }
                         else if (opcode1 == WASM_OP_ARRAY_NEW_ELEM) {
-                            WASMTableSeg *table_seg =
-                                module->table_segments + u32;
+                            WASMTableSeg *table_seg;
 
                             /* offset of element segment */
                             POP_I32();
@@ -17118,6 +17117,7 @@ re_scan:
                                               "unknown element segment");
                                 goto fail;
                             }
+                            table_seg = module->table_segments + u32;
                             if (!wasm_reftype_is_subtype_of(
                                     table_seg->elem_type,
                                     table_seg->elem_ref_type, elem_type,
