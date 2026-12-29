@@ -120,6 +120,10 @@ check_buf1(const uint8 *buf, const uint8 *buf_end, uint32 length,
         }                                                                   \
     } while (0)
 
+/* Each element of a vector takes a byte or more. Checked before the room for
+   the elements is allocated, or a few bytes would ask for all the memory. */
+#define CHECK_COUNT(buf, buf_end, count) CHECK_BUF(buf, buf_end, count)
+
 #define skip_leb(p) while (*p++ & 0x80)
 #define skip_leb_int64(p, p_end) skip_leb(p)
 #define skip_leb_uint32(p, p_end) skip_leb(p)
@@ -2582,6 +2586,7 @@ load_types(const uint8 *buf, const uint8 *buf_end, WASMModule *module,
 #endif
 
     read_leb_uint32(p, p_end, type_count);
+    CHECK_COUNT(p, p_end, type_count);
 
     if (type_count) {
         module->type_count = type_count;
@@ -4001,6 +4006,7 @@ load_import_section(const uint8 *buf, const uint8 *buf_end, WASMModule *module,
     uint8 u8, kind, global_type;
 
     read_leb_uint32(p, p_end, import_count);
+    CHECK_COUNT(p, p_end, import_count);
 
     if (import_count) {
         module->import_count = import_count;
@@ -4361,6 +4367,8 @@ load_function_section(const uint8 *buf, const uint8 *buf_end,
         return false;
     }
 
+    CHECK_COUNT(p, p_end, func_count);
+
     if (is_indices_overflow(module->import_function_count, func_count,
                             error_buf, error_buf_size))
         return false;
@@ -4429,6 +4437,14 @@ load_function_section(const uint8 *buf, const uint8 *buf_end,
                 if (need_ref_type_map)
                     ref_type_map_count += sub_local_count;
 #endif
+            }
+
+            /* Each local takes a cell or more. Checked before the room for them
+               is allocated, as their count is not bound by the bytes. */
+            if (local_count > UINT16_MAX) {
+                set_error_buf(error_buf, error_buf_size,
+                              "local count too large");
+                return false;
             }
 
             /* Code size in code entry can't be smaller than size of vec(locals)
@@ -4626,6 +4642,7 @@ load_table_section(const uint8 *buf, const uint8 *buf_end, WASMModule *module,
     WASMTable *table;
 
     read_leb_uint32(p, p_end, table_count);
+    CHECK_COUNT(p, p_end, table_count);
     if (module->import_table_count + table_count > 1) {
 #if WASM_ENABLE_REF_TYPES == 0 && WASM_ENABLE_GC == 0
         /* a total of one table is allowed */
@@ -4772,6 +4789,7 @@ load_global_section(const uint8 *buf, const uint8 *buf_end, WASMModule *module,
 #endif
 
     read_leb_uint32(p, p_end, global_count);
+    CHECK_COUNT(p, p_end, global_count);
     if (is_indices_overflow(module->import_global_count, global_count,
                             error_buf, error_buf_size))
         return false;
@@ -4939,6 +4957,7 @@ load_export_section(const uint8 *buf, const uint8 *buf_end, WASMModule *module,
     WASMExport *export;
 
     read_leb_uint32(p, p_end, export_count);
+    CHECK_COUNT(p, p_end, export_count);
 
     if (export_count) {
         module->export_count = export_count;
@@ -5221,6 +5240,7 @@ load_func_index_vec(const uint8 **p_buf, const uint8 *buf_end,
     uint64 total_size;
 
     read_leb_uint32(p, p_end, function_count);
+    CHECK_COUNT(p, p_end, function_count);
     table_segment->value_count = function_count;
     total_size = sizeof(InitializerExpression) * (uint64)function_count;
     if (total_size > 0
@@ -5262,6 +5282,7 @@ load_init_expr_vec(const uint8 **p_buf, const uint8 *buf_end,
     uint64 total_size;
 
     read_leb_uint32(p, p_end, ref_count);
+    CHECK_COUNT(p, p_end, ref_count);
     table_segment->value_count = ref_count;
     total_size = sizeof(InitializerExpression) * (uint64)ref_count;
     if (total_size > 0
@@ -5312,6 +5333,7 @@ load_table_segment_section(const uint8 *buf, const uint8 *buf_end,
     WASMTableSeg *table_segment;
 
     read_leb_uint32(p, p_end, table_segment_count);
+    CHECK_COUNT(p, p_end, table_segment_count);
 
     if (table_segment_count) {
         module->table_seg_count = table_segment_count;
@@ -5560,6 +5582,7 @@ load_data_segment_section(const uint8 *buf, const uint8 *buf_end,
 #endif
 
     read_leb_uint32(p, p_end, data_seg_count);
+    CHECK_COUNT(p, p_end, data_seg_count);
 
 #if WASM_ENABLE_BULK_MEMORY != 0
     if (!check_data_count_consistency(has_datacount_section,
@@ -5724,6 +5747,7 @@ load_tag_section(const uint8 *buf, const uint8 *buf_end, const uint8 *buf_code,
 
     /* get tag count */
     read_leb_uint32(p, p_end, section_tag_count);
+    CHECK_COUNT(p, p_end, section_tag_count);
     if (is_indices_overflow(module->import_tag_count, section_tag_count,
                             error_buf, error_buf_size))
         return false;
@@ -5885,8 +5909,7 @@ load_stringref_section(const uint8 *buf, const uint8 *buf_end,
         goto fail;
     }
 
-    /* each literal takes at least the byte of its length */
-    CHECK_BUF(p, p_end, immediate_count);
+    CHECK_COUNT(p, p_end, immediate_count);
 
     if (immediate_count > 0) {
         total_size = sizeof(char *) * (uint64)immediate_count;

@@ -481,6 +481,71 @@ INSTANTIATE_TEST_SUITE_P(SegmentOffset, LoaderLeaksTest,
                              "unexpected end of section or function" }),
                          case_name);
 
+/* 16 Mi elements, for which the runtime has no memory, in a few bytes */
+static const Bytes too_many = { 0x80, 0x80, 0x80, 0x08 };
+
+/* A module with the sections, each with its id and then its contents */
+static Bytes
+module_of_sections(const std::vector<Bytes> &sections)
+{
+    Bytes m = { 0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00 };
+
+    for (const Bytes &section : sections)
+        append_section(m, section[0],
+                       Bytes(section.begin() + 1, section.end()));
+    return m;
+}
+
+static Bytes
+joined(Bytes bytes, const Bytes &others)
+{
+    append(bytes, others);
+    return bytes;
+}
+
+static LoadCase
+many_in_section(const char *name, uint8_t id)
+{
+    return { name, module_of_sections({ joined({ id }, too_many) }),
+             "unexpected end of section or function" };
+}
+
+/* A count is checked before the room for its elements is allocated */
+INSTANTIATE_TEST_SUITE_P(
+    CountPastTheEnd, LoaderChecksTest,
+    testing::Values(
+        many_in_section("types", 0x01), many_in_section("imports", 0x02),
+        many_in_section("tables", 0x04), many_in_section("globals", 0x06),
+        many_in_section("exports", 0x07), many_in_section("segments", 0x09),
+        many_in_section("data", 0x0b), many_in_section("tags", 0x0d),
+        LoadCase{ "functions",
+                  module_of_sections({ joined({ 0x03 }, too_many),
+                                       joined({ 0x0a }, too_many) }),
+                  "unexpected end of section or function" },
+        LoadCase{ "indexes_of_a_segment",
+                  module_of_sections({ joined({ 0x09, 0x01, 0x01, 0x00 },
+                                              too_many) }),
+                  "unexpected end of section or function" },
+        LoadCase{ "expressions_of_a_segment",
+                  module_of_sections({ joined({ 0x09, 0x01, 0x05, 0x70 },
+                                              too_many) }),
+                  "unexpected end of section or function" }),
+    case_name);
+
+/* 16 Mi locals, of i32 */
+INSTANTIATE_TEST_SUITE_P(
+    LocalCount, LoaderChecksTest,
+    testing::Values(LoadCase{
+        "too_large",
+        module_of_sections(
+            { { 0x01, 0x01, 0x60, 0x00, 0x00 },
+              { 0x03, 0x01, 0x00 },
+              joined({ 0x0a, 0x01 },
+                     code_entry(joined(joined({ 0x01 }, too_many), { 0x7f }),
+                                {})) }),
+        "local count too large" }),
+    case_name);
+
 /* A segment copied to the address 0 of a memory of 4 GiB: the bytes from there
    to the end of the memory do not fit in 32 bits */
 class FourGiBTest : public testing::TestWithParam<bool>
