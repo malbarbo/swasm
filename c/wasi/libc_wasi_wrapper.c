@@ -49,6 +49,10 @@ typedef struct iovec_app {
     uint32 buf_len;
 } iovec_app_t;
 
+/* A function that a module calls takes as uint32 an argument with fewer bits in
+   WASI. A module gives 32 bits of any value, and clang takes an argument of 8
+   or 16 bits for one that the caller has cut. */
+
 typedef struct WASIContext *wasi_ctx_t;
 
 wasi_ctx_t
@@ -538,7 +542,7 @@ wasi_fd_renumber(wasm_exec_env_t exec_env, wasi_fd_t from, wasi_fd_t to)
 
 static wasi_errno_t
 wasi_fd_seek(wasm_exec_env_t exec_env, wasi_fd_t fd, wasi_filedelta_t offset,
-             wasi_whence_t whence, wasi_filesize_t *newoffset)
+             uint32 whence, wasi_filesize_t *newoffset)
 {
     wasm_module_inst_t module_inst = get_module_inst(exec_env);
     wasi_ctx_t wasi_ctx = get_wasi_ctx(module_inst);
@@ -595,8 +599,7 @@ wasi_fd_fdstat_get(wasm_exec_env_t exec_env, wasi_fd_t fd,
 }
 
 static wasi_errno_t
-wasi_fd_fdstat_set_flags(wasm_exec_env_t exec_env, wasi_fd_t fd,
-                         wasi_fdflags_t flags)
+wasi_fd_fdstat_set_flags(wasm_exec_env_t exec_env, wasi_fd_t fd, uint32 flags)
 {
     wasm_module_inst_t module_inst = get_module_inst(exec_env);
     wasi_ctx_t wasi_ctx = get_wasi_ctx(module_inst);
@@ -700,7 +703,7 @@ fail:
 
 static wasi_errno_t
 wasi_fd_advise(wasm_exec_env_t exec_env, wasi_fd_t fd, wasi_filesize_t offset,
-               wasi_filesize_t len, wasi_advice_t advice)
+               wasi_filesize_t len, uint32 advice)
 {
     wasm_module_inst_t module_inst = get_module_inst(exec_env);
     wasi_ctx_t wasi_ctx = get_wasi_ctx(module_inst);
@@ -761,8 +764,8 @@ wasi_path_link(wasm_exec_env_t exec_env, wasi_fd_t old_fd,
 static wasi_errno_t
 wasi_path_open(wasm_exec_env_t exec_env, wasi_fd_t dirfd,
                wasi_lookupflags_t dirflags, const char *path, uint32 path_len,
-               wasi_oflags_t oflags, wasi_rights_t fs_rights_base,
-               wasi_rights_t fs_rights_inheriting, wasi_fdflags_t fs_flags,
+               uint32 oflags, wasi_rights_t fs_rights_base,
+               wasi_rights_t fs_rights_inheriting, uint32 fs_flags,
                wasi_fd_t *fd_app)
 {
     wasm_module_inst_t module_inst = get_module_inst(exec_env);
@@ -873,7 +876,7 @@ wasi_fd_filestat_get(wasm_exec_env_t exec_env, wasi_fd_t fd,
 static wasi_errno_t
 wasi_fd_filestat_set_times(wasm_exec_env_t exec_env, wasi_fd_t fd,
                            wasi_timestamp_t st_atim, wasi_timestamp_t st_mtim,
-                           wasi_fstflags_t fstflags)
+                           uint32 fstflags)
 {
     wasm_module_inst_t module_inst = get_module_inst(exec_env);
     wasi_ctx_t wasi_ctx = get_wasi_ctx(module_inst);
@@ -923,7 +926,7 @@ static wasi_errno_t
 wasi_path_filestat_set_times(wasm_exec_env_t exec_env, wasi_fd_t fd,
                              wasi_lookupflags_t flags, const char *path,
                              uint32 path_len, wasi_timestamp_t st_atim,
-                             wasi_timestamp_t st_mtim, wasi_fstflags_t fstflags)
+                             wasi_timestamp_t st_mtim, uint32 fstflags)
 {
     wasm_module_inst_t module_inst = get_module_inst(exec_env);
     wasi_ctx_t wasi_ctx = get_wasi_ctx(module_inst);
@@ -1025,11 +1028,11 @@ wasi_proc_exit(wasm_exec_env_t exec_env, wasi_exitcode_t rval)
 }
 
 static wasi_errno_t
-wasi_proc_raise(wasm_exec_env_t exec_env, wasi_signal_t sig)
+wasi_proc_raise(wasm_exec_env_t exec_env, uint32 sig)
 {
     wasm_module_inst_t module_inst = get_module_inst(exec_env);
     char buf[32];
-    snprintf(buf, sizeof(buf), "%s%d", "wasi proc raise ", sig);
+    snprintf(buf, sizeof(buf), "%s%d", "wasi proc raise ", (wasi_signal_t)sig);
     wasm_runtime_set_exception(module_inst, buf);
 
     return 0;
@@ -1044,7 +1047,7 @@ wasi_random_get(wasm_exec_env_t exec_env, void *buf, uint32 buf_len)
 }
 
 static wasi_errno_t
-wasi_sock_accept(wasm_exec_env_t exec_env, wasi_fd_t fd, wasi_fdflags_t flags,
+wasi_sock_accept(wasm_exec_env_t exec_env, wasi_fd_t fd, uint32 flags,
                  wasi_fd_t *fd_new)
 {
     wasm_module_inst_t module_inst = get_module_inst(exec_env);
@@ -2016,9 +2019,8 @@ copy_buffer_to_iovec_app(wasm_module_inst_t module_inst, uint8 *buf_begin,
 
 static wasi_errno_t
 wasi_sock_recv_from(wasm_exec_env_t exec_env, wasi_fd_t sock,
-                    iovec_app_t *ri_data, uint32 ri_data_len,
-                    wasi_riflags_t ri_flags, __wasi_addr_t *src_addr,
-                    uint32 *ro_data_len)
+                    iovec_app_t *ri_data, uint32 ri_data_len, uint32 ri_flags,
+                    __wasi_addr_t *src_addr, uint32 *ro_data_len)
 {
     /**
      * ri_data_len is the length of a list of iovec_app_t, which head is
@@ -2083,7 +2085,7 @@ fail:
 
 static wasi_errno_t
 wasi_sock_recv(wasm_exec_env_t exec_env, wasi_fd_t sock, iovec_app_t *ri_data,
-               uint32 ri_data_len, wasi_riflags_t ri_flags, uint32 *ro_data_len,
+               uint32 ri_data_len, uint32 ri_flags, uint32 *ro_data_len,
                wasi_roflags_t *ro_flags)
 {
     wasm_module_inst_t module_inst = get_module_inst(exec_env);
@@ -2148,8 +2150,8 @@ fail:
 
 static wasi_errno_t
 wasi_sock_send(wasm_exec_env_t exec_env, wasi_fd_t sock,
-               const iovec_app_t *si_data, uint32 si_data_len,
-               wasi_siflags_t si_flags, uint32 *so_data_len)
+               const iovec_app_t *si_data, uint32 si_data_len, uint32 si_flags,
+               uint32 *so_data_len)
 {
     /**
      * si_data_len is the length of a list of iovec_app_t, which head is
@@ -2188,7 +2190,7 @@ wasi_sock_send(wasm_exec_env_t exec_env, wasi_fd_t sock,
 static wasi_errno_t
 wasi_sock_send_to(wasm_exec_env_t exec_env, wasi_fd_t sock,
                   const iovec_app_t *si_data, uint32 si_data_len,
-                  wasi_siflags_t si_flags, const __wasi_addr_t *dest_addr,
+                  uint32 si_flags, const __wasi_addr_t *dest_addr,
                   uint32 *so_data_len)
 {
     /**
@@ -2238,7 +2240,7 @@ wasi_sock_send_to(wasm_exec_env_t exec_env, wasi_fd_t sock,
 }
 
 static wasi_errno_t
-wasi_sock_shutdown(wasm_exec_env_t exec_env, wasi_fd_t sock, wasi_sdflags_t how)
+wasi_sock_shutdown(wasm_exec_env_t exec_env, wasi_fd_t sock, uint32 how)
 {
     wasm_module_inst_t module_inst = get_module_inst(exec_env);
     wasi_ctx_t wasi_ctx = get_wasi_ctx(module_inst);
