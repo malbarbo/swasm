@@ -1,0 +1,33 @@
+[package]
+name = "swasm"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0 WITH LLVM-exception AND BSD-2-Clause AND CC0-1.0"
+description = "A WebAssembly interpreter for languages that compile to WasmGC"
+repository = "https://github.com/malbarbo/swasm"
+readme = "README.md"
+links = "swasm"
+publish = false
+include = ["/build.rs", "/c", "/src", "/ATTRIBUTIONS.md", "/LICENSE", "/README.md"]
+
+[lints.rust]
+# "Exceptions" in AGENTS.md lists the modules that allow it.
+unsafe_code = "deny"
+missing_docs = "warn"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"
+# A panic in a function of the host ends the process.
+unwrap_used = "deny"
+
+[dependencies]
+# Reads the imports, the exports and the names of a module.
+wasmparser = { version = "0.254", default-features = false, features = ["std"] }
+
+[build-dependencies]
+# Compiles the C. `parallel` compiles its files at the same time.
+cc = { version = "1.1", default-features = false, features = ["parallel"] }
+
+[dev-dependencies]
+# The tests write their modules in the text format.
+wat = "1.254"

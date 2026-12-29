@@ -1,0 +1,12 @@
+# SWASM_BUILD_TARGET, which is the machine that builds if it is not given
+if(NOT DEFINED SWASM_BUILD_TARGET)
+  if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(arm64|aarch64)")
+    set(SWASM_BUILD_TARGET AARCH64)
+  elseif(CMAKE_SYSTEM_PROCESSOR STREQUAL "riscv64")
+    set(SWASM_BUILD_TARGET RISCV64_LP64D)
+  elseif(CMAKE_SIZEOF_VOID_P EQUAL 8)
+    set(SWASM_BUILD_TARGET X86_64)
+  else()
+    set(SWASM_BUILD_TARGET X86_32)
+  endif()
+endif()

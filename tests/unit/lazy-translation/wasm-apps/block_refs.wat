@@ -1,0 +1,26 @@
+;; The reference types of a block's parameters in the else, and of results that
+;; are subtypes of the block's, some with an index and some without. Every
+;; export is (i32) -> i64.
+(module
+  (type $s (struct (field i32)))
+  (type $a (struct (field i64) (field i64) (field i64)))
+  (func (export "else") (param i32) (result i64)
+    (struct.new $s (i32.const 5))
+    (if (param (ref null $s)) (result (ref null $s)) (local.get 0)
+      (then (drop) (drop (ref.null $a)) (struct.new $s (i32.const 6)))
+      (else))
+    (i64.extend_i32_u (struct.get $s 0)))
+  (func (export "end") (param i32) (result i64)
+    (block (result (ref null $a) (ref null any))
+      (struct.new $a (i64.const 1) (i64.const 2) (i64.const 3))
+      (struct.new $s (local.get 0)))
+    (drop)
+    (struct.get $a 2))
+  (func (export "br") (param i32) (result i64)
+    (block $l (result (ref null $a) (ref null any))
+      (struct.new $a (i64.const 1) (i64.const 2) (i64.const 4))
+      (struct.new $s (local.get 0))
+      (br_if $l (local.get 0))
+      (unreachable))
+    (drop)
+    (struct.get $a 2)))

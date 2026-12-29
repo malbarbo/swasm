@@ -1,0 +1,77 @@
+;; fast-interp translates a function on its first call. By then its caller
+;; has written the arguments after the callee's constants, so every way into
+;; a function must find the constants it was loaded with. Each function
+;; below is called once, its first call, by one of those ways.
+
+(module
+  (type $f (func (param i64 i32) (result i64)))
+  (type $arr (array (mut i64)))
+  (table $t 2 funcref)
+  (elem (table $t) (i32.const 0) func $by_call_indirect $by_return_call_indirect)
+  (elem declare func $by_call_ref $by_return_call_ref)
+  (global $started (mut i64) (i64.const 0))
+
+  (func $by_call (type $f)
+    (i64.add (i64.mul (local.get 0) (i64.const 0x100000001))
+             (i64.extend_i32_u (i32.add (local.get 1) (i32.const 0x101)))))
+  (func $by_call_indirect (type $f)
+    (i64.add (i64.mul (local.get 0) (i64.const 0x200000002))
+             (i64.extend_i32_u (i32.add (local.get 1) (i32.const 0x202)))))
+  (func $by_call_ref (type $f)
+    (i64.add (i64.mul (local.get 0) (i64.const 0x300000003))
+             (i64.extend_i32_u (i32.add (local.get 1) (i32.const 0x303)))))
+  (func $by_return_call (type $f)
+    (i64.add (i64.mul (local.get 0) (i64.const 0x400000004))
+             (i64.extend_i32_u (i32.add (local.get 1) (i32.const 0x404)))))
+  (func $by_return_call_indirect (type $f)
+    (i64.add (i64.mul (local.get 0) (i64.const 0x500000005))
+             (i64.extend_i32_u (i32.add (local.get 1) (i32.const 0x505)))))
+  (func $by_return_call_ref (type $f)
+    (i64.add (i64.mul (local.get 0) (i64.const 0x600000006))
+             (i64.extend_i32_u (i32.add (local.get 1) (i32.const 0x606)))))
+  (func (export "by_host") (type $f)
+    (i64.add (i64.mul (local.get 0) (i64.const 0x700000007))
+             (i64.extend_i32_u (i32.add (local.get 1) (i32.const 0x707)))))
+  (func $start
+    (global.set $started (i64.const 0x800000008)))
+  (start $start)
+
+  (func (export "call") (result i64)
+    (call $by_call (i64.const 2) (i32.const 3)))
+  (func (export "call_indirect") (result i64)
+    (call_indirect $t (type $f) (i64.const 2) (i32.const 3) (i32.const 0)))
+  (func (export "call_ref") (result i64)
+    (call_ref $f (i64.const 2) (i32.const 3) (ref.func $by_call_ref)))
+  (func (export "return_call") (result i64)
+    (return_call $by_return_call (i64.const 2) (i32.const 3)))
+  (func (export "return_call_indirect") (result i64)
+    (return_call_indirect $t (type $f) (i64.const 2) (i32.const 3)
+      (i32.const 1)))
+  (func (export "return_call_ref") (result i64)
+    (return_call_ref $f (i64.const 2) (i32.const 3)
+      (ref.func $by_return_call_ref)))
+  (func (export "started") (result i64) (global.get $started))
+
+  ;; a collection during the first call finds the references of the frame
+  ;; from the maps the translation made
+  (func (export "gc_in_first_call") (param i32) (result i64)
+    (local $keep (ref null $arr))
+    (local $i i32)
+    (local.set $keep (array.new $arr (i64.const 0x5555) (i32.const 4)))
+    (loop $l
+      (drop (array.new $arr (i64.const 1) (i32.const 1000)))
+      (local.set $i (i32.add (local.get $i) (i32.const 1)))
+      (br_if $l (i32.lt_u (local.get $i) (local.get 0))))
+    (array.get $arr (local.get $keep) (i32.const 3)))
+)
+
+(assert_return (invoke "call") (i64.const 0x200000106))
+(assert_return (invoke "call_indirect") (i64.const 0x400000209))
+(assert_return (invoke "call_ref") (i64.const 0x60000030c))
+(assert_return (invoke "return_call") (i64.const 0x80000040f))
+(assert_return (invoke "return_call_indirect") (i64.const 0xa00000512))
+(assert_return (invoke "return_call_ref") (i64.const 0xc00000615))
+(assert_return (invoke "by_host" (i64.const 2) (i32.const 3))
+  (i64.const 0xe00000718))
+(assert_return (invoke "started") (i64.const 0x800000008))
+(assert_return (invoke "gc_in_first_call" (i32.const 2000)) (i64.const 0x5555))

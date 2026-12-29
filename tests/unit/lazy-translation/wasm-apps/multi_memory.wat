@@ -1,0 +1,50 @@
+;; A local.tee or local.set of a load, in functions with a preserved local. The
+;; first traverse doesn't know the hot memory, and wraps every access in a
+;; switch; both have to give the operands the same cells. Every export is
+;; (i32) -> i64.
+(module
+  (memory $a 1)
+  (memory $b 1)
+  (data (memory $a) (i32.const 0) "\07")
+  (data (memory $b) (i32.const 0) "\03")
+  (func (export "tee") (param i32) (result i64) (local i32 i32 i64)
+    (local.set 1 (i32.const 0))
+    (local.get 0)
+    (local.get 0)
+    (local.set 0 (i32.const 1))
+    (drop)
+    (i32.store (i32.const 8) (local.tee 1 (i32.load (i32.const 0))))
+    (i64.store (i32.const 8) (i64.extend_i32_u (local.get 0)))
+    (i32.clz (local.get 1)) (i32.clz (local.get 1)) (i32.clz (local.get 1))
+    (i32.add) (i32.add) (i32.add)
+    (i64.extend_i32_u))
+  (func (export "set") (param i32) (result i64) (local i32 i32 i64)
+    (local.set 1 (i32.const 0))
+    (local.get 0)
+    (local.get 0)
+    (local.set 0 (i32.const 1))
+    (drop)
+    (local.set 1 (i32.load (i32.const 0)))
+    (i64.store (i32.const 8) (i64.extend_i32_u (local.get 0)))
+    (i32.clz (local.get 1)) (i32.clz (local.get 1)) (i32.clz (local.get 1))
+    (i32.add) (i32.add) (i32.add)
+    (i64.extend_i32_u))
+
+  ;; the end of the block copies the results, for one is the local
+  (func (export "results") (param i32) (result i64) (local i32)
+    (local.get 0)
+    (local.set 0 (i32.const 1))
+    (drop)
+    (block (result i32 i32 i32 i32 i32 i32 i32 i32 i32 i32)
+      (local.tee 1 (i32.load (i32.const 0)))
+      (i32.clz (local.get 0)) (i32.clz (local.get 0)) (i32.clz (local.get 0)) (i32.clz (local.get 0)) (i32.clz (local.get 0)) (i32.clz (local.get 0)) (i32.clz (local.get 0)) (i32.clz (local.get 0)) (i32.clz (local.get 0)))
+    (i32.add) (i32.add) (i32.add) (i32.add) (i32.add) (i32.add) (i32.add) (i32.add) (i32.add)
+    (i64.extend_i32_u))
+
+  ;; $b is the hot memory of none but this one, and $a's loads are wrapped
+  (func (export "wrapped") (param i32) (result i64) (local $x i32) (local $y i32)
+    (local.set $x (i32.load $a (i32.const 0)))
+    (local.set $y (i32.mul (local.tee $x (i32.add (local.get $x) (i32.load $b (i32.const 0)))) (i32.const 100)))
+    (i32.store $b (i32.const 4) (local.tee $x (i32.load $a (i32.const 0))))
+    (local.set $x (i32.add (local.get $x) (i32.load $b (i32.const 4))))
+    (i64.extend_i32_u (i32.add (local.get $x) (local.get $y)))))

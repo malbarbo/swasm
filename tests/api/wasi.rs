@@ -1,0 +1,117 @@
+//! The WASI of the options.
+
+use std::path::PathBuf;
+
+use swasm::{Dir, Error, Options, Session, Wasi};
+
+use crate::{exports, run, run_with, session, with, with_wasi};
+
+/// Says how many texts `list` of WASI has and the bytes that they take, by a
+/// trap when they are not `count` and `size`.
+fn sizes(list: &str, count: usize, size: usize) -> String {
+    format!(
+        r#"(module (import "wasi_snapshot_preview1" "{list}"
+                (func $sizes (param i32 i32) (result i32)))
+            (memory (export "memory") 1)
+            (func (export "run")
+                (if (call $sizes (i32.const 0) (i32.const 4)) (then unreachable))
+                (if (i32.ne (i32.load (i32.const 0)) (i32.const {count})) (then unreachable))
+                (if (i32.ne (i32.load (i32.const 4)) (i32.const {size})) (then unreachable))))"#
+    )
+}
+
+#[test]
+fn the_modules_see_the_arguments_and_the_environment() {
+    let mut session = with(with_wasi(|wasi| {
+        wasi.args = vec!["toy".to_string(), "x".to_string()];
+        wasi.env = vec![("A".to_string(), "bc".to_string())];
+    }));
+    // Each text ends in a 0.
+    assert_eq!(run(&mut session, &sizes("args_sizes_get", 2, 6)), Ok(()));
+    assert_eq!(run(&mut session, &sizes("environ_sizes_get", 1, 5)), Ok(()));
+}
+
+#[test]
+fn a_file_that_a_module_opens_is_open_in_the_next() {
+    let dir = Dir {
+        host: PathBuf::from(env!("CARGO_MANIFEST_DIR")),
+        guest: "/src".to_string(),
+    };
+    let mut session = with(with_wasi(|wasi| wasi.dirs = vec![dir]));
+    // The first descriptor after the stdio is the directory.
+    let opens = r#"(module (import "wasi_snapshot_preview1" "path_open"
+            (func $open (param i32 i32 i32 i32 i32 i64 i64 i32 i32) (result i32)))
+        (memory (export "memory") 1) (data (i32.const 16) "Cargo.toml")
+        (global $fd (export "fd") (mut i32) (i32.const -1))
+        (func (export "run")
+            (if (call $open (i32.const 3) (i32.const 0) (i32.const 16) (i32.const 10)
+                    (i32.const 0) (i64.const 2) (i64.const 0) (i32.const 0) (i32.const 0))
+                (then unreachable))
+            (global.set $fd (i32.load (i32.const 0)))))"#;
+    let reads = r#"(module (import "wasi_snapshot_preview1" "fd_read"
+            (func $read (param i32 i32 i32 i32) (result i32)))
+        (import "repl" "fd" (global $fd (mut i32)))
+        (memory (export "memory") 1) (data (i32.const 0) "\10\00\00\00\0b\00\00\00")
+        (func (export "run")
+            (if (call $read (global.get $fd) (i32.const 0) (i32.const 1) (i32.const 8))
+                (then unreachable))
+            ;; "[pac", of "[package]"
+            (if (i32.ne (i32.load (i32.const 16)) (i32.const 0x6361705b))
+                (then unreachable))))"#;
+    let [run, fd] = exports(&mut session, opens, ["run", "fd"]);
+    assert_eq!(session.call(&run), Ok(()));
+    assert_eq!(run_with(&mut session, reads, &[&fd]), Ok(()));
+}
+
+#[test]
+fn a_directory_that_is_not_there_is_refused() {
+    let start = |host: &str, guest: &str| {
+        let dir = Dir {
+            host: host.into(),
+            guest: guest.to_string(),
+        };
+        let options = with_wasi(|wasi| wasi.dirs = vec![dir]);
+        Session::new(options).map(drop).unwrap_err().to_string()
+    };
+    let message = start("/there/is/no/such", "/");
+    assert!(message.contains("/there/is/no/such"), "{message}");
+    let message = start("/", "a::b");
+    assert!(message.contains("a::b"), "{message}");
+    let message = start("/", "c:");
+    assert!(message.contains("c:\""), "{message}");
+}
+
+#[test]
+fn without_wasi_a_module_has_only_proc_exit() {
+    let mut session = with(Options::default());
+    for name in ["fd_close", "args_sizes_get"] {
+        let wat = format!(
+            r#"(module (import "wasi_snapshot_preview1" "{name}"
+                (func (param i32 i32) (result i32))) (func (export "run")))"#
+        );
+        let why = run(&mut session, &wat).unwrap_err();
+        assert!(matches!(why, Error::NoImport { .. }), "{why:?}");
+    }
+    let exits = r#"(module
+        (import "wasi_snapshot_preview1" "proc_exit" (func $exit (param i32)))
+        (memory (export "memory") 1) (func (export "run") (call $exit (i32.const 3))))"#;
+    assert_eq!(run(&mut session, exits), Err(Error::Exit(3)));
+    drop(session);
+    // The stdio of the process is still open.
+    Wasi::inherit_stdio().unwrap();
+}
+
+#[test]
+fn an_import_with_a_line_before_its_name_is_another() {
+    let wat = r#"(module (import "wasi_snapshot_preview1" "_proc_raise" (func (param i32) (result i32)))
+        (func (export "run")))"#;
+    let why = run(&mut session(), wat).unwrap_err();
+    assert!(matches!(why, Error::NoImport { .. }), "{why:?}");
+}
+
+#[test]
+fn the_older_name_of_wasi_ends_the_code_too() {
+    let wat = r#"(module (import "wasi_unstable" "proc_exit" (func $exit (param i32)))
+        (memory (export "memory") 1) (func (export "run") (call $exit (i32.const 3))))"#;
+    assert_eq!(run(&mut session(), wat), Err(Error::Exit(3)));
+}

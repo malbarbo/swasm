@@ -1,0 +1,22 @@
+diff --git a/test/core/binary.wast b/test/core/binary.wast
+index ae49d07f..e3612a36 100644
+--- a/test/core/binary.wast
++++ b/test/core/binary.wast
+@@ -654,7 +654,7 @@
+       "\02\04\01"                           ;; import section with single entry
+       "\00"                                 ;; string length 0
+       "\00"                                 ;; string length 0
+-      "\04"                                 ;; malformed import kind
++      "\05"                                 ;; malformed import kind (0x04 is a tag)
+   )
+   "malformed import kind"
+ )
+@@ -664,7 +664,7 @@
+       "\02\05\01"                           ;; import section with single entry
+       "\00"                                 ;; string length 0
+       "\00"                                 ;; string length 0
+-      "\04"                                 ;; malformed import kind
++      "\05"                                 ;; malformed import kind (0x04 is a tag)
+       "\00"                                 ;; dummy byte
+   )
+   "malformed import kind"

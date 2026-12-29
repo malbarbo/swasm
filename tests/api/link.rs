@@ -1,0 +1,220 @@
+//! What links a module to the instances before it.
+
+use swasm::{Error, TrapKind};
+
+use crate::{EMPTY, exports, instantiate, invalid, link, run, run_with, session, trap};
+
+#[test]
+fn a_null_global_starts_in_the_first_module() {
+    let wat = r#"(module
+        (type $t (struct))
+        (global $g (export "g") (mut (ref null $t)) (ref.null $t))
+        (func (export "run") (global.set $g (struct.new $t))))"#;
+    assert_eq!(run(&mut session(), wat), Ok(()));
+}
+
+#[test]
+fn an_import_that_the_host_lacks_is_named() {
+    let wat = r#"(module (import "env" "nothing" (func)))"#;
+    let why = instantiate(&mut session(), wat).map(drop).unwrap_err();
+    assert_eq!(why.to_string(), "the host has no `env.nothing`");
+    assert!(matches!(why, Error::NoImport { .. }), "{why:?}");
+}
+
+#[test]
+fn an_import_of_another_type_is_named() {
+    let mut session = session();
+    let [f, t, m, g, e] = exports(
+        &mut session,
+        r#"(module (func (export "f")) (table (export "t") 1 funcref) (memory (export "m") 1)
+            (global (export "g") i32 (i32.const 0)) (tag (export "e")))"#,
+        ["f", "t", "m", "g", "e"],
+    );
+    for (value, ty) in [
+        (&f, "(func (param i32))"),
+        (&f, "(global i32)"),
+        (&t, "(table 2 funcref)"),
+        (&t, "(table 1 anyref)"),
+        (&m, "(memory 2)"),
+        (&g, "(global (mut i32))"),
+        (&g, "(global i64)"),
+        (&g, "(func)"),
+        (&e, "(tag (param i32))"),
+    ] {
+        // It would trap if it ran.
+        let wat = format!(
+            r#"(module (import "repl" "x" {ty}) (func $start unreachable) (start $start))"#
+        );
+        let message = invalid(link(&mut session, &wat, &[value]));
+        assert!(message.contains("`repl.x`"), "{ty}: {message}");
+    }
+}
+
+#[test]
+fn a_module_that_is_not_valid_is_refused() {
+    let message = invalid(session().instantiate(b"\0asm\x01\0\0\0\x01", &[]));
+    assert!(message.contains("offset"), "{message}");
+    let one = wat::parse_str(r#"(module (import "a" "b" (func)))"#).unwrap();
+    assert_eq!(
+        invalid(session().instantiate(&one, &[])),
+        "0 values for 1 imports"
+    );
+}
+
+#[test]
+fn a_run_of_another_type_is_refused() {
+    let wat = r#"(module (func (export "run") (param i32)))"#;
+    invalid(run(&mut session(), wat));
+    let wat = r#"(module (memory (export "run") 1))"#;
+    assert_eq!(
+        invalid(run(&mut session(), wat)),
+        "a call of what is not a function"
+    );
+}
+
+#[test]
+fn a_function_of_a_module_that_trapped_can_be_called() {
+    let mut session = session();
+    let [f, run] = exports(
+        &mut session,
+        r#"(module (global $n (mut i32) (i32.const 0))
+            (func $f (export "f") (result i32)
+                (global.set $n (i32.add (global.get $n) (i32.const 1))) (global.get $n))
+            (func (export "run") (drop (call $f)) unreachable))"#,
+        ["f", "run"],
+    );
+    assert_eq!(trap(session.call(&run)).kind, TrapKind::Unreachable);
+    let wat = r#"(module (import "repl" "f" (func $f (result i32)))
+        (func (export "run")
+            (if (i32.ne (call $f) (i32.const 2)) (then unreachable))))"#;
+    assert_eq!(run_with(&mut session, wat, &[&f]), Ok(()));
+}
+
+#[test]
+fn an_export_lives_after_its_instance_is_dropped() {
+    let mut session = session();
+    let [call] = exports(&mut session, r#"(module (func (export "f")))"#, ["f"]);
+    for _ in 0..20 {
+        assert_eq!(run(&mut session, EMPTY), Ok(()));
+    }
+    assert_eq!(session.call(&call), Ok(()));
+    let instance = instantiate(&mut session, EMPTY).unwrap();
+    assert!(session.export(instance, "f").is_none());
+}
+
+#[test]
+fn two_sessions_run_in_two_threads() {
+    let threads: Vec<_> = (0..4)
+        .map(|_| {
+            std::thread::spawn(|| {
+                let mut session = session();
+                let [mut last] = exports(
+                    &mut session,
+                    r#"(module (func (export "f") (result i32) (i32.const 0)))"#,
+                    ["f"],
+                );
+                for i in 1..=100 {
+                    let wat = format!(
+                        r#"(module (import "repl" "f" (func $f (result i32)))
+                            (func $g (export "f") (result i32) (i32.add (call $f) (i32.const 1)))
+                            (func (export "run")
+                                (if (i32.ne (call $g) (i32.const {i})) (then unreachable))))"#
+                    );
+                    let instance = link(&mut session, &wat, &[&last]).unwrap();
+                    let run = session.export(instance, "run").unwrap();
+                    assert_eq!(session.call(&run), Ok(()));
+                    last = session.export(instance, "f").unwrap();
+                }
+            })
+        })
+        .collect();
+    for thread in threads {
+        thread.join().unwrap();
+    }
+}
+
+#[test]
+fn a_memory_has_the_size_that_its_module_declares() {
+    let mut session = session();
+    // The globals by which the linker of C says where the heap starts.
+    let wat = r#"(module (memory (export "memory") 2)
+        (global (export "__data_end") i32 (i32.const 1024))
+        (global $sp (mut i32) (i32.const 66560))
+        (global (export "__heap_base") i32 (i32.const 66560)))"#;
+    let [memory] = exports(&mut session, wat, ["memory"]);
+    let wat = r#"(module (import "repl" "memory" (memory 2))
+        (func (export "run")
+            (if (i32.ne (memory.size) (i32.const 2)) (then unreachable))
+            (i32.store (i32.const 100000) (i32.const 1))))"#;
+    assert_eq!(run_with(&mut session, wat, &[&memory]), Ok(()));
+}
+
+#[test]
+fn a_constant_expression_can_compute() {
+    let wat = r#"(module
+        (global $a i32 (i32.add (i32.const 1) (i32.mul (i32.const 2) (i32.const 3))))
+        (global $b i64 (i64.sub (i64.const 1) (i64.const 2)))
+        (memory 1)
+        (data (offset (i32.add (i32.const 1) (i32.const 1))) "x")
+        (func (export "run")
+            (if (i32.ne (global.get $a) (i32.const 7)) (then unreachable))
+            (if (i64.ne (global.get $b) (i64.const -1)) (then unreachable))
+            (if (i32.ne (i32.load8_u (i32.const 2)) (i32.const 120)) (then unreachable))))"#;
+    assert_eq!(run(&mut session(), wat), Ok(()));
+}
+
+#[test]
+fn a_function_of_a_module_calls_one_of_an_earlier_module() {
+    let mut session = session();
+    let [double, count] = exports(
+        &mut session,
+        r#"(module (global $n (export "count") (mut i32) (i32.const 0))
+            (func (export "double") (param i32) (result i32)
+                (global.set $n (i32.add (global.get $n) (i32.const 1)))
+                (i32.mul (local.get 0) (i32.const 2))))"#,
+        ["double", "count"],
+    );
+    let wat = r#"(module (import "repl" "double" (func $double (param i32) (result i32)))
+        (import "repl" "count" (global $count (mut i32)))
+        (func (export "run")
+            (if (i32.ne (call $double (call $double (i32.const 3))) (i32.const 12))
+                (then unreachable))
+            (if (i32.ne (global.get $count) (i32.const 2)) (then unreachable))))"#;
+    assert_eq!(run_with(&mut session, wat, &[&double, &count]), Ok(()));
+}
+
+#[test]
+#[should_panic(expected = "an instance of another session")]
+fn an_instance_is_good_for_one_session() {
+    let instance = instantiate(&mut session(), EMPTY).unwrap();
+    session().export(instance, "run");
+}
+
+#[test]
+fn a_zero_in_the_name_of_an_export_is_a_part_of_it() {
+    let wat = r#"(module (func (export "a\00b")) (func (export "a\01b"))
+        (func (export "a\010b")) (func (export "c\00")))"#;
+    let mut session = session();
+    let instance = link(&mut session, wat, &[]).unwrap();
+    for name in ["a", "c", "a\u{1}"] {
+        assert_eq!(session.export(instance, name), None, "{name:?}");
+    }
+    for name in ["a\0b", "a\u{1}b", "a\u{1}0b", "c\0"] {
+        let func = session.export(instance, name).unwrap();
+        assert_eq!(session.call(&func), Ok(()), "{name:?}");
+    }
+}
+
+#[test]
+fn bytes_after_the_last_entry_of_a_section_are_refused() {
+    let head = b"\0asm\x01\0\0\0";
+    let import = b"\x02\x03\0\0\0";
+    // A type, a function, its export as `f`, and its code.
+    let export =
+        b"\x01\x04\x01\x60\0\0\x03\x02\x01\0\x07\x07\x01\x01f\0\0\xff\xff\x0a\x04\x01\x02\0\x0b";
+    for wasm in [&import[..], export] {
+        let wasm = [head, wasm].concat();
+        let message = invalid(session().instantiate(&wasm, &[]));
+        assert_eq!(message, "section size mismatch");
+    }
+}

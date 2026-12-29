@@ -1,0 +1,30 @@
+;; Linked to linked_first.wat after it ran: it imports one thing of each kind,
+;; and puts a function in the table. Each function returns 7.
+(module
+  (type (func))
+  (type $f (func (result i32)))
+  (import "linked_first" "counter" (global $counter (mut i32)))
+  (import "linked_first" "const" (global $const i32))
+  (import "linked_first" "next" (func $next (result i32)))
+  (import "linked_first" "table" (table 4 16 funcref))
+  (import "linked_first" "memory" (memory 1 2))
+  (global $copy i32 (global.get $const))
+  (global $six (mut i32) (i32.const 6))
+  (elem (i32.const 1) $seven)
+  (func $seven (result i32)
+    (i32.add (global.get $six) (i32.const 1)))
+  ;; the test calls next of linked_first.wat twice before
+  (func (export "global") (result i32)
+    (i32.add (global.get $copy) (global.get $counter)))
+  ;; and the four functions below in this order
+  (func (export "function") (result i32)
+    (i32.add (call $next) (i32.const 4)))
+  (func (export "function_of_table") (result i32)
+    (i32.add (call_indirect (type $f) (i32.const 0)) (i32.const 3)))
+  (func (export "set_global") (result i32)
+    (global.set $counter (i32.const 6))
+    (call $next))
+  (func (export "grow") (result i32)
+    (drop (memory.grow (i32.const 1)))
+    (i32.store8 (i32.const 65536) (i32.const 7))
+    (i32.load8_u (i32.const 65536))))

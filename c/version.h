@@ -1,0 +1,8 @@
+#ifndef _SWASM_VERSION_H_
+#define _SWASM_VERSION_H_
+
+#define SWASM_VERSION_MAJOR 0
+#define SWASM_VERSION_MINOR 1
+#define SWASM_VERSION_PATCH 0
+
+#endif

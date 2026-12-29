@@ -1,0 +1,36 @@
+;; struct.get and struct.set of a v128 field, between fields of other sizes
+
+(module
+  (type $t (struct (field $a (mut i8)) (field $v (mut v128))
+                   (field $b (mut i32))))
+
+  (global $o (mut (ref null $t)) (ref.null $t))
+
+  (func (export "make") (global.set $o (struct.new_default $t)))
+  (func (export "set") (param i32 i32 i32)
+    (struct.set $t $a (global.get $o) (local.get 0))
+    (struct.set $t $v (global.get $o)
+      (i32x4.replace_lane 3 (v128.const i32x4 1 2 3 0) (local.get 1)))
+    (struct.set $t $b (global.get $o) (local.get 2)))
+  (func (export "lane") (param i32) (result i32)
+    (local $v v128)
+    (local.set $v (struct.get $t $v (global.get $o)))
+    (if (result i32) (i32.eqz (local.get 0))
+      (then (i32x4.extract_lane 0 (local.get $v)))
+      (else (i32x4.extract_lane 3 (local.get $v)))))
+  (func (export "a") (result i32) (struct.get_u $t $a (global.get $o)))
+  (func (export "b") (result i32) (struct.get $t $b (global.get $o)))
+  (func (export "clear") (global.set $o (ref.null $t)))
+)
+
+(invoke "make")
+(assert_return (invoke "lane" (i32.const 3)) (i32.const 0))
+(invoke "set" (i32.const 0xab) (i32.const 0x7654321) (i32.const -1))
+(assert_return (invoke "lane" (i32.const 0)) (i32.const 1))
+(assert_return (invoke "lane" (i32.const 3)) (i32.const 0x7654321))
+(assert_return (invoke "a") (i32.const 0xab))
+(assert_return (invoke "b") (i32.const -1))
+(invoke "clear")
+(assert_trap (invoke "lane" (i32.const 0)) "null structure reference")
+(assert_trap (invoke "set" (i32.const 0) (i32.const 0) (i32.const 0))
+             "null structure reference")

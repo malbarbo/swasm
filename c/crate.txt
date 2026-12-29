@@ -1,0 +1,36 @@
+# The definitions of the C in the crate, for build.rs, and for the build of
+# tests/runner over the library of the crate. A file of sources.txt that needs a
+# feature is built if WASM_ENABLE_<feature> is here.
+_GNU_SOURCE
+NDEBUG
+WASM_HAVE_MREMAP=1
+BH_MALLOC=wasm_runtime_malloc
+BH_FREE=wasm_runtime_free
+WASM_ENABLE_FAST_INTERP=1
+WASM_ENABLE_GC=1
+WASM_ENABLE_REF_TYPES=1
+WASM_ENABLE_CALL_INDIRECT_OVERLONG=1
+WASM_ENABLE_EXCE_HANDLING=1
+WASM_ENABLE_TAGS=1
+WASM_ENABLE_TAIL_CALL=1
+WASM_ENABLE_EXTENDED_CONST_EXPR=1
+WASM_ENABLE_BULK_MEMORY=1
+WASM_ENABLE_BULK_MEMORY_OPT=1
+WASM_ENABLE_LIBC_WASI=1
+WASM_ENABLE_MODULE_INST_CONTEXT=1
+# Links a module to the instances before it
+WASM_ENABLE_MULTI_MODULE=1
+# Only with it does a loop see a stop of another thread
+WASM_ENABLE_THREAD_MGR=1
+# The frames of a trap
+WASM_ENABLE_DUMP_CALL_STACK=1
+WASM_ENABLE_COPY_CALL_STACK=1
+# They take signals that belong to the program that uses the crate
+WASM_DISABLE_HW_BOUND_CHECK=1
+WASM_DISABLE_STACK_HW_BOUND_CHECK=1
+WASM_DISABLE_WAKEUP_BLOCKING_OP=1
+# The instruction is not in every processor that runs the binary
+WASM_DISABLE_WRITE_GS_BASE=1
+# The stack that is left for a function of the host. The ones of the crate are
+# in Rust, and take more than the default of 3 KiB.
+WASM_STACK_GUARD_SIZE=65536

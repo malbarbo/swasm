@@ -1,0 +1,51 @@
+# The C files of the runtime, for cmake/runtime.cmake and build.rs. A file with
+# a second word is built only with that feature.
+capi/wasm_c_api.c
+gc/gc_canon_type.c GC
+gc/gc_common.c GC
+gc/gc_object.c GC
+gc/gc_type.c GC
+gc/stringref_stub.c STRINGREF_STUB
+interp/wasm_interp_classic.c CLASSIC_INTERP
+interp/wasm_interp_fast.c FAST_INTERP
+interp/wasm_loader.c
+interp/wasm_runtime.c
+platform/libc_errno.c LIBC_WASI
+platform/platform_init.c
+platform/posix_blocking_op.c
+platform/posix_clock.c LIBC_WASI
+platform/posix_file.c LIBC_WASI
+platform/posix_malloc.c
+platform/posix_memmap.c
+platform/posix_sleep.c
+platform/posix_socket.c LIBC_WASI
+platform/posix_thread.c
+platform/posix_time.c
+runtime/wasm_application.c
+runtime/wasm_blocking_op.c
+runtime/wasm_exec_env.c
+runtime/wasm_loader_common.c
+runtime/wasm_memory.c
+runtime/wasm_native.c
+runtime/wasm_runtime_common.c
+runtime/wasm_shared_memory.c SHARED_MEMORY
+threads/thread_manager.c THREAD_MGR
+util/bh_assert.c
+util/bh_bitmap.c
+util/bh_common.c
+util/bh_hashmap.c
+util/bh_leb128.c
+util/bh_list.c
+util/bh_log.c
+util/bh_queue.c
+util/bh_vector.c
+util/ems_alloc.c
+util/ems_gc.c
+util/ems_hmu.c
+util/ems_kfc.c
+util/mem_alloc.c
+wasi/libc_wasi_wrapper.c LIBC_WASI
+wasi/src/blocking_op.c LIBC_WASI
+wasi/src/posix.c LIBC_WASI
+wasi/src/random.c LIBC_WASI
+wasi/src/str.c LIBC_WASI

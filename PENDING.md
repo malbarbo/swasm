@@ -1,0 +1,81 @@
+# Pending
+
+What is open, one item per line, with where its detail lives. The commit that
+closes an item deletes its line; the commit that opens an item adds it.
+
+## Next
+
+- **Fuzzing of the loader.**
+- **AOT**: a compiler apart from the runtime.
+- **macOS and Windows.**
+- **`tests/check.py` takes more than a minute**: a set of tests for each change
+  has to be chosen.
+- **`memory64_test_suite.memory_8GB` depends on the free memory of the machine**: it
+  touches each page of 8 GB, which took 37 s alone and more than the 120 s that
+  `check.py` gives when two runs of it shared 30 GB.
+
+- **The crate has no SIMD and no multi-memory**: SIMD needs SIMDe in the crate, and
+  `c/crate.txt` turns them on. jwonder uses more than one memory.
+
+## Speed
+
+- **The latency of a call in the fast interpreter**: it loads the hot memory
+  again at each call and return, about 6 instructions.
+- **`call_ref` checks the suspend flags twice in the fast interpreter** when its
+  callee is a wasm function: only an import needs the first check.
+- **`acc` exists only on x86-64 and AArch64**: `WASM_HAS_ACC` requires unaligned
+  access, which the register itself does not need (`wasm_opcode.h`, `config.h`).
+- **With a little under 1/3 of the heap alive, holes are reused only after the
+  next collection** (`reuse_holes`).
+- **Every legacy `catch` allocates**, even without `rethrow`, and each frame that
+  catches and rethrows with `throw_ref` creates another object.
+- **`call_indirect` and the imports compare types by structure**: the numbers of
+  the types would do it with no allocation.
+
+- **The time to instantiate grows with the modules of the session**: about 4 us
+  after 1,000 of them and 50 us after 16,000, on a busy machine.
+- **`Session::export` looks at each export for each name**, so a host that asks for
+  all of them takes the square of their number.
+- **Each `Session::call` maps the stack and frees it**, a few us. One stack for the
+  session would do, if its limits of the auxiliary stack follow the module.
+
+## Structure
+
+- **The stringref instructions are written twice**, once in each interpreter.
+- **`call` and `call_indirect` copy from each other** the loops that pop the
+  parameters and push the results in `wasm_loader.c`, and `throw` has a third
+  version of the first.
+- **What makes two rec groups equal is written three times**: `type_equal`,
+  `type_hash` and `write_type`.
+- **The unit suites repeat the load, the call of `run` and the end**, and the
+  builders of modules: `tests/unit/common` would serve them.
+
+- **The crate knows a failure by its text** (`TrapKind::of`, `Failure::of`): the C
+  has a number for each exception, and throws it away.
+- **The crate writes the imports and the exports of a module again**, as the C
+  links by names that are of the whole process and gives a meaning to some names
+  of exports. The caller of the load could give the value of each import instead,
+  which would also end the search through all the modules of the session.
+- **The crate checks again that a function is linked** (`check_functions`,
+  `wasi_has`), as the C only warns, and takes `f` for `_f`.
+- **To clear an exception also clears a stop**, so the crate keeps the stop apart
+  (`Running`), and the caller of a `stopper` has to repeat it. A bit of its own in
+  the `ExecEnv` would do.
+- **A call that fails prints its frames if nothing took the callback**, and the C
+  API keeps its own copy of them: both could go through the callback.
+- **The directories of WASI are given as `guest::host`**, so some paths are refused.
+
+- **Some comments name what is not in this tree**: `check.sh` in `test_harness.py`,
+  items of this file in `interpreter_test.cc`, `doc/xip.md` in `wasm_export.h`, a
+  workflow in `tests/unit/running-modes`, and a report in `posix_signal_test.c`.
+
+## Known limits
+
+- **A tail call to another instance takes native stack**, so two modules that tail
+  call each other end in a stack overflow.
+- **`exnref` without GC is refused at load.**
+- **SIMD accesses only memory 0**: the loader refuses a memory index in the
+  `memarg` of a v128.
+- **`float_misc` fails on i386**: x87 silences the signaling NaN.
+- **A function imported under a super type loses its own type**, so a cast to the
+  type of the function in a third module fails.

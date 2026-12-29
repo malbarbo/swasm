@@ -1,0 +1,62 @@
+//! The memory of the process is what this test looks at, so it has a binary of
+//! its own.
+
+use swasm::{Import, Options, Session};
+
+/// Runs a session whose modules return, trap, do not start and do not link.
+fn session() {
+    let mut session = Session::new(Options::inherit_stdio().unwrap()).unwrap();
+    for (module, imports, returns) in [
+        (
+            r#"(type $t (struct (field i64))) (global $g (mut (ref null $t)) (ref.null $t))
+               (func (export "run") (global.set $g (struct.new $t (i64.const 1))))"#,
+            0,
+            true,
+        ),
+        (r#"(func (export "run") unreachable)"#, 0, false),
+        (
+            r#"(func $f unreachable) (start $f) (func (export "run"))"#,
+            0,
+            false,
+        ),
+        (
+            r#"(import "wasi_snapshot_preview1" "fd_close" (func)) (func (export "run"))"#,
+            1,
+            false,
+        ),
+        (r#"(func (export "run") (drop (i32.const 1)))"#, 0, true),
+    ] {
+        let wasm = wat::parse_str(format!("(module {module})")).unwrap();
+        for _ in 0..4 {
+            let instance = session.instantiate(&wasm, &vec![Import::Host; imports]);
+            let ended = instance.and_then(|instance| {
+                let run = session.export(instance, "run").unwrap();
+                session.call(&run)
+            });
+            assert_eq!(ended.is_ok(), returns, "{module}: {ended:?}");
+        }
+    }
+}
+
+/// The memory of the process, in KiB.
+fn resident() -> usize {
+    let status = std::fs::read_to_string("/proc/self/status").unwrap();
+    let line = status.lines().find_map(|l| l.strip_prefix("VmRSS:"));
+    let kib = line.and_then(|l| l.split_whitespace().next()).unwrap();
+    kib.parse().unwrap()
+}
+
+#[test]
+fn the_memory_of_a_session_goes_with_it() {
+    for _ in 0..100 {
+        session();
+    }
+    let before = resident();
+    for _ in 0..400 {
+        session();
+    }
+    let grown = resident().saturating_sub(before);
+    println!("{grown} KiB more, of {before}");
+    // Less than a KiB for each.
+    assert!(grown < 400, "{grown} KiB more, of {before}");
+}

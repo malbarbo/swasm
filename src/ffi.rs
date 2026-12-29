@@ -1,0 +1,226 @@
+//! The functions of the C, which `wasm_export.h` and `gc_export.h` in
+//! `c/include/` describe.
+#![expect(unsafe_code, reason = "the declarations of C functions")]
+
+use std::ffi::{c_char, c_void};
+
+/// `WASM_LOG_LEVEL_FATAL`.
+pub(crate) const LOG_LEVEL_FATAL: u32 = 0;
+/// `WASM_IMPORT_EXPORT_KIND_FUNC`.
+pub(crate) const KIND_FUNC: u32 = 0;
+/// `VALUE_TYPE_ANYREF`.
+pub(crate) const TYPE_ANYREF: u8 = 0x6e;
+
+/// Declares types that only the C knows.
+macro_rules! opaque {
+    ($($name:ident)*) => {
+        $(#[repr(C)]
+        pub(crate) struct $name {
+            _opaque: [u8; 0],
+        })*
+    };
+}
+opaque!(Module Instance ExecEnv Function Memory FuncType InstantiationArgs);
+
+/// `NativeSymbol` of `lib_export.h`.
+#[repr(C)]
+pub(crate) struct NativeSymbol {
+    pub symbol: *const c_char,
+    pub function: *mut c_void,
+    pub signature: *const c_char,
+    pub attachment: *mut c_void,
+}
+
+/// `wasm_frame_t`.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub(crate) struct CallFrame {
+    pub instance: *mut Instance,
+    pub module_offset: u32,
+    pub func_index: u32,
+    pub func_offset: u32,
+    pub func_name: *const c_char,
+    pub sp: *mut u32,
+    pub frame_ref: *mut u8,
+    pub lp: *mut u32,
+}
+
+/// `wasm_import_t`.
+#[repr(C)]
+#[derive(Default)]
+pub(crate) struct ImportType {
+    pub module_name: *const c_char,
+    pub name: *const c_char,
+    pub kind: u32,
+    pub linked: bool,
+    pub ty: *mut c_void,
+}
+
+/// `wasm_export_t`.
+#[repr(C)]
+#[derive(Default)]
+pub(crate) struct ExportType {
+    pub name: *const c_char,
+    pub kind: u32,
+    pub ty: *mut c_void,
+}
+
+/// `wasm_ref_type_t`.
+#[repr(C)]
+pub(crate) struct ValueType {
+    pub value_type: u8,
+    pub nullable: bool,
+    pub heap_type: i32,
+}
+
+unsafe extern "C" {
+    pub(crate) fn wasm_runtime_init() -> bool;
+    pub(crate) fn wasm_runtime_set_log_level(level: u32);
+    pub(crate) fn wasm_runtime_set_failed_call_callback(
+        callback: Option<extern "C" fn(env: *mut ExecEnv)>,
+    );
+    pub(crate) fn wasm_runtime_register_natives_raw(
+        module: *const c_char,
+        symbols: *mut NativeSymbol,
+        count: u32,
+    ) -> bool;
+    pub(crate) fn wasm_runtime_unregister_natives(
+        module: *const c_char,
+        symbols: *mut NativeSymbol,
+    ) -> bool;
+    pub(crate) fn wasm_runtime_get_function_attachment(env: *mut ExecEnv) -> *mut c_void;
+    pub(crate) fn wasm_runtime_lookup_memory(
+        instance: *mut Instance,
+        name: *const c_char,
+    ) -> *mut Memory;
+    pub(crate) fn wasm_memory_get_base_address(memory: *mut Memory) -> *mut u8;
+    pub(crate) fn wasm_memory_get_cur_page_count(memory: *mut Memory) -> u64;
+    pub(crate) fn wasm_memory_get_bytes_per_page(memory: *mut Memory) -> u64;
+    pub(crate) fn wasm_runtime_is_import_func_linked(
+        module: *const c_char,
+        name: *const c_char,
+    ) -> bool;
+
+    pub(crate) fn wasm_runtime_load(
+        bytes: *mut u8,
+        size: u32,
+        error: *mut c_char,
+        error_size: u32,
+    ) -> *mut Module;
+    pub(crate) fn wasm_runtime_register_module(
+        name: *const c_char,
+        module: *mut Module,
+        error: *mut c_char,
+        error_size: u32,
+    ) -> bool;
+    pub(crate) fn wasm_runtime_unload_registered_module(module: *mut Module) -> bool;
+    pub(crate) fn wasm_runtime_get_import_count(module: *mut Module) -> i32;
+    pub(crate) fn wasm_runtime_get_import_type(
+        module: *mut Module,
+        index: i32,
+        import: *mut ImportType,
+    );
+    pub(crate) fn wasm_runtime_get_export_count(module: *mut Module) -> i32;
+    pub(crate) fn wasm_runtime_get_export_type(
+        module: *mut Module,
+        index: i32,
+        export: *mut ExportType,
+    );
+
+    pub(crate) fn wasm_runtime_instantiation_args_create(args: *mut *mut InstantiationArgs)
+    -> bool;
+    pub(crate) fn wasm_runtime_instantiation_args_destroy(args: *mut InstantiationArgs);
+    pub(crate) fn wasm_runtime_instantiation_args_set_default_stack_size(
+        args: *mut InstantiationArgs,
+        size: u32,
+    );
+    pub(crate) fn wasm_runtime_instantiation_args_set_linked_inst(
+        args: *mut InstantiationArgs,
+        first: *mut Instance,
+    ) -> bool;
+    pub(crate) fn wasm_runtime_instantiation_args_set_wasi_arg(
+        args: *mut InstantiationArgs,
+        argv: *mut *mut c_char,
+        argc: i32,
+    );
+    pub(crate) fn wasm_runtime_instantiation_args_set_wasi_env(
+        args: *mut InstantiationArgs,
+        env: *mut *const c_char,
+        count: u32,
+    );
+    pub(crate) fn wasm_runtime_instantiation_args_set_wasi_dir(
+        args: *mut InstantiationArgs,
+        dirs: *mut *const c_char,
+        count: u32,
+        mapped: *mut *const c_char,
+        mapped_count: u32,
+    );
+    pub(crate) fn wasm_runtime_instantiation_args_set_wasi_stdio(
+        args: *mut InstantiationArgs,
+        stdin: i64,
+        stdout: i64,
+        stderr: i64,
+    );
+    pub(crate) fn wasm_runtime_instantiate_ex2(
+        module: *mut Module,
+        args: *const InstantiationArgs,
+        error: *mut c_char,
+        error_size: u32,
+    ) -> *mut Instance;
+    pub(crate) fn wasm_runtime_deinstantiate(instance: *mut Instance);
+    pub(crate) fn wasm_runtime_get_module(instance: *mut Instance) -> *mut Module;
+
+    pub(crate) fn wasm_runtime_create_exec_env(instance: *mut Instance, stack: u32)
+    -> *mut ExecEnv;
+    pub(crate) fn wasm_runtime_destroy_exec_env(env: *mut ExecEnv);
+    pub(crate) fn wasm_runtime_get_module_inst(env: *mut ExecEnv) -> *mut Instance;
+    pub(crate) fn wasm_runtime_lookup_function(
+        instance: *mut Instance,
+        name: *const c_char,
+    ) -> *mut Function;
+    pub(crate) fn wasm_func_get_param_count(
+        function: *mut Function,
+        instance: *mut Instance,
+    ) -> u32;
+    pub(crate) fn wasm_func_get_result_count(
+        function: *mut Function,
+        instance: *mut Instance,
+    ) -> u32;
+    pub(crate) fn wasm_runtime_call_wasm(
+        env: *mut ExecEnv,
+        function: *mut Function,
+        argc: u32,
+        argv: *mut u32,
+    ) -> bool;
+    pub(crate) fn wasm_runtime_call_func_ref(
+        env: *mut ExecEnv,
+        function: *mut c_void,
+        argc: u32,
+        argv: *mut u32,
+    ) -> bool;
+    pub(crate) fn wasm_func_obj_get_func_type(function: *mut c_void) -> *mut FuncType;
+    pub(crate) fn wasm_func_type_get_param_count(ty: *mut FuncType) -> u32;
+    pub(crate) fn wasm_func_type_get_result_count(ty: *mut FuncType) -> u32;
+    pub(crate) fn wasm_func_type_get_param_type(ty: *mut FuncType, index: u32) -> ValueType;
+
+    pub(crate) fn wasm_runtime_set_exception(instance: *mut Instance, exception: *const c_char);
+    pub(crate) fn wasm_runtime_clear_exception(instance: *mut Instance);
+    /// Not in `wasm_export.h`, whose `wasm_runtime_terminate` looks for the
+    /// `ExecEnv` by the instance, and a call to another one changes that of an
+    /// `ExecEnv`. With no exception it clears the one there is.
+    pub(crate) fn wasm_cluster_set_exception(env: *mut ExecEnv, exception: *const c_char);
+    /// Not in `wasm_export.h`, whose `wasm_runtime_get_exception` gives a
+    /// pointer into the instance.
+    pub(crate) fn wasm_runtime_copy_exception(
+        instance: *mut Instance,
+        exception: *mut c_char,
+    ) -> bool;
+    pub(crate) fn wasm_copy_callstack(
+        env: *mut ExecEnv,
+        frames: *mut CallFrame,
+        length: u32,
+        skip: u32,
+        error: *mut c_char,
+        error_size: u32,
+    ) -> u32;
+}
