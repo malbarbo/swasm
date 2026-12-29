@@ -549,20 +549,18 @@ INSTANTIATE_TEST_SUITE_P(
         module_of_sections(
             { { 0x01, 0x01, 0x60, 0x00, 0x00 },
               { 0x03, 0x01, 0x00 },
-              joined({ 0x0a, 0x01 },
-                     code_entry(joined(joined({ 0x01 }, too_many), { 0x7f }),
-                                {})) }),
+              joined({ 0x0a },
+                     vec(1, code_entry(joined(joined({ 0x01 }, too_many),
+                                              { 0x7f }),
+                                       {}))) }),
         "local count too large" }),
     case_name);
 
-/* A module with one function of the type 1, which is [] -> [] */
+/* A module with the body in a function of the type 1, which is [] -> [] */
 static Bytes
 function_after_type(const Bytes &type_0, const Bytes &body)
 {
-    return module_of_sections(
-        { joined(joined({ 0x01, 0x02 }, type_0), func_type),
-          { 0x03, 0x01, 0x01 },
-          joined({ 0x0a, 0x01 }, code_entry({ 0x00 }, body)) });
+    return table_module({ 2, joined(type_0, func_type), 1, {}, {}, {}, body });
 }
 
 /* (import "env" "f" (func)), which the sections in the middle may refer to,
@@ -571,14 +569,14 @@ static Bytes
 refers_to_import(const std::vector<Bytes> &middle)
 {
     std::vector<Bytes> sections = {
-        joined({ 0x01, 0x01 }, func_type),
+        joined({ 0x01 }, vec(1, func_type)),
         { 0x02, 0x01, 0x03, 'e', 'n', 'v', 0x01, 'f', 0x00, 0x00 },
         { 0x03, 0x01, 0x00 },
     };
 
     sections.insert(sections.end(), middle.begin(), middle.end());
     sections.push_back(
-        joined({ 0x0a, 0x01 }, code_entry({ 0x00 }, takes_function_0)));
+        joined({ 0x0a }, vec(1, code_entry({ 0x00 }, takes_function_0))));
     return module_of_sections(sections);
 }
 
