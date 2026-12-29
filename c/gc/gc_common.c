@@ -695,9 +695,7 @@ commit_gc_heap(void *addr, uint32 size)
     uintptr_t start = (uintptr_t)addr & ~(uintptr_t)(page - 1);
     uintptr_t end = (uintptr_t)align_uint64((uintptr_t)addr + size, page);
 
-    return os_mprotect((void *)start, end - start,
-                       MMAP_PROT_READ | MMAP_PROT_WRITE)
-           == 0;
+    return os_mem_commit((void *)start, end - start) == 0;
 }
 
 /* Reserve gc_heap_size bytes of address space for a heap that starts with

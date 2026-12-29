@@ -824,9 +824,7 @@ wasm_mremap_linear_memory(void *mapped_mem, uint64 old_size, uint64 new_size,
         return NULL;
     }
 
-    if (os_mprotect(new_mem + done, commit_size - done,
-                    MMAP_PROT_READ | MMAP_PROT_WRITE)
-        != 0) {
+    if (os_mem_commit(new_mem + done, commit_size - done) != 0) {
         if (!in_place)
             wasm_munmap_linear_memory(new_mem, new_size, new_size);
         return NULL;
@@ -928,9 +926,8 @@ wasm_enlarge_memory_internal(WASMModuleInstanceCommon *module,
 #else
     if (full_size_mmaped) {
 
-        if (os_mprotect(memory->memory_data_end,
-                        total_size_new - total_size_old,
-                        MMAP_PROT_READ | MMAP_PROT_WRITE)
+        if (os_mem_commit(memory->memory_data_end,
+                          total_size_new - total_size_old)
             != 0) {
             ret = false;
             goto return_func;

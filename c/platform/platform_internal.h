@@ -117,6 +117,10 @@ os_sigreturn();
 
 #define os_getpagesize getpagesize
 
+/* Make reserved pages usable. 0 is a success. */
+#define os_mem_commit(addr, size) \
+    os_mprotect(addr, size, MMAP_PROT_READ | MMAP_PROT_WRITE)
+
 #ifdef __linux__
 /* os_mremap moves the pages, with no copy */
 #define OS_ENABLE_MREMAP
