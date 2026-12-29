@@ -556,6 +556,37 @@ function_after_type(const Bytes &type_0, const Bytes &body)
           joined({ 0x0a, 0x01 }, code_entry({ 0x00 }, body)) });
 }
 
+/* (import "env" "f" (func)), which the sections in the middle may refer to,
+   and (func (drop (ref.func 0))) */
+static Bytes
+refers_to_import(const std::vector<Bytes> &middle)
+{
+    std::vector<Bytes> sections = {
+        joined({ 0x01, 0x01 }, func_type),
+        { 0x02, 0x01, 0x03, 'e', 'n', 'v', 0x01, 'f', 0x00, 0x00 },
+        { 0x03, 0x01, 0x00 },
+    };
+
+    sections.insert(sections.end(), middle.begin(), middle.end());
+    sections.push_back(
+        joined({ 0x0a, 0x01 }, code_entry({ 0x00 }, takes_function_0)));
+    return module_of_sections(sections);
+}
+
+/* An import does not declare its function */
+INSTANTIATE_TEST_SUITE_P(
+    DeclaredImport, LoaderChecksTest,
+    testing::Values(
+        LoadCase{ "only_imported", refers_to_import({}),
+                  "undeclared function reference" },
+        LoadCase{ "exported",
+                  refers_to_import({ { 0x07, 0x01, 0x01, 'f', 0x00, 0x00 } }),
+                  nullptr },
+        LoadCase{ "in_a_segment",
+                  refers_to_import({ { 0x09, 0x01, 0x03, 0x00, 0x01, 0x00 } }),
+                  nullptr }),
+    case_name);
+
 /* A get of a field, or of an element, of i32 */
 static LoadCase
 get_from_i32(const char *name, uint8_t opcode, const char *error)

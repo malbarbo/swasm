@@ -768,14 +768,22 @@ take_const_expr_array_length(ConstExprContext *const_expr_ctx, uint32 *p_length,
 }
 #endif /* end of WASM_ENABLE_GC != 0 */
 
+/* Whether something outside the bodies refers to the function */
+static bool *
+declared_ref_of(WASMModule *module, uint32 func_idx)
+{
+    if (func_idx < module->import_function_count)
+        return &module->import_functions[func_idx].u.function.is_declared_ref;
+    return &module->functions[func_idx - module->import_function_count]
+                ->is_declared_ref;
+}
+
 /* Note that the global, the table, the element segment or the export being
    loaded refers to the function */
 static void
 declare_func_ref(WASMModule *module, uint32 func_idx)
 {
-    if (func_idx >= module->import_function_count)
-        module->functions[func_idx - module->import_function_count]
-            ->is_declared_ref = true;
+    *declared_ref_of(module, func_idx) = true;
 }
 
 /* for init expr
@@ -15865,12 +15873,8 @@ re_scan:
                 }
 
                 /* A body can refer only to a function that something outside
-                   the bodies refers to, or that is an import or an export */
-                if (func_idx >= module->import_function_count
-                    && !module
-                            ->functions[func_idx
-                                        - module->import_function_count]
-                            ->is_declared_ref) {
+                   the bodies refers to, an import too */
+                if (!*declared_ref_of(module, func_idx)) {
                     set_error_buf(error_buf, error_buf_size,
                                   "undeclared function reference");
                     goto fail;
