@@ -17,6 +17,9 @@ closes an item deletes its line; the commit that opens an item adds it.
 - **The crate has no SIMD and no multi-memory**: SIMD needs SIMDe in the crate, and
   `c/crate.txt` turns them on. jwonder uses more than one memory.
 
+- **`fd_pread` and `fd_pwrite` with no buffer give `EINVAL`**, on every system, and
+  wasmtime gives 0 bytes. `fd_read` and `fd_write` give 0 bytes.
+
 ## Speed
 
 - **The latency of a call in the fast interpreter**: it loads the hot memory
