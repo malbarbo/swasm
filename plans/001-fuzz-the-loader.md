@@ -85,8 +85,8 @@ For each module, `fuzz_loader.c`:
 4. Unloads the module with `wasm_runtime_unload_registered_module`, as the crate
    does. With `WASM_ENABLE_MULTI_MODULE`, `wasm_runtime_unload` does nothing.
 5. Loads it again with `lazy_validation`, translates each function until one is
-   refused, and compares the answer and the message with those of the first
-   load.
+   refused, and compares the answer with that of the first load. Their messages
+   may differ: of a module with two errors, each load finds another one first.
 6. Compares the answer of the first load with the one of the reference.
 7. Ends the runtime, and checks that no block of the allocator is left.
 

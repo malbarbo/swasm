@@ -326,7 +326,8 @@ The prefix is the part of the tree: `crate:` for `src/`, `fast:`, `classic:`, `l
 ### Exceptions
 
 - `unsafe` is in the modules that call the C or that it calls: `ffi.rs`,
-  `process.rs`, `instance.rs`, `run.rs` and `session.rs`.
+  `process.rs`, `instance.rs`, `run.rs` and `session.rs`, and in the function
+  that the fuzzer calls, in `tests/fuzz/reference/`.
 - The C code has its tests in `tests/`, not in the file it tests.
 - `tests/check.py` takes more than a minute (`PENDING.md`).
 - `accept.py` and `run.py` take the compilers of the three languages from their

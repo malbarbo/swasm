@@ -1,0 +1,202 @@
+//! What wasmparser says of a module, for `fuzz_loader.c`, which declares the same
+//! types.
+
+use std::ffi::c_char;
+
+use wasmparser::{
+    CompositeInnerType, ExternalKind, Parser, Payload, TypeRef, Validator, WasmFeatures,
+};
+
+/// The answer for a module.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Verdict {
+    /// It is not valid.
+    Refused = 0,
+    /// It is valid.
+    Accepted = 1,
+    /// It passes a limit of wasmparser, which the specification does not have.
+    PastLimit = 2,
+}
+
+/// The module has a name with a 0.
+const ZERO_IN_NAME: u32 = 1 << 0;
+/// It imports a table or a memory of `spectest`.
+const SPECTEST: u32 = 1 << 1;
+/// It imports a table whose references can not be null.
+const NON_NULL_TABLE: u32 = 1 << 2;
+/// It imports something of WASI.
+const WASI: u32 = 1 << 3;
+/// It imports something of WASI, and has no memory exported as `memory`.
+const WASI_WITHOUT_MEMORY: u32 = 1 << 4;
+/// It imports a function by its exact type, of a proposal that is off.
+const EXACT_FUNC: u32 = 1 << 5;
+/// It has a function that may need more cells than an offset of 16 bits reaches.
+const LARGE_FUNC: u32 = 1 << 6;
+
+/// The cells that the offsets of the fast interpreter reach.
+const MAX_CELLS: u64 = i16::MAX as u64;
+
+/// What wasmparser says when a module passes one of its limits.
+const LIMITS: [&str; 7] = [
+    "exceeds limit of",
+    "exceeds the limit of",
+    " size is out of bounds",
+    "string size out of bounds",
+    "sub type hierarchy too deep",
+    "too many locals",
+    "implementation limit",
+];
+
+/// The features of `c/crate.txt`, and the legacy exceptions, which only the classic
+/// interpreter has.
+fn features(classic: bool) -> WasmFeatures {
+    let features = WasmFeatures::WASM1
+        | WasmFeatures::BULK_MEMORY
+        | WasmFeatures::BULK_MEMORY_OPT
+        | WasmFeatures::CALL_INDIRECT_OVERLONG
+        | WasmFeatures::EXCEPTIONS
+        | WasmFeatures::EXTENDED_CONST
+        | WasmFeatures::FUNCTION_REFERENCES
+        | WasmFeatures::GC
+        | WasmFeatures::GC_TYPES
+        | WasmFeatures::MULTI_VALUE
+        | WasmFeatures::REFERENCE_TYPES
+        | WasmFeatures::SATURATING_FLOAT_TO_INT
+        | WasmFeatures::SIGN_EXTENSION
+        | WasmFeatures::TAIL_CALL;
+    if classic {
+        features | WasmFeatures::LEGACY_EXCEPTIONS
+    } else {
+        features
+    }
+}
+
+/// The answer for a module, with the message of a refusal.
+fn validate(module: &[u8], classic: bool) -> (Verdict, String) {
+    match Validator::new_with_features(features(classic)).validate_all(module) {
+        Ok(_) => (Verdict::Accepted, String::new()),
+        Err(error) => {
+            let message = error.to_string();
+            let limit = LIMITS.iter().any(|limit| message.contains(limit));
+            let verdict = if limit {
+                Verdict::PastLimit
+            } else {
+                Verdict::Refused
+            };
+            (verdict, message)
+        }
+    }
+}
+
+/// What a valid module has that the loader may refuse.
+fn causes(module: &[u8]) -> wasmparser::Result<u32> {
+    let mut causes = 0;
+    let mut most_params = 0;
+    let mut exports_memory = false;
+    let mut name = |name: &str| {
+        if name.contains('\0') {
+            causes |= ZERO_IN_NAME;
+        }
+    };
+    let mut others = 0;
+    for payload in Parser::new(0).parse_all(module) {
+        match payload? {
+            Payload::TypeSection(types) => {
+                for ty in types.into_iter().flatten().flat_map(|g| g.into_types()) {
+                    if let CompositeInnerType::Func(func) = ty.composite_type.inner {
+                        most_params = most_params.max(func.params().len() as u64);
+                    }
+                }
+            }
+            Payload::ImportSection(imports) => {
+                for import in imports.into_imports() {
+                    let import = import?;
+                    name(import.module);
+                    name(import.name);
+                    let spectest = import.module == "spectest";
+                    others |= match import.ty {
+                        TypeRef::Table(table) => {
+                            (if spectest { SPECTEST } else { 0 })
+                                | (if table.element_type.is_nullable() {
+                                    0
+                                } else {
+                                    NON_NULL_TABLE
+                                })
+                        }
+                        TypeRef::Memory(_) if spectest => SPECTEST,
+                        TypeRef::FuncExact(_) => EXACT_FUNC,
+                        _ => 0,
+                    };
+                    if ["wasi_unstable", "wasi_snapshot_preview1"].contains(&import.module) {
+                        others |= WASI;
+                    }
+                }
+            }
+            Payload::ExportSection(exports) => {
+                for export in exports {
+                    let export = export?;
+                    name(export.name);
+                    exports_memory |=
+                        export.kind == ExternalKind::Memory && export.name == "memory";
+                }
+            }
+            Payload::CodeSectionEntry(body) => {
+                let mut locals = most_params;
+                for local in body.get_locals_reader()? {
+                    locals += u64::from(local?.0);
+                }
+                // A value takes up to 2 cells, and an instruction leaves one or takes a
+                // constant.
+                if 2 * (locals + body.range().len() as u64) > MAX_CELLS {
+                    others |= LARGE_FUNC;
+                }
+            }
+            Payload::CustomSection(custom) => {
+                name(custom.name());
+            }
+            _ => {}
+        }
+    }
+    causes |= others;
+    if causes & WASI != 0 && !exports_memory {
+        causes |= WASI_WITHOUT_MEMORY;
+    }
+    Ok(causes)
+}
+
+/// The answer of wasmparser, for C.
+#[repr(C)]
+#[derive(Debug)]
+pub struct Answer {
+    verdict: Verdict,
+    /// Of a module that is accepted.
+    causes: u32,
+    /// Ends in a 0.
+    message: [c_char; 256],
+}
+
+/// Validates the module of `size` bytes at `module`.
+///
+/// # Safety
+///
+/// `module` points to `size` bytes, which nothing writes to during the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn reference_answer(module: *const u8, size: usize, classic: bool) -> Answer {
+    // SAFETY: the caller gives the bytes.
+    let module = unsafe { std::slice::from_raw_parts(module, size) };
+    let (verdict, text) = validate(module, classic);
+    let mut message = [0; 256];
+    for (to, from) in message.iter_mut().zip(text.bytes().take(255)) {
+        *to = from as c_char;
+    }
+    let causes = match verdict {
+        Verdict::Accepted => causes(module).expect("a valid module parses"),
+        Verdict::Refused | Verdict::PastLimit => 0,
+    };
+    Answer {
+        verdict,
+        causes,
+        message,
+    }
+}

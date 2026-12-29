@@ -99,7 +99,12 @@ def build(interpreter: str, jobs: int) -> Path:
     compiler = os.environ.get("FUZZ_CC")
     if not compiler:
         raise SystemExit("no FUZZ_CC: run it in the shell .#fuzz")
+    target = OUT / "reference"
+    manifest = str(ROOT / "tests/fuzz/reference/Cargo.toml")
+    reference = ["cargo", "build", "--locked", "--release", "--target-dir"]
+    execute([*reference, str(target), "--manifest-path", manifest], log)
     configure = ["cmake", "-S", str(ROOT / "tests/fuzz"), "-B", str(directory)]
+    configure += [f"-DFUZZ_REFERENCE={target / 'release/libreference.a'}"]
     configure += [f"-DCMAKE_C_COMPILER={compiler}", f"-DFUZZ_CLASSIC={classic}"]
     execute(configure, log)
     execute(["cmake", "--build", str(directory), "-j", str(jobs)], log)

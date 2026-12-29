@@ -3,6 +3,7 @@ cmake_minimum_required(VERSION 3.14)
 project(fuzz C ASM)
 
 # FUZZ_CLASSIC: the classic interpreter in the place of the fast one
+# FUZZ_REFERENCE: the library of reference/
 
 get_filename_component(SWASM_C_DIR ${CMAKE_CURRENT_LIST_DIR}/../../c ABSOLUTE)
 include(${CMAKE_CURRENT_LIST_DIR}/../../cmake/target.cmake)
@@ -45,4 +46,4 @@ target_compile_options(fuzz_loader PRIVATE $<$<COMPILE_LANGUAGE:C>:
   -fsanitize=fuzzer,address,undefined -fno-sanitize=alignment
   -fno-sanitize-recover=all>)
 target_link_options(fuzz_loader PRIVATE -fsanitize=fuzzer,address,undefined)
-target_link_libraries(fuzz_loader PRIVATE m dl pthread)
+target_link_libraries(fuzz_loader PRIVATE ${FUZZ_REFERENCE} m dl pthread)

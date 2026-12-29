@@ -1,0 +1,25 @@
+[package]
+name = "reference"
+version = "0.0.0"
+edition = "2024"
+license = "Apache-2.0 WITH LLVM-exception"
+description = "What wasmparser says of a module, for the fuzzer of the loader"
+publish = false
+
+[lib]
+crate-type = ["staticlib"]
+
+[lints.rust]
+missing_docs = "warn"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"
+
+[dependencies]
+# Validates the modules. The version is that of the crate of the root, which does
+# not need `validate`.
+wasmparser = { version = "0.254", default-features = false, features = ["std", "validate", "features"] }
+
+[profile.release]
+# A panic ends the fuzzer, which keeps the input.
+panic = "abort"
