@@ -10,9 +10,10 @@ interp/wasm_interp_classic.c CLASSIC_INTERP
 interp/wasm_interp_fast.c FAST_INTERP
 interp/wasm_loader.c
 interp/wasm_runtime.c
+platform/dir_list.c LIBC_WASI
 platform/libc_errno.c LIBC_WASI
 platform/platform_init.c
-platform/posix_blocking_op.c
+platform/posix_blocking_op.c WAKEUP_BLOCKING_OP
 platform/posix_clock.c LIBC_WASI
 platform/posix_file.c LIBC_WASI
 platform/posix_malloc.c
@@ -41,7 +42,7 @@ util/bh_queue.c
 util/bh_vector.c
 util/ems_alloc.c
 util/ems_gc.c
-util/ems_hmu.c
+util/ems_hmu.c GC_HEAP_VERIFY
 util/ems_kfc.c
 util/mem_alloc.c
 wasi/libc_wasi_wrapper.c LIBC_WASI

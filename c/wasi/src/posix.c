@@ -2158,12 +2158,6 @@ poll_descriptors(wasm_exec_env_t exec_env, struct fd_table *ft,
                     if (os_ioctl(fos[i]->file_handle, FIONREAD, &l) == 0)
                         nbytes = (__wasi_filesize_t)l;
                 }
-#ifdef __APPLE__
-                // The descriptor is open, as its object is referenced. macOS
-                // answers this for a device and a directory, which never wait.
-                if ((pfds[i].revents & POLLNVAL) != 0)
-                    pfds[i].revents = pfds[i].events;
-#endif
                 if ((pfds[i].revents & POLLNVAL) != 0) {
                     // Bad file descriptor. This normally cannot occur, as
                     // referencing the file descriptor object will always ensure

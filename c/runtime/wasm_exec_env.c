@@ -25,7 +25,7 @@
 /* A stack from this size on is mapped, and not of the allocator: the free of
    macOS walks a large block, and the malloc of musl clears its pages. A small
    one, as that of an instantiation, is faster from the allocator. */
-#define MAPPED_STACK_SIZE_MIN (1024 * 1024)
+#define MAPPED_STACK_SIZE_MIN BH_MB
 
 /* ASan sees an access past a block of the allocator, and not of a mapping */
 #if defined(__SANITIZE_ADDRESS__)

@@ -4,14 +4,14 @@
  */
         .text
         .align  2
-#ifndef __APPLE__
+#ifndef BH_PLATFORM_DARWIN
         .globl invokeNative
         .type  invokeNative, function
 invokeNative:
 #else
         .globl _invokeNative
 _invokeNative:
-#endif /* end of __APPLE__ */
+#endif /* end of BH_PLATFORM_DARWIN */
 
 /*
  * Arguments passed in:

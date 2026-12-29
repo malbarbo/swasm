@@ -3,7 +3,6 @@
 # feature is built if WASM_ENABLE_<feature> is here.
 _GNU_SOURCE
 NDEBUG
-WASM_HAVE_MREMAP=1
 BH_MALLOC=wasm_runtime_malloc
 BH_FREE=wasm_runtime_free
 WASM_ENABLE_FAST_INTERP=1

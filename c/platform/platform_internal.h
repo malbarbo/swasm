@@ -117,6 +117,11 @@ os_sigreturn();
 
 #define os_getpagesize getpagesize
 
+#ifdef __linux__
+/* os_mremap moves the pages, with no copy */
+#define OS_ENABLE_MREMAP
+#endif
+
 #if WASM_DISABLE_WAKEUP_BLOCKING_OP == 0
 #define OS_ENABLE_WAKEUP_BLOCKING_OP
 #endif

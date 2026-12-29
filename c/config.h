@@ -103,10 +103,6 @@
 #define WASM_ENABLE_COPY_CALL_STACK 0
 #endif
 
-#ifndef WASM_HAVE_MREMAP
-#define WASM_HAVE_MREMAP 0
-#endif
-
 /* Bulk memory operation */
 #ifndef WASM_ENABLE_BULK_MEMORY
 #define WASM_ENABLE_BULK_MEMORY 0

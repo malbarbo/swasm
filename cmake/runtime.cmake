@@ -93,6 +93,8 @@ foreach(_feature
     HW_BOUND_CHECK STACK_HW_BOUND_CHECK WAKEUP_BLOCKING_OP)
   if(SWASM_DISABLE_${_feature} EQUAL 1)
     add_definitions(-DWASM_DISABLE_${_feature}=1)
+  else()
+    set(SWASM_BUILD_${_feature} 1)
   endif()
 endforeach()
 if(SWASM_CONFIGURABLE_BOUNDS_CHECKS EQUAL 1)
@@ -142,7 +144,7 @@ endif()
 
 # The target and the platform
 add_definitions(
-  -DBUILD_TARGET_${SWASM_BUILD_TARGET} -D_GNU_SOURCE -DWASM_HAVE_MREMAP=1
+  -DBUILD_TARGET_${SWASM_BUILD_TARGET} -D_GNU_SOURCE
   -DBH_MALLOC=wasm_runtime_malloc -DBH_FREE=wasm_runtime_free)
 if(SWASM_BUILD_TARGET MATCHES "AARCH64|ARM|THUMB")
   add_definitions(-DBUILD_TARGET="${SWASM_BUILD_TARGET}")

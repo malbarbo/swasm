@@ -235,7 +235,7 @@ os_munmap(void *addr, size_t size)
     }
 }
 
-#if WASM_HAVE_MREMAP != 0
+#ifdef OS_ENABLE_MREMAP
 void *
 os_mremap(void *old_addr, size_t old_size, size_t new_size)
 {

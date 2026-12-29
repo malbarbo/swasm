@@ -141,8 +141,10 @@ each call, but its limits have to follow the module. It stays there.
   `tests/fuzz/CMakeLists.txt`. Now they take a second word as a feature, and the two
   of cmake compile a line with three without looking at it. cmake builds only for
   Linux, so it takes `unix`.
-- `c/crate.txt` stays common. `build.rs` takes `WASM_HAVE_MREMAP` out where there is
-  no `mremap`.
+- `c/crate.txt` stays common. Whether there is an `mremap` is of `platform_internal.h`,
+  as `OS_ENABLE_MREMAP`. With none, a linear memory reserves address space up to the
+  next power of two and grows in place: to copy it at each `memory.grow` took 18.3 s on
+  macOS for 64 MiB.
 - On macOS `build.rs` gives the C the version that `$RUSTC --print deployment-target
   --target $TARGET` says, with `cc::Build::env`, which `cc` reads before the SDK. The
   answer already follows `MACOSX_DEPLOYMENT_TARGET`, so `build.rs` runs again when that
@@ -161,8 +163,7 @@ each call, but its limits have to follow the module. It stays there.
   `wasm_c_api.h`, goes away: the library is static.
 - `cc` writes `-std:gnu99`, which clang-cl ignores with a warning. For it `build.rs`
   gives `/clang:-std=gnu99`. `cc` turns the level 3 into `/O2`, which is `-O3` there.
-- The headers of MSVC lack what MinGW has: `clockid_t` and `CLOCK_MONOTONIC`
-  (`locking.h`), and `strtok_r` (`bh_common.c`).
+- The headers of MSVC lack what MinGW has: `strtok_r` (`bh_common.c`).
 - `build.rs` links `ntdll`, `bcrypt` and `pathcch`, and `ws2_32` for the `htonl` of
   `posix.c`, which needs no `WSAStartup`.
 - Another system or architecture is still refused, with its name.
@@ -206,8 +207,10 @@ What differs from Linux, and gets a test:
 - **`fd_readdir`** loses its place. The `telldir` of macOS gives 0 after the first
   entry, which in WASI is the start, so a list in a small buffer had an entry twice.
   `rewinddir` makes the older places invalid, and each new `telldir` looks at all the
-  others: a list of 20,000 files took 0.73 s, and 0.02 s without it. There the place
-  is the count of the entries that were read, and to go to one reads from the start.
+  others: a list of 20,000 files took 0.73 s, and 0.02 s without it. The entries are
+  all read at the start of a list (`dir_list.c`), and the place is an index of them. A
+  count of what `readdir` gives again missed files when others were removed. Windows
+  uses the same list.
 - **`poll_oneoff`** gives `EBADF` for `/dev/null` and a directory, as `poll` answers
   `POLLNVAL` for them. The descriptor is open, so it is ready. A terminal and a pipe
   work.
@@ -217,7 +220,8 @@ What differs from Linux, and gets a test:
 - **`fd_pread` and `fd_pwrite`**: `preadv` and `pwritev` are of macOS 11. The buffers go
   one at a time, until one is short.
 - **`fd_sync` and `fd_datasync`** use `F_FULLFSYNC`, as the `std` of Rust does. `fsync`
-  there leaves the data in the cache of the disk. It took 18 ms, against 0.06 ms.
+  there leaves the data in the cache of the disk. It took 18 ms, against 0.06 ms. A file
+  system without it, as some of the network, gets `fsync`.
 
 ### arm64 of Apple
 

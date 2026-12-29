@@ -767,16 +767,14 @@ wasm_runtime_set_mem_bound_check_bytes(WASMMemoryInstance *memory,
 static uint64
 linear_memory_reserve(uint64 size)
 {
-#if WASM_HAVE_MREMAP == 0
-    uint64 reserve = 1024 * 1024;
+#ifdef OS_ENABLE_MREMAP
+    return size;
+#else
+    uint64 reserve = BH_MB;
 
-    if (size == 0)
-        return 0;
     while (reserve < size)
         reserve *= 2;
     return reserve;
-#else
-    return size;
 #endif
 }
 
@@ -791,7 +789,13 @@ static void *
 wasm_mremap_linear_memory(void *mapped_mem, uint64 old_size, uint64 new_size,
                           uint64 commit_size)
 {
-    void *new_mem;
+    uint8 *new_mem;
+    /* never with mremap, where the reserve is the size */
+    bool in_place =
+        mapped_mem
+        && linear_memory_reserve(old_size) == linear_memory_reserve(new_size);
+    /* what can be read and written already, in whole pages */
+    uint64 done = in_place ? old_size & ~(uint64)(os_getpagesize() - 1) : 0;
 
     bh_assert(new_size > 0);
     bh_assert(new_size > old_size);
@@ -804,21 +808,15 @@ wasm_mremap_linear_memory(void *mapped_mem, uint64 old_size, uint64 new_size,
     }
 #endif
 
-#if WASM_HAVE_MREMAP == 0
-    if (mapped_mem
-        && linear_memory_reserve(old_size) == linear_memory_reserve(new_size))
-        return os_mprotect(mapped_mem, commit_size,
-                           MMAP_PROT_READ | MMAP_PROT_WRITE)
-                       == 0
-                   ? mapped_mem
-                   : NULL;
-#else
-    if (mapped_mem) {
+    if (in_place) {
+        new_mem = mapped_mem;
+    }
+#ifdef OS_ENABLE_MREMAP
+    else if (mapped_mem) {
         new_mem = os_mremap(mapped_mem, old_size, new_size);
     }
-    else
 #endif
-    {
+    else {
         new_mem = os_mmap(NULL, linear_memory_reserve(new_size), MMAP_PROT_NONE,
                           MMAP_MAP_NONE, os_get_invalid_handle());
     }
@@ -826,14 +824,16 @@ wasm_mremap_linear_memory(void *mapped_mem, uint64 old_size, uint64 new_size,
         return NULL;
     }
 
-    if (os_mprotect(new_mem, commit_size, MMAP_PROT_READ | MMAP_PROT_WRITE)
+    if (os_mprotect(new_mem + done, commit_size - done,
+                    MMAP_PROT_READ | MMAP_PROT_WRITE)
         != 0) {
-        wasm_munmap_linear_memory(new_mem, new_size, new_size);
+        if (!in_place)
+            wasm_munmap_linear_memory(new_mem, new_size, new_size);
         return NULL;
     }
 
-#if WASM_HAVE_MREMAP == 0
-    if (mapped_mem) {
+#ifndef OS_ENABLE_MREMAP
+    if (mapped_mem && !in_place) {
         /* not bh_memcpy_s, which takes at most UINT32_MAX bytes */
         memcpy(new_mem, mapped_mem, old_size);
         wasm_munmap_linear_memory(mapped_mem, old_size, old_size);

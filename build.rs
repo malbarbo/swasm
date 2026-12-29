@@ -8,10 +8,6 @@ use std::env;
 use std::fs;
 use std::process::Command;
 
-/// The files that have nothing with the definitions of the crate. The archiver of
-/// macOS warns of each.
-const EMPTY: [&str; 2] = ["platform/posix_blocking_op.c", "util/ems_hmu.c"];
-
 fn main() {
     // c/crate.txt and c/sources.txt are there too.
     println!("cargo::rerun-if-changed=c");
@@ -48,10 +44,7 @@ fn main() {
         build.flag("-mindirect-branch-register");
     }
 
-    let mut definitions = lines("c/crate.txt");
-    if os == "macos" {
-        definitions.retain(|definition| definition != "WASM_HAVE_MREMAP=1");
-    }
+    let definitions = lines("c/crate.txt");
     for definition in &definitions {
         match definition.split_once('=') {
             Some((name, value)) => build.define(name, value),
@@ -63,9 +56,6 @@ fn main() {
             Some((file, feature)) => (file, Some(feature)),
             None => (source.as_str(), None),
         };
-        if EMPTY.contains(&file) {
-            continue;
-        }
         if feature.is_none_or(|f| definitions.contains(&format!("WASM_ENABLE_{f}=1"))) {
             build.file(format!("c/{file}"));
         }
