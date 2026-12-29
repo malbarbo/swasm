@@ -760,11 +760,31 @@ wasm_runtime_set_mem_bound_check_bytes(WASMMemoryInstance *memory,
 {
 }
 
+/* How much address space a linear memory of `size` bytes takes. With no mremap
+   to move the pages, it is the next power of two: the memory grows in place up
+   to it, and a program that grows it by one page copies it only when it
+   doubles. */
+static uint64
+linear_memory_reserve(uint64 size)
+{
+#if WASM_HAVE_MREMAP == 0
+    uint64 reserve = 1024 * 1024;
+
+    if (size == 0)
+        return 0;
+    while (reserve < size)
+        reserve *= 2;
+    return reserve;
+#else
+    return size;
+#endif
+}
+
 static void
 wasm_munmap_linear_memory(void *mapped_mem, uint64 commit_size, uint64 map_size)
 {
     (void)commit_size;
-    os_munmap(mapped_mem, map_size);
+    os_munmap(mapped_mem, linear_memory_reserve(map_size));
 }
 
 static void *
@@ -784,12 +804,23 @@ wasm_mremap_linear_memory(void *mapped_mem, uint64 old_size, uint64 new_size,
     }
 #endif
 
+#if WASM_HAVE_MREMAP == 0
+    if (mapped_mem
+        && linear_memory_reserve(old_size) == linear_memory_reserve(new_size))
+        return os_mprotect(mapped_mem, commit_size,
+                           MMAP_PROT_READ | MMAP_PROT_WRITE)
+                       == 0
+                   ? mapped_mem
+                   : NULL;
+#else
     if (mapped_mem) {
         new_mem = os_mremap(mapped_mem, old_size, new_size);
     }
-    else {
-        new_mem = os_mmap(NULL, new_size, MMAP_PROT_NONE, MMAP_MAP_NONE,
-                          os_get_invalid_handle());
+    else
+#endif
+    {
+        new_mem = os_mmap(NULL, linear_memory_reserve(new_size), MMAP_PROT_NONE,
+                          MMAP_MAP_NONE, os_get_invalid_handle());
     }
     if (!new_mem) {
         return NULL;
@@ -800,6 +831,14 @@ wasm_mremap_linear_memory(void *mapped_mem, uint64 old_size, uint64 new_size,
         wasm_munmap_linear_memory(new_mem, new_size, new_size);
         return NULL;
     }
+
+#if WASM_HAVE_MREMAP == 0
+    if (mapped_mem) {
+        /* not bh_memcpy_s, which takes at most UINT32_MAX bytes */
+        memcpy(new_mem, mapped_mem, old_size);
+        wasm_munmap_linear_memory(mapped_mem, old_size, old_size);
+    }
+#endif
 
     return new_mem;
 }

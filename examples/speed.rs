@@ -26,6 +26,12 @@ const CODE: &str = r#"(module
             (local.set $kept (struct.new $node (local.get $i) (ref.i31 (local.get $i))))
             (local.set $i (i32.add (local.get $i) (i32.const 1)))
             (br_if $next (i32.lt_u (local.get $i) (i32.const 5000000)))))
+    (memory (export "memory") 1)
+    (func (export "grow") (local $i i32)
+        (loop $next
+            (if (i32.eq (memory.grow (i32.const 1)) (i32.const -1)) (then unreachable))
+            (local.set $i (i32.add (local.get $i) (i32.const 1)))
+            (br_if $next (i32.lt_u (local.get $i) (i32.const 1024)))))
     (func (export "nothing")))"#;
 
 /// The least time of `runs` runs of `f`.
@@ -47,10 +53,11 @@ fn main() -> Result<(), Box<dyn Error>> {
     session.start();
     let code = session.instantiate(&wat::parse_str(CODE)?, &[])?;
     let export = |name: &str| session.export(code, name).ok_or(format!("no {name}"));
-    let [calls, turns, objects, nothing] = [
+    let [calls, turns, objects, grow, nothing] = [
         export("calls")?,
         export("loop")?,
         export("objects")?,
+        export("grow")?,
         export("nothing")?,
     ];
     println!(
@@ -65,6 +72,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         "5 million struct.new       {:.1?}",
         least(7, || session.call(&objects))?
     );
+    let time = least(1, || session.call(&grow))?;
+    println!("1024 memory.grow of a page {time:.1?}");
     let many = |time: Duration| time / 200;
     let time = least(15, || (0..200).try_for_each(|_| session.call(&nothing)))?;
     println!("a call of the session      {:.1?}", many(time));

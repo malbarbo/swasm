@@ -218,3 +218,32 @@ fn bytes_after_the_last_entry_of_a_section_are_refused() {
         assert_eq!(message, "section size mismatch");
     }
 }
+
+#[test]
+fn a_memory_that_grows_by_a_page_keeps_what_it_has() {
+    let wat = r#"(module (memory (export "memory") 1)
+        (func (export "run") (local $i i32)
+            (loop $grow
+                (i32.store (i32.mul (local.get $i) (i32.const 0x10000)) (local.get $i))
+                (if (i32.ne (memory.grow (i32.const 1)) (i32.add (local.get $i) (i32.const 1)))
+                    (then unreachable))
+                ;; The new page has only zeros.
+                (if (i32.load offset=0x1fffc (i32.mul (local.get $i) (i32.const 0x10000)))
+                    (then unreachable))
+                (local.set $i (i32.add (local.get $i) (i32.const 1)))
+                (br_if $grow (i32.lt_u (local.get $i) (i32.const 300))))
+            (loop $check
+                (local.set $i (i32.sub (local.get $i) (i32.const 1)))
+                (if (i32.ne (i32.load (i32.mul (local.get $i) (i32.const 0x10000))) (local.get $i))
+                    (then unreachable))
+                (br_if $check (local.get $i)))))"#;
+    assert_eq!(run(&mut session(), wat), Ok(()));
+    // It ends where the memory does, also inside what is reserved.
+    let wat = r#"(module (memory (export "memory") 1)
+        (func (export "run") (drop (memory.grow (i32.const 1)))
+            (drop (i32.load (i32.const 0x20000)))))"#;
+    assert_eq!(
+        trap(run(&mut session(), wat)).kind,
+        TrapKind::MemoryOutOfBounds
+    );
+}

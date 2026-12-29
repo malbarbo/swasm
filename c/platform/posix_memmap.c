@@ -250,12 +250,6 @@ os_mremap(void *old_addr, size_t old_size, size_t new_size)
 
     return ptr;
 }
-#else
-void *
-os_mremap(void *old_addr, size_t old_size, size_t new_size)
-{
-    return os_mremap_slow(old_addr, old_size, new_size);
-}
 #endif
 
 int
