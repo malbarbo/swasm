@@ -306,3 +306,22 @@ TEST_F(FailingAllocTest, load_and_registration)
 {
     EXPECT_GT(load_failing_each_allocation(module_with({}, {}, {}, {})), 0u);
 }
+
+/* The same of the load of a module that an import asks for. The runtime keeps
+   it until it ends. */
+TEST(FailingAllocOfASubModule, load_and_registration)
+{
+    const Bytes table = { 0x70, 0x00, 0x01 };
+    bool failed = true;
+
+    for (int n = 0; failed; n++) {
+        int64_t blocks = failing_alloc_live_blocks;
+
+        ASSERT_TRUE(failing_alloc_runtime_init());
+        LinkedModules modules({ { "m", exporter(KIND_TABLE, table) } });
+        failed = fails_allocation(
+            n, [&] { modules.link(importer("m", KIND_TABLE, table)); });
+        wasm_runtime_destroy();
+        EXPECT_EQ(failing_alloc_live_blocks, blocks) << n;
+    }
+}

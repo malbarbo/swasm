@@ -6674,7 +6674,6 @@ wasm_runtime_load_depended_module(const WASMModuleCommon *parent_module,
     if (!ret) {
         LOG_DEBUG("error: can not register module %s globally\n",
                   sub_module_name);
-        /* others will be unloaded in runtime_destroy() */
         goto unload_module;
     }
 
@@ -6694,7 +6693,8 @@ wasm_runtime_register_sub_module:
     return sub_module;
 
 unload_module:
-    wasm_runtime_unload(sub_module);
+    /* wasm_runtime_unload leaves it to the list, where it is not */
+    wasm_unload((WASMModule *)sub_module);
 
 destroy_file_buffer:
     if (destroyer) {
