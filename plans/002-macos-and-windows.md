@@ -126,6 +126,8 @@ least of 15 runs of 200, from `malloc` and from `os_mmap`, on busy machines:
 | `Session::call`, 64 MiB | 182 to 6.1 us | 3.5 to 3.1 us | 31 to 2.9 us |
 | an instantiation with a `start` | 6.7 to 13.3 us | 1.7 to 3.5 us | 8.6 to 6.4 us |
 
+So only a large stack is mapped.
+
 One stack kept by the session, an item of `PENDING.md`, would also save the few us of
 each call, but its limits have to follow the module. It stays there.
 
@@ -147,8 +149,8 @@ each call, but its limits have to follow the module. It stays there.
   changes.
 - Rust builds for macOS 10.12 on x86_64, and `futimens` and `utimensat` are of 10.13.
   They are then weak symbols, null on 10.12, where a call would crash. The code tests
-  them and answers `ENOTSUP`, with the warning off in those two lines, and
-  `-Werror=unguarded-availability` finds any other.
+  them and answers `ENOTSUP`. A build with `-Wunguarded-availability`, by hand, showed
+  no other: `cc` turns the warnings off, and with them that check.
 - The C knows the system by `__APPLE__` and `_WIN32`. The `BH_PLATFORM_DARWIN` of the
   assembly files becomes `__APPLE__`: clang runs the preprocessor on a `.s` for macOS.
   On Linux nothing does, and the lines with `#` are comments.
@@ -171,18 +173,12 @@ each call, but its limits have to follow the module. It stays there.
 `ATTRIBUTIONS.md` says from which commit. The branches for UWP, JIT, AOT, SGX and
 `uvwasi` do not come. `posix_*.c` get back the parts for macOS, one `#ifdef` for each.
 
-`wasm_exec_env.c` maps the whole `WASMExecEnv`, and frees it by its `wasm_stack_size`.
-All the creators and the thread manager go through its two functions. What changes:
-
-- The block is no longer of the allocator of the program, so a memory pool does not
-  count it. The crate gives no pool.
-- `os_mmap` writes a failure on the stdout, which is of the program that runs. It has
-  to be silent there, as `malloc` was.
-- `wasm_exec_env_create(nullptr, 0)` returned null only because the allocator was not
-  started. Its unit test crashes, and the function gets a check of the module. The
-  other 762 unit tests passed with the change.
-- ASan sees no access past a mapped block. Under ASan the block stays in the
-  allocator, or `check.py --sanitize` loses the end of the wasm stack.
+`wasm_exec_env.c` maps a `WASMExecEnv` whose stack has 1 MiB or more, and frees it by
+its `wasm_stack_size`. All the creators and the thread manager go through its two
+functions. A smaller stack, as the one of an instantiation, stays in the allocator,
+which is faster for it. So does every stack when the runtime has a memory pool, and
+under ASan, which sees no access past a mapped block. `os_mmap` wrote a failure on the
+stdout, which is of the program that runs. It writes nothing, and the caller tells.
 
 `os_mprotect` can not make reserved pages usable on Windows. Instead of an `#ifdef`
 in the GC and in the linear memory, the platform gets `os_mem_commit`, which is

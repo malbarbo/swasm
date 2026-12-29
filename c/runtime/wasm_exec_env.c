@@ -5,6 +5,7 @@
  */
 
 #include "runtime/wasm_exec_env.h"
+#include "runtime/wasm_memory.h"
 #include "runtime/wasm_runtime_common.h"
 #if WASM_ENABLE_GC != 0
 #include "util/mem_alloc.h"
@@ -20,6 +21,55 @@
    use: the start of the stack moves to align the frames */
 #define EXEC_ENV_OVERHEAD \
     (offsetof(WASMExecEnv, wasm_stack_u.bottom) + WASM_INTERP_FRAME_ALIGN)
+
+/* A stack from this size on is mapped, and not of the allocator: the free of
+   macOS walks a large block, and the malloc of musl clears its pages. A small
+   one, as that of an instantiation, is faster from the allocator. */
+#define MAPPED_STACK_SIZE_MIN (1024 * 1024)
+
+/* ASan sees an access past a block of the allocator, and not of a mapping */
+#if defined(__SANITIZE_ADDRESS__)
+#define STACK_IS_MAPPED 0
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer)
+#define STACK_IS_MAPPED 0
+#endif
+#endif
+#ifndef STACK_IS_MAPPED
+#define STACK_IS_MAPPED 1
+#endif
+
+static bool
+is_stack_mapped(uint32 stack_size)
+{
+    /* with a pool, all the memory comes from it */
+    return STACK_IS_MAPPED && stack_size >= MAPPED_STACK_SIZE_MIN
+           && !wasm_runtime_memory_is_pool();
+}
+
+static WASMExecEnv *
+alloc_exec_env(uint32 stack_size)
+{
+    uint64 total_size = EXEC_ENV_OVERHEAD + (uint64)stack_size;
+
+    if (total_size >= UINT32_MAX)
+        return NULL;
+    if (is_stack_mapped(stack_size))
+        /* few calls use the whole stack, and a huge page would take memory
+           that they do not touch */
+        return os_mmap(NULL, total_size, MMAP_PROT_READ | MMAP_PROT_WRITE,
+                       MMAP_MAP_NO_HUGEPAGE_HINT, os_get_invalid_handle());
+    return wasm_runtime_malloc((uint32)total_size);
+}
+
+static void
+free_exec_env(WASMExecEnv *exec_env, uint32 stack_size)
+{
+    if (is_stack_mapped(stack_size))
+        os_munmap(exec_env, EXEC_ENV_OVERHEAD + (uint64)stack_size);
+    else
+        wasm_runtime_free(exec_env);
+}
 
 /* Where the first frame starts */
 static uint8 *
@@ -40,11 +90,9 @@ WASMExecEnv *
 wasm_exec_env_create_internal(struct WASMModuleInstanceCommon *module_inst,
                               uint32 stack_size)
 {
-    uint64 total_size = EXEC_ENV_OVERHEAD + (uint64)stack_size;
-    WASMExecEnv *exec_env;
+    WASMExecEnv *exec_env = alloc_exec_env(stack_size);
 
-    if (total_size >= UINT32_MAX
-        || !(exec_env = wasm_runtime_malloc((uint32)total_size)))
+    if (!exec_env)
         return NULL;
 
     /* Only the header: an interpreter's frame writes every part of the stack
@@ -100,7 +148,7 @@ fail3:
     os_mutex_destroy(&exec_env->wait_lock);
 fail2:
 #endif
-    wasm_runtime_free(exec_env);
+    free_exec_env(exec_env, stack_size);
     return NULL;
 }
 
@@ -124,7 +172,7 @@ wasm_exec_env_destroy_internal(WASMExecEnv *exec_env)
     wasm_drop_caught_exceptions(exec_env, NULL);
 #endif
 #endif
-    wasm_runtime_free(exec_env);
+    free_exec_env(exec_env, exec_env->wasm_stack_size);
 }
 
 WASMExecEnv *
