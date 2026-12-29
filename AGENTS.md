@@ -268,6 +268,8 @@ wasmtime or V8.
 - `tests/spec/`: `run.py`, which runs the suites of the specification and ours.
 - `tests/programs/`: the programs of three compilers, with `accept.py` (they all
   pass) and `run.py` (their speed).
+- `tests/fuzz/`: the fuzzer of the loader. `run.py` builds and runs it, and
+  `reference/` asks wasmparser about the same module.
 - `tests/runner/`: the program that the tests run. `tests/libs/`: the native
   libraries that only the tests use. `tests/crate_library.py` makes the library of
   `build.rs`, which the runner of the run and of the interpreter `crate` links.
@@ -290,6 +292,12 @@ After an update of `flake.lock`, build in new directories.
 
 In the shell `.#aarch64`, `cargo test --target aarch64-unknown-linux-musl --tests`
 runs the crate for that system, under qemu.
+
+In the shell `.#fuzz`, `tests/fuzz/run.py fast` and `tests/fuzz/run.py classic`
+look for a module that breaks the loader, or that it and wasmparser do not agree
+on. Run both for a minute, the default, after a change to the loader, and with
+`--seconds 3600 -j 20` at the end of a plan that changes it. `--case` runs one
+module.
 
 ASan does not see an access past a block inside a memory pool or the GC heap.
 
