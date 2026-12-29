@@ -1,0 +1,88 @@
+name: ci
+
+on:
+  push:
+    # The second ends with plans/002-macos-and-windows.md.
+    branches: [ main, macos-windows ]
+    paths-ignore: [ plans/** ]
+  pull_request:
+    branches: [ main ]
+    paths-ignore: [ plans/** ]
+  workflow_dispatch:
+
+# A push ends the run of the one before it.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  # The crate on the targets that the programs that use it release.
+  # `tests/check.py` runs on the machine of the developer.
+  test:
+    name: Test (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+
+    strategy:
+      # One target that fails leaves the others to finish.
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            target: x86_64-unknown-linux-musl
+
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-musl
+
+          - os: macos-15-intel
+            target: x86_64-apple-darwin
+
+          - os: macos-15
+            target: aarch64-apple-darwin
+
+    steps:
+      - uses: actions/checkout@v7
+
+      # The flake is only for x86_64 Linux, so only the version of Rust comes
+      # from it.
+      - name: Install Rust
+        run: |
+          version=$(sed -n 's/.*rust-bin\.stable\."\([0-9.]*\)".*/\1/p' flake.nix)
+          test -n "$version"
+          rustup toolchain install "$version" --profile minimal --target ${{ matrix.target }}
+          echo "RUSTUP_TOOLCHAIN=$version" >> "$GITHUB_ENV"
+
+      - name: Install musl
+        if: contains(matrix.target, 'linux-musl')
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y musl-tools
+          target=$(echo ${{ matrix.target }} | tr - _)
+          echo "CC_$target=musl-gcc" >> "$GITHUB_ENV"
+          echo "CARGO_TARGET_${target^^}_LINKER=musl-gcc" >> "$GITHUB_ENV"
+
+      - name: Test
+        env:
+          RUST_BACKTRACE: "1"
+        run: cargo test --locked --target ${{ matrix.target }}
+
+      # To compare a system with another, and not with the run before.
+      - name: Speed
+        run: cargo run --locked --release --example speed --target ${{ matrix.target }}
+
+  # The compiler that the crate is going to need on Windows.
+  clang-cl:
+    name: clang-cl
+    runs-on: windows-2022
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - name: Find
+        run: |
+          which -a clang-cl || true
+          find "/c/Program Files/Microsoft Visual Studio/2022" -name clang-cl.exe
+          clang-cl --version

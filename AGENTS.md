@@ -341,5 +341,9 @@ The prefix is the part of the tree: `crate:` for `src/`, `fast:`, `classic:`, `l
   that the fuzzer calls, in `tests/fuzz/reference/`.
 - The C code has its tests in `tests/`, not in the file it tests.
 - `tests/check.py` takes more than a minute (`PENDING.md`).
+- The workflow of GitHub, `.github/workflows/ci.yaml`, does not use the flake, which is
+  only for x86_64 Linux. It takes the version of Rust from `flake.nix`, and the C
+  compiler from the machine that runs it. It runs `cargo test` on Linux with musl and
+  on macOS, on x86_64 and arm64.
 - `accept.py` and `run.py` take the compilers of the three languages from their
   own checkouts.
