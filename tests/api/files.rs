@@ -12,7 +12,7 @@ use crate::guest::{
     APPEND, CREATE, DIR, DIRECTORY, EBADF, EEXIST, EINVAL, EISDIR, ENOENT, ENOTCAPABLE, ENOTDIR,
     ENOTEMPTY, EPIPE, EXCLUSIVE, Errno, Guest, Kind, SYNC, TRUNCATE, Temporary, Wait,
 };
-use crate::with_wasi;
+use crate::{run, with, with_wasi};
 
 const START: i64 = 0;
 const PLACE: i64 = 1;
@@ -211,6 +211,65 @@ fn a_list_goes_on_after_any_entry() {
     let mut names: Vec<_> = entries.into_iter().map(|(name, _)| name).collect();
     names.sort();
     assert_eq!(names, [".", "..", "a", "b", "c", "d"]);
+}
+
+#[test]
+fn a_list_misses_nothing_when_its_files_go() {
+    let (dir, mut guest) = guest();
+    for index in 0..200 {
+        fs::write(dir.path().join(format!("{index:03}")), "").unwrap();
+    }
+    let fd = guest.open(".", DIRECTORY, 0).unwrap();
+    // A buffer has some entries and a part of another, as those of wasi-libc.
+    let mut seen = Vec::new();
+    let list = guest.list_and(fd, 500, |guest, name| {
+        if !name.starts_with('.') {
+            assert_eq!(guest.unlink(name), Ok(()));
+            seen.push(name.to_string());
+        }
+    });
+    assert!(list.is_ok());
+    seen.sort();
+    let all: Vec<_> = (0..200).map(|index| format!("{index:03}")).collect();
+    assert_eq!(seen, all);
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+    // A new list sees the directory as it is now.
+    assert_eq!(guest.list(fd, 500).unwrap().len(), 2);
+}
+
+#[test]
+fn a_call_with_no_buffer_does_nothing() {
+    let (_dir, mut guest) = guest();
+    let fd = guest.open("a", CREATE, 0).unwrap();
+    assert_eq!(guest.write(fd, &[]), Ok(0));
+    assert_eq!(guest.read(fd, &[]), Ok(String::new()));
+}
+
+#[test]
+fn a_buffer_can_have_more_than_two_gib() {
+    let dir = Temporary::new();
+    let path = dir.path().join("in");
+    fs::write(&path, "abc").unwrap();
+    let mut session = with(with_wasi(|wasi| wasi.stdin = File::open(&path).unwrap()));
+    // The second list has a small buffer, and with the next more than 2 GiB.
+    let wat = r#"(module (import "wasi_snapshot_preview1" "fd_read"
+            (func $read (param i32 i32 i32 i32) (result i32)))
+        (import "wasi_snapshot_preview1" "fd_pread"
+            (func $pread (param i32 i32 i32 i64 i32) (result i32)))
+        (memory (export "memory") 0x8002)
+        (data (i32.const 0) "\00\00\01\00\00\00\00\80")
+        (data (i32.const 8) "\00\00\01\00\01\00\00\00\00\00\01\00\ff\ff\ff\7f")
+        (func $got (param $error i32) (param $size i32)
+            (if (local.get $error) (then unreachable))
+            (if (i32.ne (i32.load (i32.const 32)) (local.get $size)) (then unreachable)))
+        (func (export "run")
+            (call $got (call $pread (i32.const 0) (i32.const 0) (i32.const 1) (i64.const 1)
+                (i32.const 32)) (i32.const 2))
+            (call $got (call $read (i32.const 0) (i32.const 0) (i32.const 1) (i32.const 32))
+                (i32.const 3))
+            (call $got (call $read (i32.const 0) (i32.const 8) (i32.const 2) (i32.const 32))
+                (i32.const 0))))"#;
+    assert_eq!(run(&mut session, wat), Ok(()));
 }
 
 #[test]

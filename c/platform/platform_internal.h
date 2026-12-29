@@ -125,7 +125,7 @@ os_set_signal_number_for_blocking_op(int signo);
 
 typedef int os_file_handle;
 #ifdef __APPLE__
-typedef struct os_counted_dir *os_dir_stream;
+typedef struct os_listed_dir *os_dir_stream;
 #else
 typedef DIR *os_dir_stream;
 #endif

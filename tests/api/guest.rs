@@ -376,13 +376,23 @@ impl Guest {
     /// The names and the kinds of a directory, read through a buffer of `size`
     /// bytes from the place that the entry before gives.
     pub fn list(&mut self, fd: i32, size: usize) -> Result<Vec<(String, Kind)>, Errno> {
+        self.list_and(fd, size, |_, _| {})
+    }
+
+    /// The same, and calls `then` with each name after the call that gave it.
+    pub fn list_and(
+        &mut self,
+        fd: i32,
+        size: usize,
+        mut then: impl FnMut(&mut Guest, &str),
+    ) -> Result<Vec<(String, Kind)>, Errno> {
         const HEADER: usize = 24;
         let (mut entries, mut place) = (Vec::new(), 0);
         loop {
             let args = [fd.into(), DATA as i64, size as i64, place, OUT as i64];
             self.call("fd_readdir", &args)?;
             let used = self.u32(OUT) as usize;
-            let mut at = 0;
+            let (mut at, before) = (0, entries.len());
             while at + HEADER <= used {
                 let name = self.u32(DATA + at + 16) as usize;
                 if at + HEADER + name > used {
@@ -393,6 +403,9 @@ impl Guest {
                 let name = self.get(DATA + at + HEADER, name);
                 at += HEADER + name.len();
                 entries.push((String::from_utf8(name).unwrap(), kind));
+            }
+            for (name, _) in &entries[before..] {
+                then(self, name);
             }
             if used < size {
                 return Ok(entries);
