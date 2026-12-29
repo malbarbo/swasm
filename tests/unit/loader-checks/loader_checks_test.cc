@@ -587,6 +587,45 @@ INSTANTIATE_TEST_SUITE_P(
                   nullptr }),
     case_name);
 
+/* A function with the body after an unreachable */
+static LoadCase
+in_dead_code(const char *name, const Bytes &body, const char *error)
+{
+    return { name, function_after_type({ 0x5f, 0x00 }, joined({ 0x00 }, body)),
+             error };
+}
+
+/* What br_on_null, br_on_non_null and ref.as_non_null leave, or hand over, in
+   dead code is a reference, of any type */
+INSTANTIATE_TEST_SUITE_P(
+    ReferenceInDeadCode, LoaderChecksTest,
+    testing::Values(
+        in_dead_code("br_on_null_dropped", { 0xd5, 0x00, 0x1a }, nullptr),
+        /* call_ref 1 */
+        in_dead_code("br_on_null_called", { 0xd5, 0x00, 0x14, 0x01 }, nullptr),
+        /* ref.is_null, drop */
+        in_dead_code("as_non_null_tested", { 0xd4, 0xd1, 0x1a }, nullptr),
+        /* ref.eq, drop */
+        in_dead_code("as_non_null_compared", { 0xd4, 0xd4, 0xd3, 0x1a },
+                     nullptr),
+        /* i64.eqz, drop */
+        in_dead_code("br_on_null_as_i64", { 0xd5, 0x00, 0x50, 0x1a },
+                     "type mismatch: expect i64 but got other"),
+        in_dead_code("as_non_null_as_i32", { 0xd4, 0x45, 0x1a },
+                     "type mismatch: expect i32 but got other"),
+        /* i32.const 0, select, drop */
+        in_dead_code("as_non_null_selected", { 0xd4, 0x41, 0x00, 0x1b, 0x1a },
+                     "type mismatch"),
+        /* block (result i32), unreachable, br_on_non_null 0, i32.const 0,
+           end, drop */
+        in_dead_code("br_on_non_null_to_i32",
+                     { 0x02, 0x7f, 0x00, 0xd6, 0x00, 0x41, 0x00, 0x0b, 0x1a },
+                     "type mismatch: expect i32 but got other"),
+        in_dead_code("br_on_non_null_to_funcref",
+                     { 0x02, 0x70, 0x00, 0xd6, 0x00, 0xd0, 0x70, 0x0b, 0x1a },
+                     nullptr)),
+    case_name);
+
 /* A get of a field, or of an element, of i32 */
 static LoadCase
 get_from_i32(const char *name, uint8_t opcode, const char *error)

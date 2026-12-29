@@ -293,13 +293,21 @@ type2str(uint8 type)
         return "unknown type";
 }
 
+/* Whether it is the type of an operand of dead code, which takes one cell
+   whatever the type it is popped as */
+static bool
+is_any_type(uint8 type)
+{
+    return type == VALUE_TYPE_ANY || type == VALUE_TYPE_ANY_REF;
+}
+
 static bool
 is_32bit_type(uint8 type)
 {
     if (type == VALUE_TYPE_I32
         || type == VALUE_TYPE_F32
         /* the operand stack is in polymorphic state */
-        || type == VALUE_TYPE_ANY
+        || is_any_type(type)
 #if WASM_ENABLE_GC != 0
         || (sizeof(uintptr_t) == 4 && wasm_is_type_reftype(type))
 #elif WASM_ENABLE_REF_TYPES != 0
@@ -9414,9 +9422,21 @@ check_stack_pop(WASMLoaderContext *ctx, uint8 type, char *error_buf,
 #endif
 
     if (block_stack_cell_num > 0) {
-        if (*(ctx->frame_ref - 1) == VALUE_TYPE_ANY)
+        uint8 top_type = *(ctx->frame_ref - 1);
+
+        if (top_type == VALUE_TYPE_ANY)
             /* the stack top is a value of any type, return success */
             return true;
+#if WASM_ENABLE_GC != 0
+        if (top_type == VALUE_TYPE_ANY_REF) {
+            if (type == VALUE_TYPE_ANY_REF || wasm_is_type_reftype(type))
+                return true;
+            set_error_buf_v(error_buf, error_buf_size, "%s%s%s",
+                            "type mismatch: expect ", type2str(type),
+                            " but got other");
+            return false;
+        }
+#endif
     }
 
 #if WASM_ENABLE_GC != 0
@@ -9478,7 +9498,7 @@ pop_frame_ref_slow(WASMLoaderContext *ctx, uint8 type, char *error_buf,
         return false;
 
     bh_assert(available_stack_cell > 0);
-    if (*(ctx->frame_ref - 1) == VALUE_TYPE_ANY)
+    if (is_any_type(*(ctx->frame_ref - 1)))
         cell_num_to_pop = 1;
 
     ctx->frame_ref -= cell_num_to_pop;
@@ -9589,7 +9609,7 @@ wasm_loader_pop_frame_ref_offset(WASMLoaderContext *ctx, uint8 type,
 #endif
 
 /* Check whether the stack top elem is a heap object, and if yes,
-   pop and return it */
+   pop and return it. Its type in dead code may be VALUE_TYPE_ANY_REF. */
 static bool
 wasm_loader_pop_heap_obj(WASMLoaderContext *ctx, uint8 *p_type,
                          WASMRefType *ref_ht_ret, char *error_buf,
@@ -9604,7 +9624,7 @@ wasm_loader_pop_heap_obj(WASMLoaderContext *ctx, uint8 *p_type,
         return false;
     }
 
-    if (type != VALUE_TYPE_ANY /* block isn't in stack polymorphic state */
+    if (!is_any_type(type) /* block isn't in stack polymorphic state */
         /* stack top isn't a ref type */
         && !wasm_is_type_reftype(type)) {
         set_error_buf(error_buf, error_buf_size,
@@ -9630,7 +9650,7 @@ wasm_loader_pop_heap_obj(WASMLoaderContext *ctx, uint8 *p_type,
 #endif
 
     if (p_type)
-        *p_type = type;
+        *p_type = is_any_type(type) ? VALUE_TYPE_ANY_REF : type;
     if (wasm_is_type_multi_byte_type(type) && ref_ht_ret) {
         bh_memcpy_s(ref_ht_ret, sizeof(WASMRefType), ref_type,
                     wasm_reftype_struct_size(ref_type));
@@ -11814,10 +11834,10 @@ wasm_loader_pop_frame_offset(WASMLoaderContext *ctx, uint8 type,
     if (type == VALUE_TYPE_VOID)
         return true;
 
-    /* Change type to ANY when the stack top is ANY, so as to avoid
-       popping unneeded offsets, e.g. if type is I64/F64, we may pop
+    /* Change type to ANY when the stack top is of any type, so as to
+       avoid popping unneeded offsets, e.g. if type is I64/F64, we may pop
        two offsets */
-    if (available_stack_cell > 0 && *(ctx->frame_ref - 1) == VALUE_TYPE_ANY)
+    if (available_stack_cell > 0 && is_any_type(*(ctx->frame_ref - 1)))
         type = VALUE_TYPE_ANY;
 
     cell_num_to_pop = wasm_value_type_cell_num(type);
@@ -11873,7 +11893,7 @@ pop_frame_ref_and_offset(WASMLoaderContext *ctx, uint8 type, char *error_buf,
     if (cell_num > 0
         && ctx->stack_cell_num
                >= (ctx->frame_csp - 1)->stack_cell_num + cell_num
-        && *(ctx->frame_ref - 1) != VALUE_TYPE_ANY) {
+        && !is_any_type(*(ctx->frame_ref - 1))) {
         take_frame_offset(ctx, cell_num);
         return wasm_loader_pop_frame_ref(ctx, type, error_buf, error_buf_size);
     }
@@ -15948,7 +15968,7 @@ re_scan:
                    a slot of its own, emitted after the branch info, and
                    copies the operand there: the operand's slot may be a
                    dynamic one the pop above has just released. */
-                if (type != VALUE_TYPE_ANY) {
+                if (type != VALUE_TYPE_ANY_REF) {
                     bh_memcpy_s(&wasm_ref_type, sizeof(WASMRefType), &ref_type,
                                 sizeof(WASMRefType));
                 }
@@ -15971,7 +15991,7 @@ re_scan:
                    then POP it. As for br_on_null, the fast interpreter
                    copies the operand to the slot this push emits, before
                    the branch info, and the branch takes it from there. */
-                if (type != VALUE_TYPE_ANY) {
+                if (type != VALUE_TYPE_ANY_REF) {
                     bh_memcpy_s(&wasm_ref_type, sizeof(WASMRefType), &ref_type,
                                 sizeof(WASMRefType));
                 }
@@ -17490,7 +17510,7 @@ re_scan:
                         }
                         /* a reference is only tested against the types of
                            its hierarchy */
-                        if (type != VALUE_TYPE_ANY
+                        if (type != VALUE_TYPE_ANY_REF
                             && !wasm_reftype_is_subtype_of(
                                 type, &wasm_ref_type,
                                 (uint8)(0x80
@@ -17651,7 +17671,7 @@ re_scan:
                                                       error_buf_size)) {
                             goto fail;
                         }
-                        if (type != VALUE_TYPE_ANY
+                        if (type != VALUE_TYPE_ANY_REF
                             && !wasm_reftype_is_subtype_of(
                                 type, &wasm_ref_type,
                                 to_any ? REF_TYPE_EXTERNREF : REF_TYPE_ANYREF,
@@ -17664,7 +17684,7 @@ re_scan:
                         /* The result is nullable if the operand is, and in
                            dead code it may be taken as either */
                         if (type == REF_TYPE_HT_NON_NULLABLE
-                            || type == VALUE_TYPE_ANY) {
+                            || type == VALUE_TYPE_ANY_REF) {
                             type = REF_TYPE_HT_NON_NULLABLE;
                             wasm_set_refheaptype_common(
                                 &wasm_ref_type.ref_ht_common, false,

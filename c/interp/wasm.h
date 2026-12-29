@@ -108,6 +108,11 @@ extern "C" {
  * struct object ref, array object ref
  */
 #define VALUE_TYPE_GC_REF 0x43
+/**
+ * Used by loader to represent any reference type: what an instruction that
+ * keeps the heap type of its operand gives in dead code
+ */
+#define VALUE_TYPE_ANY_REF 0x44
 
 #define MAX_PAGE_COUNT_FLAG 0x01
 #define SHARED_MEMORY_FLAG 0x02
@@ -1346,7 +1351,8 @@ wasm_value_type_size_internal(uint8 value_type, uint8 pointer_size)
     if (value_type == VALUE_TYPE_VOID)
         return 0;
     else if (value_type == VALUE_TYPE_I32 || value_type == VALUE_TYPE_F32
-             || value_type == VALUE_TYPE_ANY)
+             || value_type == VALUE_TYPE_ANY
+             || value_type == VALUE_TYPE_ANY_REF)
         return sizeof(int32);
     else if (value_type == VALUE_TYPE_I64 || value_type == VALUE_TYPE_F64)
         return sizeof(int64);
