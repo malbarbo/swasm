@@ -1,13 +1,15 @@
 # The crate on macOS and Windows
 
-Status: reviewed
+Status: in progress, from `6dd530a`
+
+The user approved it on 2026-12-29, with its two decisions.
 
 Two subagents checked it against the code on 2026-12-29, with programs of their own.
 The one of Windows found the slow lock, the clocks, the console and most of the list of
 "The files on Windows", what clang-cl needs, and the rule of the sandbox. The one of
 macOS found what is in "The files on macOS", measured the stack, and put the tests of
 WASI before the port to macOS. The author then added the option of how a name is
-opened on Windows. The user has not seen it yet.
+opened on Windows.
 
 ## Goal
 
@@ -322,10 +324,12 @@ module, so that no other file has a `cfg`. No new `unsafe` and no new dependency
   from the runner, which "Exceptions" of `AGENTS.md` has to say.
   `tests/check.py` stays local.
 
-## Decisions for the user
+## Decisions of the user
 
-1. **clang-cl alone on Windows**, or also `cl`.
-2. **A workflow of GitHub in swasm**, public, at each push of `main`.
+1. **clang-cl alone on Windows.** `cl` is refused with a message.
+2. **A workflow of GitHub in swasm**, public, at each push of `main`, and of
+   `macos-windows` until this plan ends. The user asks for each push, after seeing
+   what goes with it: the branch has the commits of `main` that are not public yet.
 
 ## Steps
 
