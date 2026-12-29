@@ -114,14 +114,20 @@ def unit_musl(out: Path, jobs: int) -> Step:
     )
 
 
-def crate(jobs: int) -> Step:
-    """The checks of the crate, and its tests with glibc and with musl."""
+def crate(out: Path, jobs: int) -> Step:
+    """The checks of the crate and of the reference of the fuzzer, and the tests of
+    the crate with glibc and with musl."""
     cargo = ["cargo", "--locked"]
+    reference = ["--manifest-path", str(ROOT / "tests/fuzz/reference/Cargo.toml")]
+    lint = [*cargo, "clippy", "--all-targets"]
+    warnings = ["--", "-D", "warnings"]
     return Step(
         "crate",
         [
             ["cargo", "fmt", "--check"],
-            [*cargo, "clippy", "--all-targets", "--", "-D", "warnings"],
+            ["cargo", "fmt", "--check", *reference],
+            [*lint, *warnings],
+            [*lint, *reference, "--target-dir", str(out / "reference"), *warnings],
             [*cargo, "test"],
             [*cargo, "test", "--target", "x86_64-unknown-linux-musl"],
         ],
@@ -247,7 +253,7 @@ def main() -> int:
     ]
     # ASan has no musl, and what is only for musl is not in the report
     if not args.coverage and not args.sanitize:
-        steps += [crate(jobs), unit_musl(out, jobs)]
+        steps += [crate(out, jobs), unit_musl(out, jobs)]
     with concurrent.futures.ThreadPoolExecutor(at_once) as pool:
         results = [pool.submit(step.passes, logs) for step in steps]
         if args.coverage:
