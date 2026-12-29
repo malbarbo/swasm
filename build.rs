@@ -6,6 +6,11 @@
 
 use std::env;
 use std::fs;
+use std::process::Command;
+
+/// The files that have nothing with the definitions of the crate. The archiver of
+/// macOS warns of each.
+const EMPTY: [&str; 2] = ["platform/posix_blocking_op.c", "util/ems_hmu.c"];
 
 fn main() {
     // c/crate.txt and c/sources.txt are there too.
@@ -16,7 +21,11 @@ fn main() {
     let (target, assembly) = match (arch.as_str(), os.as_str()) {
         ("x86_64", "linux") => ("X86_64", "em64"),
         ("aarch64", "linux") => ("AARCH64", "aarch64"),
-        _ => panic!("swasm runs on Linux on x86_64 and aarch64, and not on {os} on {arch}"),
+        ("x86_64", "macos") => ("X86_64", "em64"),
+        ("aarch64", "macos") => ("AARCH64", "aarch64"),
+        _ => panic!(
+            "swasm runs on Linux and macOS, on x86_64 and aarch64, and not on {os} on {arch}"
+        ),
     };
 
     let mut build = cc::Build::new();
@@ -29,12 +38,20 @@ fn main() {
         .warnings(false)
         .include("c")
         .define(&format!("BUILD_TARGET_{target}"), None);
+    if os == "macos" {
+        // Before `get_compiler`, which keeps the version that it finds.
+        let (name, version) = deployment_target();
+        build.env(name, version);
+    }
     if arch == "x86_64" && build.get_compiler().is_like_gnu() {
         // The jumps of the dispatch take no memory operand.
         build.flag("-mindirect-branch-register");
     }
 
-    let definitions = lines("c/crate.txt");
+    let mut definitions = lines("c/crate.txt");
+    if os == "macos" {
+        definitions.retain(|definition| definition != "WASM_HAVE_MREMAP=1");
+    }
     for definition in &definitions {
         match definition.split_once('=') {
             Some((name, value)) => build.define(name, value),
@@ -46,6 +63,9 @@ fn main() {
             Some((file, feature)) => (file, Some(feature)),
             None => (source.as_str(), None),
         };
+        if EMPTY.contains(&file) {
+            continue;
+        }
         if feature.is_none_or(|f| definitions.contains(&format!("WASM_ENABLE_{f}=1"))) {
             build.file(format!("c/{file}"));
         }
@@ -60,6 +80,21 @@ fn main() {
             .file("tests/libs/libc_builtin_wrapper.c");
     }
     build.compile("swasm");
+}
+
+/// The variable that names the oldest macOS of the program, and the version. `cc`
+/// alone takes the one of the SDK, and the program would have code that the system
+/// of Rust does not run.
+fn deployment_target() -> (String, String) {
+    println!("cargo::rerun-if-env-changed=MACOSX_DEPLOYMENT_TARGET");
+    let output = Command::new(env::var_os("RUSTC").unwrap())
+        .args(["--print", "deployment-target", "--target"])
+        .arg(env::var_os("TARGET").unwrap())
+        .output()
+        .unwrap();
+    let text = String::from_utf8(output.stdout).unwrap();
+    let (name, version) = text.trim().split_once('=').unwrap();
+    (name.to_string(), version.to_string())
 }
 
 /// The lines of the file at `path`, without the comments.

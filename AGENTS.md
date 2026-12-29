@@ -264,6 +264,8 @@ wasmtime or V8.
 - `c/sources.txt`: the files to compile, each with the feature that needs it.
 - `cmake/`: the build of the C for the tests.
 - `tests/api/`, `tests/memory.rs`: the tests of the crate.
+- `examples/speed.rs`: the time of a call, a loop, an object and an instantiation, on
+  any system.
 - `tests/unit/`: the unit tests of the C, in C++ with GoogleTest (`README.md` there).
 - `tests/spec/`: `run.py`, which runs the suites of the specification and ours.
 - `tests/programs/`: the programs of three compilers, with `accept.py` (they all
@@ -291,7 +293,8 @@ After an update of `flake.lock`, build in new directories.
     tests/programs/accept.py    # see the README there
 
 In the shell `.#aarch64`, `cargo test --target aarch64-unknown-linux-musl --tests`
-runs the crate for that system, under qemu.
+runs the crate for that system, under qemu. On a Mac, `cargo test` needs Rust and
+the clang of Apple, and not the flake.
 
 In the shell `.#fuzz`, `tests/fuzz/run.py fast` and `tests/fuzz/run.py classic`
 look for a module that breaks the loader, or that it and wasmparser do not agree

@@ -4,14 +4,14 @@
  */
     .text
     .align 2
-#ifndef BH_PLATFORM_DARWIN
+#ifndef __APPLE__
 .globl invokeNative
     .type    invokeNative, @function
 invokeNative:
 #else
 .globl _invokeNative
 _invokeNative:
-#endif /* end of BH_PLATFORM_DARWIN */
+#endif /* end of __APPLE__ */
     /*  rdi - function ptr */
     /*  rsi - argv */
     /*  rdx - n_stacks */

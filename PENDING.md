@@ -7,7 +7,7 @@ closes an item deletes its line; the commit that opens an item adds it.
 
 - **Fuzzing of the loader.**
 - **AOT**: a compiler apart from the runtime.
-- **macOS and Windows.**
+- **Windows**: `plans/002-macos-and-windows.md`.
 - **`tests/check.py` takes more than a minute**: a set of tests for each change
   has to be chosen.
 - **`memory64_test_suite.memory_8GB` depends on the free memory of the machine**: it

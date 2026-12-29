@@ -8,10 +8,22 @@
 #include "platform/libc_errno.h"
 #include <unistd.h>
 
+#ifdef __APPLE__
+/* preadv and pwritev are of macOS 11 */
+#define CONFIG_HAS_PWRITEV 0
+#define CONFIG_HAS_PREADV 0
+#define CONFIG_HAS_POSIX_FALLOCATE 0
+#define ST_aTIM st_atimespec
+#define ST_cTIM st_ctimespec
+#define ST_mTIM st_mtimespec
+#else
 #define CONFIG_HAS_PWRITEV 1
 #define CONFIG_HAS_PREADV 1
-
-#define CONFIG_HAS_FDATASYNC 1
+#define CONFIG_HAS_POSIX_FALLOCATE 1
+#define ST_aTIM st_atim
+#define ST_cTIM st_ctim
+#define ST_mTIM st_mtim
+#endif
 
 /*
  * For NuttX, CONFIG_HAS_ISATTY is provided by its platform header.
@@ -21,8 +33,6 @@
 #define CONFIG_HAS_D_INO 1
 #define CONFIG_HAS_ISATTY 1
 #endif
-
-#define CONFIG_HAS_POSIX_FALLOCATE 1
 
 #if defined(O_DSYNC)
 #define CONFIG_HAS_O_DSYNC
@@ -71,9 +81,9 @@ convert_stat(os_file_handle handle, const struct stat *in,
     out->st_ino = in->st_ino;
     out->st_nlink = (__wasi_linkcount_t)in->st_nlink;
     out->st_size = (__wasi_filesize_t)in->st_size;
-    out->st_atim = convert_timespec(&in->st_atim);
-    out->st_mtim = convert_timespec(&in->st_mtim);
-    out->st_ctim = convert_timespec(&in->st_ctim);
+    out->st_atim = convert_timespec(&in->ST_aTIM);
+    out->st_mtim = convert_timespec(&in->ST_mTIM);
+    out->st_ctim = convert_timespec(&in->ST_cTIM);
 
     // Convert the file type. In the case of sockets there is no way we
     // can easily determine the exact socket type.
@@ -278,10 +288,11 @@ os_file_set_fdflags(os_file_handle handle, __wasi_fdflags_t flags)
 __wasi_errno_t
 os_fdatasync(os_file_handle handle)
 {
-#if CONFIG_HAS_FDATASYNC
-    int ret = fdatasync(handle);
+#ifdef __APPLE__
+    /* fsync leaves the data in the cache of the disk */
+    int ret = fcntl(handle, F_FULLFSYNC);
 #else
-    int ret = fsync(handle);
+    int ret = fdatasync(handle);
 #endif
 
     if (ret < 0)
@@ -293,7 +304,12 @@ os_fdatasync(os_file_handle handle)
 __wasi_errno_t
 os_fsync(os_file_handle handle)
 {
+#ifdef __APPLE__
+    /* fsync leaves the data in the cache of the disk */
+    int ret = fcntl(handle, F_FULLFSYNC);
+#else
     int ret = fsync(handle);
+#endif
 
     if (ret < 0)
         return convert_errno(errno);
@@ -469,54 +485,21 @@ os_preadv(os_file_handle handle, const struct __wasi_iovec_t *iov, int iovcnt,
         return convert_errno(errno);
 
     *nread = (size_t)len;
-    return __WASI_ESUCCESS;
 #else
-    if (iovcnt == 1) {
-        ssize_t len = pread(handle, iov->buf, iov->buf_len, offset);
-
-        if (len < 0)
-            return convert_errno(errno);
-
-        *nread = len;
-        return __WASI_ESUCCESS;
-    }
-
-    // Allocate a single buffer to fit all data.
-    size_t totalsize = 0;
-    for (int i = 0; i < iovcnt; ++i)
-        totalsize += iov[i].buf_len;
-
-    char *buf = BH_MALLOC(totalsize);
-
-    if (buf == NULL) {
-        return __WASI_ENOMEM;
-    }
-
-    // Perform a single read operation.
-    ssize_t len = pread(handle, buf, totalsize, offset);
-
-    if (len < 0) {
-        BH_FREE(buf);
-        return convert_errno(errno);
-    }
-
-    // Copy data back to vectors.
-    size_t bufoff = 0;
+    *nread = 0;
     for (int i = 0; i < iovcnt; ++i) {
-        if (bufoff + iov[i].buf_len < (size_t)len) {
-            memcpy(iov[i].buf, buf + bufoff, iov[i].buf_len);
-            bufoff += iov[i].buf_len;
-        }
-        else {
-            memcpy(iov[i].buf, buf + bufoff, len - bufoff);
+        ssize_t len =
+            pread(handle, iov[i].buf, iov[i].buf_len, (off_t)(offset + *nread));
+        /* An error after some bytes comes again in the next call */
+        if (len < 0 && *nread == 0)
+            return convert_errno(errno);
+        if (len > 0)
+            *nread += (size_t)len;
+        if (len < 0 || (size_t)len < iov[i].buf_len)
             break;
-        }
     }
-    BH_FREE(buf);
-    *nread = len;
-
-    return __WASI_ESUCCESS;
 #endif
+    return __WASI_ESUCCESS;
 }
 
 __wasi_errno_t
@@ -526,38 +509,27 @@ os_pwritev(os_file_handle handle, const struct __wasi_ciovec_t *iov, int iovcnt,
     if (iovcnt == 0)
         return __WASI_EINVAL;
 
-    ssize_t len = 0;
 #if CONFIG_HAS_PWRITEV
-    len =
+    ssize_t len =
         pwritev(handle, (const struct iovec *)iov, (int)iovcnt, (off_t)offset);
-#else
-    if (iovcnt == 1) {
-        len = pwrite(handle, iov->buf, iov->buf_len, offset);
-    }
-    else {
-        // Allocate a single buffer to fit all data.
-        size_t totalsize = 0;
-        for (int i = 0; i < iovcnt; ++i)
-            totalsize += iov[i].buf_len;
-        char *buf = BH_MALLOC(totalsize);
-        if (buf == NULL) {
-            return __WASI_ENOMEM;
-        }
-        size_t bufoff = 0;
-        for (int i = 0; i < iovcnt; ++i) {
-            memcpy(buf + bufoff, iov[i].buf, iov[i].buf_len);
-            bufoff += iov[i].buf_len;
-        }
-
-        // Perform a single write operation.
-        len = pwrite(handle, buf, totalsize, offset);
-        BH_FREE(buf);
-    }
-#endif
     if (len < 0)
         return convert_errno(errno);
 
     *nwritten = (size_t)len;
+#else
+    *nwritten = 0;
+    for (int i = 0; i < iovcnt; ++i) {
+        ssize_t len = pwrite(handle, iov[i].buf, iov[i].buf_len,
+                             (off_t)(offset + *nwritten));
+        /* An error after some bytes comes again in the next call */
+        if (len < 0 && *nwritten == 0)
+            return convert_errno(errno);
+        if (len > 0)
+            *nwritten += (size_t)len;
+        if (len < 0 || (size_t)len < iov[i].buf_len)
+            break;
+    }
+#endif
     return __WASI_ESUCCESS;
 }
 
@@ -596,15 +568,19 @@ os_fallocate(os_file_handle handle, __wasi_filesize_t offset,
 #if CONFIG_HAS_POSIX_FALLOCATE
     int ret = posix_fallocate(handle, (off_t)offset, (off_t)length);
 #else
-    // At least ensure that the file is grown to the right size.
-    // TODO(ed): See if this can somehow be implemented without any race
-    // conditions. We may end up shrinking the file right now.
+    /* Only grows the file: another program that grows it at the same time can
+       lose what it wrote at the end */
     struct stat sb;
-    int ret = fstat(handle, &sb);
-    off_t newsize = (off_t)(offset + length);
+    int ret = 0;
 
-    if (ret == 0 && sb.st_size < newsize)
-        ret = ftruncate(handle, newsize);
+    if (length == 0 || offset > INT64_MAX || length > INT64_MAX)
+        ret = EINVAL;
+    else if (length > INT64_MAX - offset)
+        ret = EFBIG;
+    else if (fstat(handle, &sb) != 0
+             || (sb.st_size < (off_t)(offset + length)
+                 && ftruncate(handle, (off_t)(offset + length)) != 0))
+        ret = errno;
 #endif
 
     if (ret != 0)
@@ -631,6 +607,11 @@ os_futimens(os_file_handle handle, __wasi_timestamp_t access_time,
     struct timespec ts[2];
     convert_utimens_arguments(access_time, modification_time, fstflags, ts);
 
+#ifdef __APPLE__
+    /* of macOS 10.13, and null in an older one */
+    if (&futimens == NULL)
+        return __WASI_ENOTSUP;
+#endif
     int ret = futimens(handle, ts);
 
     if (ret < 0)
@@ -648,6 +629,11 @@ os_utimensat(os_file_handle handle, const char *path,
     struct timespec ts[2];
     convert_utimens_arguments(access_time, modification_time, fstflags, ts);
 
+#ifdef __APPLE__
+    /* of macOS 10.13, and null in an older one */
+    if (&utimensat == NULL)
+        return __WASI_ENOTSUP;
+#endif
     int ret = utimensat(handle, path, ts,
                         (lookup_flags & __WASI_LOOKUP_SYMLINK_FOLLOW)
                             ? 0
@@ -896,13 +882,41 @@ os_convert_stderr_handle(os_raw_file_handle raw_stderr)
     return raw_stderr >= 0 ? raw_stderr : STDERR_FILENO;
 }
 
+#ifdef __APPLE__
+/* A directory and how many of its entries were read, which is the place that a
+   guest sees. The one of telldir is 0 also after the first entry, and does not
+   survive a rewinddir. */
+struct os_counted_dir {
+    DIR *dir;
+    __wasi_dircookie_t place;
+};
+#define DIR_OF(dir_stream) ((dir_stream)->dir)
+#else
+#define DIR_OF(dir_stream) (dir_stream)
+#endif
+
 __wasi_errno_t
 os_fdopendir(os_file_handle handle, os_dir_stream *dir_stream)
 {
+#ifdef __APPLE__
+    os_dir_stream counted = BH_MALLOC(sizeof(*counted));
+
+    if (counted == NULL)
+        return __WASI_ENOMEM;
+
+    counted->place = __WASI_DIRCOOKIE_START;
+    if ((counted->dir = fdopendir(handle)) == NULL) {
+        __wasi_errno_t error = convert_errno(errno);
+        BH_FREE(counted);
+        return error;
+    }
+    *dir_stream = counted;
+#else
     *dir_stream = fdopendir(handle);
 
     if (*dir_stream == NULL)
         return convert_errno(errno);
+#endif
 
     return __WASI_ESUCCESS;
 }
@@ -910,14 +924,24 @@ os_fdopendir(os_file_handle handle, os_dir_stream *dir_stream)
 __wasi_errno_t
 os_rewinddir(os_dir_stream dir_stream)
 {
-    rewinddir(dir_stream);
+    rewinddir(DIR_OF(dir_stream));
+#ifdef __APPLE__
+    dir_stream->place = __WASI_DIRCOOKIE_START;
+#endif
     return __WASI_ESUCCESS;
 }
 
 __wasi_errno_t
 os_seekdir(os_dir_stream dir_stream, __wasi_dircookie_t position)
 {
+#ifdef __APPLE__
+    if (position < dir_stream->place)
+        os_rewinddir(dir_stream);
+    while (dir_stream->place < position && readdir(dir_stream->dir) != NULL)
+        dir_stream->place++;
+#else
     seekdir(dir_stream, (long)position);
+#endif
     return __WASI_ESUCCESS;
 }
 
@@ -927,7 +951,7 @@ os_readdir(os_dir_stream dir_stream, __wasi_dirent_t *entry,
 {
     errno = 0;
 
-    struct dirent *dent = readdir(dir_stream);
+    struct dirent *dent = readdir(DIR_OF(dir_stream));
 
     if (dent == NULL) {
         *d_name = NULL;
@@ -939,12 +963,14 @@ os_readdir(os_dir_stream dir_stream, __wasi_dirent_t *entry,
         }
     }
 
-    long offset = (__wasi_dircookie_t)telldir(dir_stream);
-
     size_t namlen = strlen(dent->d_name);
 
     *d_name = dent->d_name;
-    entry->d_next = offset;
+#ifdef __APPLE__
+    entry->d_next = ++dir_stream->place;
+#else
+    entry->d_next = (__wasi_dircookie_t)telldir(dir_stream);
+#endif
     entry->d_namlen = (__wasi_dirnamlen_t)namlen;
 #if CONFIG_HAS_D_INO
     entry->d_ino = dent->d_ino;
@@ -988,7 +1014,10 @@ os_readdir(os_dir_stream dir_stream, __wasi_dirent_t *entry,
 __wasi_errno_t
 os_closedir(os_dir_stream dir_stream)
 {
-    int ret = closedir(dir_stream);
+    int ret = closedir(DIR_OF(dir_stream));
+#ifdef __APPLE__
+    BH_FREE(dir_stream);
+#endif
 
     if (ret < 0)
         return convert_errno(errno);

@@ -140,6 +140,20 @@ fn a_seek_goes_from_the_start_the_place_and_the_end() {
 }
 
 #[test]
+fn an_argument_is_cut_to_its_type() {
+    // The whence of WASI has 8 bits, and the flags have 16.
+    let (_dir, mut guest) = guest();
+    let fd = guest.open("a", 0x10000 | CREATE, 0x10000 | APPEND).unwrap();
+    assert_eq!(guest.descriptor(fd), Ok((Kind::File, APPEND)));
+    assert_eq!(guest.write(fd, &["0123456789"]), Ok(10));
+    assert_eq!(guest.seek(fd, -3, 0x700 | END), Ok(7));
+    let set = guest.call("fd_fdstat_set_flags", &[fd.into(), 0x50000]);
+    assert_eq!(set, Ok(()));
+    assert_eq!(guest.set_times("a", 5000, 7000, 0x30000 | 4), Ok(()));
+    assert_eq!(guest.stat_of(fd).unwrap().modified, 7000);
+}
+
+#[test]
 fn the_size_of_a_file_changes() {
     let (dir, mut guest) = guest();
     let path = dir.path().join("a");
@@ -183,6 +197,20 @@ fn a_list_has_each_entry_once() {
         entries.sort_by(|(one, _), (other, _)| one.cmp(other));
         assert_eq!(entries, expected, "{size}");
     }
+}
+
+#[test]
+fn a_list_goes_on_after_any_entry() {
+    let (dir, mut guest) = guest();
+    for name in ["a", "b", "c", "d"] {
+        fs::write(dir.path().join(name), "").unwrap();
+    }
+    let fd = guest.open(".", DIRECTORY, 0).unwrap();
+    // One entry fits in each call.
+    let entries = guest.list(fd, 27).unwrap();
+    let mut names: Vec<_> = entries.into_iter().map(|(name, _)| name).collect();
+    names.sort();
+    assert_eq!(names, [".", "..", "a", "b", "c", "d"]);
 }
 
 #[test]

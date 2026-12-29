@@ -18,7 +18,7 @@
 #include "util/bh_platform.h"
 #include "util/gnuc.h"
 
-#if defined(ANDROID)
+#if defined(ANDROID) || defined(__APPLE__)
 #define CONFIG_HAS_ARC4RANDOM_BUF 1
 #else
 #define CONFIG_HAS_ARC4RANDOM_BUF 0
@@ -42,15 +42,19 @@
 
 #define CONFIG_HAS_CAP_ENTER 0
 
-#if !defined(DISABLE_CLOCK_NANOSLEEP)
+#if !defined(DISABLE_CLOCK_NANOSLEEP) && !defined(__APPLE__)
 #define CONFIG_HAS_CLOCK_NANOSLEEP 1
 #else
 #define CONFIG_HAS_CLOCK_NANOSLEEP 0
 #endif
 
+#if defined(__APPLE__)
+#define CONFIG_HAS_PTHREAD_COND_TIMEDWAIT_RELATIVE_NP 1
+#define CONFIG_HAS_PTHREAD_CONDATTR_SETCLOCK 0
+#else
 #define CONFIG_HAS_PTHREAD_COND_TIMEDWAIT_RELATIVE_NP 0
-
 #define CONFIG_HAS_PTHREAD_CONDATTR_SETCLOCK 1
+#endif
 
 /* Clang's __GNUC_PREREQ macro has a different meaning than GCC one,
 so we have to handle this case specially */

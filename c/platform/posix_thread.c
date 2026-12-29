@@ -475,6 +475,13 @@ os_thread_get_stack_boundary()
         addr += guard_size;
     }
     (void)stack_size;
+#elif defined(__APPLE__)
+    /* the address is the end where the stack starts, and the guard is out of
+       the size */
+    stack_size = pthread_get_stacksize_np(self);
+    if (stack_size > max_stack_size)
+        stack_size = max_stack_size;
+    addr = (uint8 *)pthread_get_stackaddr_np(self) - stack_size;
 #endif
 
 #if defined(os_thread_local_attribute)

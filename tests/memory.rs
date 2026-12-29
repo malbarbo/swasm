@@ -39,6 +39,17 @@ fn session() {
 }
 
 /// The memory of the process, in KiB.
+#[cfg(target_os = "macos")]
+fn resident() -> usize {
+    let pid = std::process::id().to_string();
+    let mut ps = std::process::Command::new("ps");
+    let output = ps.args(["-o", "rss=", "-p", &pid]).output().unwrap();
+    let text = String::from_utf8(output.stdout).unwrap();
+    text.trim().parse().unwrap()
+}
+
+/// The memory of the process, in KiB.
+#[cfg(target_os = "linux")]
 fn resident() -> usize {
     let status = std::fs::read_to_string("/proc/self/status").unwrap();
     let line = status.lines().find_map(|l| l.strip_prefix("VmRSS:"));
