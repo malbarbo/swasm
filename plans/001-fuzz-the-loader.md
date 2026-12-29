@@ -1,6 +1,8 @@
 # Fuzz the loader
 
-Status: reviewed
+Status: in progress, from `3dce931`
+
+The user approved it on 2026-12-29, with its two open decisions.
 
 A subagent checked it against the code, with builds of its own. Because of it the
 fuzzer translates the functions, unloads the module as the crate does, starts the
@@ -69,6 +71,7 @@ aarch64: it takes 1.8 GB, and only the fuzzer needs it.
 
     tests/fuzz/fuzz_loader.c   what runs for each module
     tests/fuzz/reference/      a crate with one function, over wasmparser
+    tests/fuzz/CMakeLists.txt  the build, with the C of the crate
     tests/fuzz/run.py          builds, makes the first modules, runs, reports
 
 For each module, `fuzz_loader.c`:
@@ -155,11 +158,11 @@ one refuses. It needs `unsafe` for one function that C calls, so it enters
 it too.
 
 There are two builds: the fast interpreter, and the classic one, which has no
-lazy translation, so steps 3 and 5 are not there. `run.py` compiles the files of
-`c/sources.txt` with the definitions of `c/crate.txt`, as `build.rs` does. It
-takes out `NDEBUG`, adds `BH_DEBUG=1`, which turns `bh_assert` on, and for the
-classic one takes out `WASM_ENABLE_FAST_INTERP`. `cmake/runtime.cmake` does not
-read `c/crate.txt`, and would need the features written again.
+lazy translation, so steps 3 and 5 are not there. `CMakeLists.txt` compiles the
+files of `c/sources.txt` with the definitions of `c/crate.txt`, as `build.rs`
+does. It takes out `NDEBUG`, adds `BH_DEBUG=1`, which turns `bh_assert` on, and
+for the classic one takes out `WASM_ENABLE_FAST_INTERP`. `cmake/runtime.cmake`
+does not read `c/crate.txt`, and would need the features written again.
 
 `run.py` keeps its builds, modules and findings in `build/fuzz`, which git
 ignores. `--seconds` says for how long, `-j` with how many processes, and
@@ -208,8 +211,7 @@ found all the time hides the others. The work stops and the user decides how to
 go on if there are over 20 defects with different causes, or if the fourth hour
 of a build still finds something.
 
-## Open decisions
+## Decisions of the user
 
-Two things need a yes from the user, with the approval of this plan: the
-`unsafe` of the reference, a new exception, and wasmparser with its feature
-`validate` in a second `Cargo.toml`.
+The `unsafe` of the reference is a new exception, and wasmparser with its feature
+`validate` enters a second `Cargo.toml`, both only for the fuzzer.
