@@ -10,6 +10,7 @@
 #include "wasm_runtime_common.h"
 
 #include "diamond_natives.h"
+#include "failing_allocator.h"
 #include "linked_modules.h"
 
 /* how many times the reader was asked for host_late, which has no file */
@@ -299,3 +300,9 @@ INSTANTIATE_TEST_SUITE_P(
     [](const testing::TestParamInfo<TableLimits> &info) {
         return std::string(info.param.name);
     });
+
+/* The last allocations of a load are of its registration */
+TEST_F(FailingAllocTest, load_and_registration)
+{
+    EXPECT_GT(load_failing_each_allocation(module_with({}, {}, {}, {})), 0u);
+}

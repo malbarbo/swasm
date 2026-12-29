@@ -115,7 +115,11 @@ load_failing_each_allocation(const Bytes &wasm)
         failed = failing_alloc_after < 0;
         failing_alloc_after = -1;
         if (module)
+#if defined(WASM_ENABLE_MULTI_MODULE) && WASM_ENABLE_MULTI_MODULE != 0
+            wasm_runtime_unload_registered_module(module);
+#else
             wasm_runtime_unload(module);
+#endif
         else {
             EXPECT_TRUE(failed) << error_buf;
             refused++;

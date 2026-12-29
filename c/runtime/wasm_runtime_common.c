@@ -1079,7 +1079,8 @@ register_module_with_null_name(WASMModuleCommon *module_common, char *error_buf,
     if (module_common) {
         if (!wasm_runtime_register_module_internal(NULL, module_common, NULL, 0,
                                                    error_buf, error_buf_size)) {
-            wasm_runtime_unload(module_common);
+            /* wasm_runtime_unload leaves it to the list, where it is not */
+            wasm_unload((WASMModule *)module_common);
             return NULL;
         }
         return module_common;
