@@ -663,8 +663,14 @@ fn a_slash_at_the_end_asks_for_a_directory() {
     fs::write(dir.path().join("a"), "a").unwrap();
     fs::create_dir(dir.path().join("d")).unwrap();
     let mut guest = Guest::in_dir(dir.path());
-    assert_eq!(guest.rename("a", "b/"), Err(ENOTDIR));
-    assert_eq!(guest.rename("a", "d/"), Err(ENOTDIR));
+    // macOS refuses them too, with errors of its own.
+    let (to_none, to_dir) = if cfg!(target_os = "macos") {
+        (ENOENT, EISDIR)
+    } else {
+        (ENOTDIR, ENOTDIR)
+    };
+    assert_eq!(guest.rename("a", "b/"), Err(to_none));
+    assert_eq!(guest.rename("a", "d/"), Err(to_dir));
     assert_eq!(guest.link("a", "b/"), Err(ENOENT));
     assert_eq!(guest.link("a", "d/"), Err(EEXIST));
     assert_eq!(names(dir.path()), ["a", "d"]);
