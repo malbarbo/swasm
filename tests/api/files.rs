@@ -657,6 +657,46 @@ mod unix {
     }
 }
 
+#[test]
+fn a_slash_at_the_end_asks_for_a_directory() {
+    let dir = Temporary::new();
+    fs::write(dir.path().join("a"), "a").unwrap();
+    fs::create_dir(dir.path().join("d")).unwrap();
+    let mut guest = Guest::in_dir(dir.path());
+    assert_eq!(guest.rename("a", "b/"), Err(ENOTDIR));
+    assert_eq!(guest.rename("a", "d/"), Err(ENOTDIR));
+    assert_eq!(guest.link("a", "b/"), Err(ENOENT));
+    assert_eq!(guest.link("a", "d/"), Err(EEXIST));
+    assert_eq!(names(dir.path()), ["a", "d"]);
+    assert_eq!(guest.rename("d", "e/"), Ok(()));
+    assert_eq!(names(dir.path()), ["a", "e"]);
+}
+
+#[test]
+fn a_rename_to_the_same_file_changes_nothing() {
+    let dir = Temporary::new();
+    fs::create_dir(dir.path().join("d")).unwrap();
+    fs::write(dir.path().join("d/a"), "a").unwrap();
+    let mut guest = Guest::in_dir(dir.path());
+    assert_eq!(guest.link("d/a", "d/b"), Ok(()));
+    assert_eq!(guest.link("d/a", "a"), Ok(()));
+    assert_eq!(guest.rename("d", "d"), Ok(()));
+    assert_eq!(guest.rename("d/a", "d/a"), Ok(()));
+    assert_eq!(guest.rename("d/a", "d/b"), Ok(()));
+    assert_eq!(guest.rename("d/a", "a"), Ok(()));
+    assert_eq!(names(dir.path()), ["a", "d"]);
+    assert_eq!(names(&dir.path().join("d")), ["a", "b"]);
+}
+
+#[test]
+fn a_rename_that_fails_keeps_the_directory_it_would_replace() {
+    let dir = Temporary::new();
+    fs::create_dir_all(dir.path().join("d/e")).unwrap();
+    let mut guest = Guest::in_dir(dir.path());
+    assert_eq!(guest.rename("d", "d/e"), Err(EINVAL));
+    assert_eq!(names(&dir.path().join("d")), ["e"]);
+}
+
 /// What only Windows has. No other system says what the results are.
 #[cfg(windows)]
 mod windows {
@@ -711,6 +751,16 @@ mod windows {
         fs::write(inside.join("a"), "a").unwrap();
         let guest = Guest::in_dir(&inside);
         (dir, guest)
+    }
+
+    /// Whether this is Wine, whose shell sets the variable. It does not have `what`,
+    /// which only a real Windows tests.
+    fn is_wine(what: &str) -> bool {
+        let is_wine = std::env::var_os("SWASM_IN_WINE").is_some();
+        if is_wine {
+            println!("skipped: {what}");
+        }
+        is_wine
     }
 
     /// Every function that takes a path gives `error` for this one.
@@ -776,10 +826,7 @@ mod windows {
         assert_eq!(guest.stat("good", false).unwrap().kind, Kind::Link);
         assert_eq!(guest.stat("good", true).unwrap().kind, Kind::File);
         assert_eq!(guest.stat("junction", false).unwrap().kind, Kind::Link);
-        // The shell of Wine sets the variable. Its list does not say what is a link.
-        if std::env::var_os("SWASM_IN_WINE").is_some() {
-            println!("skipped: the kind of a link in a list");
-        } else {
+        if !is_wine("the kind of a link in a list") {
             let list = guest.open(".", DIRECTORY, 0).unwrap();
             let entries = guest.list(list, 4096).unwrap();
             for name in ["file", "dir", "junction"] {
@@ -831,6 +878,34 @@ mod windows {
         assert!(guest.open("a", CREATE, 0).is_ok());
         let long = "z".repeat(300);
         assert_eq!(guest.open(&long, CREATE, 0), Err(ENAMETOOLONG));
+    }
+
+    #[test]
+    fn a_rename_changes_the_case() {
+        let dir = Temporary::new();
+        fs::create_dir(dir.path().join("docs")).unwrap();
+        fs::write(dir.path().join("docs").join("a"), "a").unwrap();
+        let mut guest = Guest::in_dir(dir.path());
+        assert_eq!(guest.link("docs/a", "docs/b"), Ok(()));
+        assert_eq!(guest.rename("docs/a", "docs/A"), Ok(()));
+        assert_eq!(guest.rename("docs", "Docs"), Ok(()));
+        if is_wine("the new case of a name") {
+            return;
+        }
+        assert_eq!(names(dir.path()), ["Docs"]);
+        assert_eq!(names(&dir.path().join("Docs")), ["A", "b"]);
+    }
+
+    #[test]
+    fn a_pipe_always_waits() {
+        let (stdin, _to_stdin) = io::pipe().unwrap();
+        let mut guest = Guest::new(with_wasi(|wasi| wasi.stdin = file(stdin)));
+        let nonblock = 4;
+        assert_eq!(
+            guest.call("fd_fdstat_set_flags", &[0, nonblock]),
+            Err(ENOTSUP)
+        );
+        assert_eq!(guest.call("fd_fdstat_set_flags", &[0, 0]), Ok(()));
     }
 
     #[test]

@@ -310,14 +310,35 @@ file_kind(DWORD attributes, DWORD tag)
 static __wasi_errno_t
 get_kind(HANDLE handle, __wasi_filetype_t *kind, bool *is_reparse)
 {
-    FILE_ATTRIBUTE_TAG_INFO info;
+    FILE_BASIC_INFO info;
+    FILE_ATTRIBUTE_TAG_INFO tag = { 0 };
 
-    if (!GetFileInformationByHandleEx(handle, FileAttributeTagInfo, &info,
+    if (!GetFileInformationByHandleEx(handle, FileBasicInfo, &info,
                                       sizeof(info)))
         return last_error();
-    *kind = file_kind(info.FileAttributes, info.ReparseTag);
     *is_reparse = (info.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
+    /* FAT has no tags, and refuses the question */
+    if (*is_reparse
+        && !GetFileInformationByHandleEx(handle, FileAttributeTagInfo, &tag,
+                                         sizeof(tag)))
+        return last_error();
+    *kind = file_kind(info.FileAttributes, tag.ReparseTag);
     return __WASI_ESUCCESS;
+}
+
+/* Whether the two are the same file, by one name or by two */
+static bool
+is_same_file(HANDLE handle1, HANDLE handle2)
+{
+    BY_HANDLE_FILE_INFORMATION a, b;
+
+    return GetFileInformationByHandle(handle1, &a)
+           && GetFileInformationByHandle(handle2, &b)
+           && a.dwVolumeSerialNumber == b.dwVolumeSerialNumber
+           && a.nFileIndexHigh == b.nFileIndexHigh
+           && a.nFileIndexLow == b.nFileIndexLow
+           /* a file system with no numbers for its files */
+           && (a.nFileIndexHigh != 0 || a.nFileIndexLow != 0);
 }
 
 static os_file_handle
@@ -417,6 +438,10 @@ __wasi_errno_t
 os_file_set_fdflags(os_file_handle handle, __wasi_fdflags_t flags)
 {
     if ((flags & __WASI_FDFLAG_RSYNC) != 0)
+        return __WASI_ENOTSUP;
+    /* a read of them waits */
+    if ((flags & __WASI_FDFLAG_NONBLOCK) != 0
+        && (handle->type == FILE_TYPE_PIPE || handle->console != NULL))
         return __WASI_ENOTSUP;
     /* only an open can ask for them, as on Linux */
     if ((flags & ~handle->flags & SYNC_FLAGS) != 0)
@@ -603,14 +628,18 @@ os_openat(os_file_handle dir, const char *path, __wasi_oflags_t oflags,
             error = __WASI_EISDIR;
     }
     if (error == __WASI_ESUCCESS && is_reparse) {
-        /* A file whose data another part of the system keeps, as OneDrive */
+        /* A file whose data another part of the system keeps, as OneDrive. It
+           is opened from its own handle, as its name can now be a link. */
+        const struct name itself = { .units = name.units };
+        HANDLE again;
+
+        status = open_name(handle, &itself, access, FILE_OPEN, options, &again);
         CloseHandle(handle);
-        status =
-            open_name(dir->handle, &name, access, FILE_OPEN, options, &handle);
         if (NT_FAILED(status)) {
             error = convert_status(status);
             goto done;
         }
+        handle = again;
     }
     if (error == __WASI_ESUCCESS && truncates)
         error = set_size(handle, 0);
@@ -647,6 +676,11 @@ transfer(os_file_handle file, bool writes, void *bytes, size_t size,
     DWORD count = 0;
     BOOL ok;
 
+    if (file->handle == NULL) {
+        /* The stdio of a program with no console */
+        *done = writes ? size : 0;
+        return ERROR_SUCCESS;
+    }
     if (file->console != NULL) {
         if (!writes)
             return console_read(file->handle, file->console, bytes, size, done);
@@ -869,21 +903,27 @@ static __wasi_errno_t
 read_link(HANDLE handle, char *buf, size_t bufsize, size_t *nread)
 {
     const DWORD size = MAXIMUM_REPARSE_DATA_BUFFER_SIZE;
-    struct link_data *data = BH_MALLOC(size);
-    __wasi_errno_t error = __WASI_EINVAL;
+    struct link_data *data;
+    __wasi_filetype_t kind;
+    bool is_reparse;
+    __wasi_errno_t error = get_kind(handle, &kind, &is_reparse);
     DWORD got;
 
-    if (data == NULL)
+    if (error != __WASI_ESUCCESS)
+        return error;
+    if (kind != __WASI_FILETYPE_SYMBOLIC_LINK)
+        return __WASI_EINVAL;
+    if ((data = BH_MALLOC(size)) == NULL)
         return __WASI_ENOMEM;
     if (!DeviceIoControl(handle, FSCTL_GET_REPARSE_POINT, NULL, 0, data, size,
                          &got, NULL)) {
-        /* what is not a link is an EINVAL */
-        if (GetLastError() != ERROR_NOT_A_REPARSE_POINT)
-            error = last_error();
+        error = last_error();
         goto done;
     }
-    if (!is_link_tag(data->tag))
+    if (!is_link_tag(data->tag)) {
+        error = __WASI_EINVAL;
         goto done;
+    }
 
     size_t start = offsetof(struct link_data, names) + data->target_offset
                    + (data->tag == IO_REPARSE_TAG_SYMLINK ? sizeof(ULONG) : 0);
@@ -992,6 +1032,15 @@ is_missing(NTSTATUS status)
     }
 }
 
+/* path_get leaves one slash at the end, which asks for a directory */
+static bool
+has_slash(const char *path)
+{
+    size_t size = strlen(path);
+
+    return size > 0 && path[size - 1] == '/';
+}
+
 __wasi_errno_t
 os_linkat(os_file_handle from_handle, const char *from_path,
           os_file_handle to_handle, const char *to_path,
@@ -1007,7 +1056,18 @@ os_linkat(os_file_handle from_handle, const char *from_path,
     (void)lookup_flags;
     if (error != __WASI_ESUCCESS)
         return error;
-    error = get_kind(opened, &kind, &is_reparse);
+    if (has_slash(to_path)) {
+        /* as Linux says it: a link is never a directory */
+        HANDLE there;
+
+        error = open_there(to_handle, to_path, 0, &there);
+        if (error == __WASI_ESUCCESS)
+            CloseHandle(there);
+        if (error == __WASI_ESUCCESS || error == __WASI_ENOTDIR)
+            error = __WASI_EEXIST;
+    }
+    if (error == __WASI_ESUCCESS)
+        error = get_kind(opened, &kind, &is_reparse);
     if (error == __WASI_ESUCCESS && kind == __WASI_FILETYPE_DIRECTORY)
         error = __WASI_EPERM;
     if (error == __WASI_ESUCCESS)
@@ -1138,8 +1198,14 @@ read_entries(HANDLE handle, struct dir_list *list)
             at += info->NextEntryOffset;
         }
     }
-    if (error == __WASI_ESUCCESS && GetLastError() != ERROR_NO_MORE_FILES)
-        error = last_error();
+    if (error == __WASI_ESUCCESS) {
+        DWORD end = GetLastError();
+        /* the empty root of a drive, which has no "." */
+        if (end != ERROR_NO_MORE_FILES
+            && (end != ERROR_FILE_NOT_FOUND
+                || how != FileIdBothDirectoryRestartInfo))
+            error = convert_error(end);
+    }
     BH_FREE(buf);
     return error;
 }
@@ -1160,11 +1226,35 @@ check_empty(HANDLE dir)
     return error;
 }
 
-/* Whether a file of kind `kind` can take the place of what `path` names, as the
-   rename of Linux says. `*replaced` is open if it is an empty directory. */
+/* Whether the names, of path_get, are the same for the system, which does not
+   look at the case */
+static bool
+is_same_name(os_file_handle dir1, const char *path1, os_file_handle dir2,
+             const char *path2)
+{
+    struct name a, b;
+    bool is_same = false;
+
+    if (!is_same_file(dir1->handle, dir2->handle)
+        || get_name(path1, &a) != __WASI_ESUCCESS)
+        return false;
+    if (get_name(path2, &b) == __WASI_ESUCCESS) {
+        is_same =
+            CompareStringOrdinal(a.units, a.size / (int)sizeof(WCHAR), b.units,
+                                 b.size / (int)sizeof(WCHAR), TRUE)
+            == CSTR_EQUAL;
+        BH_FREE(b.units);
+    }
+    BH_FREE(a.units);
+    return is_same;
+}
+
+/* Whether the file of `handle`, of kind `kind`, can take the place of what
+   `path` names, as the rename of Linux says. `*replaced` is open if it is an
+   empty directory, and `*is_same` says if it is the file itself. */
 static __wasi_errno_t
-check_replaced(os_file_handle dir, const char *path, __wasi_filetype_t kind,
-               HANDLE *replaced)
+check_replaced(HANDLE handle, __wasi_filetype_t kind, os_file_handle dir,
+               const char *path, HANDLE *replaced, bool *is_same)
 {
     __wasi_filetype_t other;
     bool is_reparse;
@@ -1172,11 +1262,13 @@ check_replaced(os_file_handle dir, const char *path, __wasi_filetype_t kind,
     __wasi_errno_t error = open_there(dir, path, 0, &opened);
 
     *replaced = NULL;
+    *is_same = false;
     if (error != __WASI_ESUCCESS)
         return error == __WASI_ENOENT ? __WASI_ESUCCESS : error;
     error = get_kind(opened, &other, &is_reparse);
+    *is_same = is_same_file(handle, opened);
     CloseHandle(opened);
-    if (error != __WASI_ESUCCESS)
+    if (error != __WASI_ESUCCESS || *is_same)
         return error;
     if (kind != __WASI_FILETYPE_DIRECTORY)
         return other == __WASI_FILETYPE_DIRECTORY ? __WASI_EISDIR
@@ -1187,6 +1279,35 @@ check_replaced(os_file_handle dir, const char *path, __wasi_filetype_t kind,
     return error != __WASI_ESUCCESS ? error : check_empty(*replaced);
 }
 
+/* The older form of a rename, which does not replace the empty directory
+   `replaced`. It goes to another name, and comes back if the rename fails. */
+static __wasi_errno_t
+rename_older(HANDLE handle, os_file_handle dir, const char *path,
+             HANDLE replaced)
+{
+    char aside[32];
+    NTSTATUS status;
+    __wasi_errno_t error;
+
+    if (replaced != NULL) {
+        snprintf(aside, sizeof(aside), ".swasm-%lx-%lx",
+                 (unsigned long)GetCurrentProcessId(),
+                 (unsigned long)GetCurrentThreadId());
+        error =
+            set_name(replaced, FileRenameInformation_, 0, dir, aside, &status);
+        if (error != __WASI_ESUCCESS)
+            return error;
+    }
+    error = set_name(handle, FileRenameInformation_, RENAME_REPLACE, dir, path,
+                     &status);
+    if (replaced == NULL)
+        return error;
+    if (error == __WASI_ESUCCESS)
+        return delete_handle(replaced);
+    set_name(replaced, FileRenameInformation_, 0, dir, path, &status);
+    return error;
+}
+
 __wasi_errno_t
 os_renameat(os_file_handle old_handle, const char *old_path,
             os_file_handle new_handle, const char *new_path)
@@ -1194,7 +1315,7 @@ os_renameat(os_file_handle old_handle, const char *old_path,
     HANDLE opened, replaced = NULL;
     NTSTATUS status = 0;
     __wasi_filetype_t kind;
-    bool is_reparse;
+    bool is_reparse, is_same;
     __wasi_errno_t error;
 
     if (strcmp(old_path, ".") == 0 || strcmp(new_path, ".") == 0)
@@ -1203,31 +1324,25 @@ os_renameat(os_file_handle old_handle, const char *old_path,
         != __WASI_ESUCCESS)
         return error;
     error = get_kind(opened, &kind, &is_reparse);
+    if (error == __WASI_ESUCCESS && kind != __WASI_FILETYPE_DIRECTORY
+        && has_slash(new_path))
+        error = __WASI_ENOTDIR;
     if (error == __WASI_ESUCCESS)
-        error = check_replaced(new_handle, new_path, kind, &replaced);
+        error = check_replaced(opened, kind, new_handle, new_path, &replaced,
+                               &is_same);
     if (error != __WASI_ESUCCESS)
+        goto done;
+    /* Two links to one file both stay, as on Linux */
+    if (is_same && !is_same_name(old_handle, old_path, new_handle, new_path))
         goto done;
 
     error = set_name(opened, FileRenameInformationEx_,
                      RENAME_REPLACE | RENAME_POSIX | RENAME_IGNORE_READONLY,
                      new_handle, new_path, &status);
-    if (NT_FAILED(status) && (is_missing(status) || replaced != NULL)) {
-        bool deleted = false;
-
-        /* The older form, and Wine, do not replace an empty directory */
-        if (replaced != NULL) {
-            error = delete_handle(replaced);
-            CloseHandle(replaced);
-            replaced = NULL;
-            if (error != __WASI_ESUCCESS)
-                goto done;
-            deleted = true;
-        }
-        error = set_name(opened, FileRenameInformation_, RENAME_REPLACE,
-                         new_handle, new_path, &status);
-        if (error != __WASI_ESUCCESS && deleted)
-            os_mkdirat(new_handle, new_path);
-    }
+    /* Wine denies it for a directory */
+    if (NT_FAILED(status)
+        && (is_missing(status) || (replaced != NULL && error == __WASI_EACCES)))
+        error = rename_older(opened, new_handle, new_path, replaced);
 done:
     if (replaced != NULL)
         CloseHandle(replaced);
@@ -1316,6 +1431,13 @@ convert_stdio(HANDLE raw, DWORD of_process)
 
     if (raw == INVALID_HANDLE_VALUE)
         raw = GetStdHandle(of_process);
+    if (raw == NULL || raw == INVALID_HANDLE_VALUE) {
+        /* A program with no console: `transfer` answers as NUL does */
+        os_file_handle none = new_file(NULL, 0, access);
+        if (none != NULL)
+            none->type = FILE_TYPE_CHAR;
+        return none;
+    }
     if (!NT_FAILED(NtQueryInformationFile(
             raw, &io, &rights, sizeof(rights),
             (FILE_INFORMATION_CLASS)FileAccessInformation_))) {

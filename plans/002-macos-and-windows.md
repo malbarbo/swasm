@@ -348,7 +348,8 @@ Each step updates `AGENTS.md`, the README and the messages that it makes untrue.
 6. Windows in the workflow, and what clang-cl, the headers of MSVC and a real Windows
    show. The speed is measured there with `cargo run --release --example speed`, the
    program of the experiment. The console has no test there: the user tries it by hand,
-   with accents, a line of input and Ctrl-Z.
+   with accents, a line of input and Ctrl-Z. A disk in FAT, whose files have no tags, a
+   file of OneDrive and a program with no console have no test in Wine either.
 7. The end of a plan of `AGENTS.md`: `/code-review`, `/simplify`, `check.py --slow`,
    `--coverage` and `--sanitize`, and `accept.py run`.
 
