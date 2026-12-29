@@ -170,6 +170,9 @@ translate(WASMModule *module, LoadError error)
         if (!wasm_loader_translate_function(module, i, error,
                                             sizeof(LoadError)))
             return;
+        /* A function with too many cells is translated twice, and the first
+           time leaves its message */
+        error[0] = '\0';
     }
 #endif
 }
