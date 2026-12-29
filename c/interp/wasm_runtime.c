@@ -11,6 +11,7 @@
 #include "util/bh_common.h"
 #include "util/bh_log.h"
 #include "util/mem_alloc.h"
+#include "runtime/wasm_loader_common.h"
 #include "runtime/wasm_runtime_common.h"
 #include "runtime/wasm_memory.h"
 #if WASM_ENABLE_GC != 0
@@ -5505,7 +5506,8 @@ wasm_const_str_list_insert(const uint8 *str, uint32 len, WASMModule *module,
     StringNode *node, *node_next;
 
     if (!wasm_check_utf8_str(str, len)) {
-        set_error_buf(error_buf, error_buf_size, "invalid UTF-8 encoding");
+        wasm_loader_set_error_buf(error_buf, error_buf_size,
+                                  "invalid UTF-8 encoding", false);
         return NULL;
     }
 
@@ -5543,7 +5545,8 @@ wasm_const_str_list_copy(const uint8 *str, uint32 len, WASMModule *module,
                          char *error_buf, uint32 error_buf_size)
 {
     if (!wasm_check_utf8_str(str, len)) {
-        set_error_buf(error_buf, error_buf_size, "invalid UTF-8 encoding");
+        wasm_loader_set_error_buf(error_buf, error_buf_size,
+                                  "invalid UTF-8 encoding", false);
         return NULL;
     }
 

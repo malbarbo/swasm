@@ -532,6 +532,15 @@ INSTANTIATE_TEST_SUITE_P(
                   "unexpected end of section or function" }),
     case_name);
 
+/* The name is a byte that UTF-8 never has */
+INSTANTIATE_TEST_SUITE_P(
+    BadName, LoaderChecksTest,
+    testing::Values(LoadCase{
+        "of_an_export",
+        module_of_sections({ { 0x07, 0x01, 0x01, 0xff, 0x00, 0x00 } }),
+        "invalid UTF-8 encoding" }),
+    case_name);
+
 /* 16 Mi locals, of i32 */
 INSTANTIATE_TEST_SUITE_P(
     LocalCount, LoaderChecksTest,
