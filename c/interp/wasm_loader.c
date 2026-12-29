@@ -17095,8 +17095,17 @@ re_scan:
                             }
 
                             if (opcode1 == WASM_OP_ARRAY_NEW_FIXED) {
+                                BranchBlock *cur_block =
+                                    loader_ctx->frame_csp - 1;
                                 uint32 N = u32;
+
                                 for (i = 0; i < N; i++) {
+                                    /* In dead code with no operand left, no
+                                       pop fails, and N may be anything */
+                                    if (cur_block->is_stack_polymorphic
+                                        && loader_ctx->stack_cell_num
+                                               == cur_block->stack_cell_num)
+                                        break;
                                     if (wasm_is_type_multi_byte_type(
                                             elem_type)) {
                                         wasm_ref_type =

@@ -604,6 +604,25 @@ in_dead_code(const char *name, const Bytes &body, const char *error)
              error };
 }
 
+/* (type (array i32)) and (drop (array.new_fixed 0 4294967295)), which with no
+   operand to pop is not worth 4 Gi steps. The i64 is not one of its elements.
+ */
+INSTANTIATE_TEST_SUITE_P(
+    LargeArrayInDeadCode, LoaderChecksTest,
+    testing::Values(
+        LoadCase{ "of_no_operand",
+                  function_after_type({ 0x5e, 0x7f, 0x00 },
+                                      { 0x00, 0xfb, 0x08, 0x00, 0xff, 0xff,
+                                        0xff, 0xff, 0x0f, 0x1a }),
+                  nullptr },
+        LoadCase{
+            "of_an_i64",
+            function_after_type({ 0x5e, 0x7f, 0x00 },
+                                { 0x00, 0x42, 0x00, 0x41, 0x00, 0xfb, 0x08,
+                                  0x00, 0xff, 0xff, 0xff, 0xff, 0x0f, 0x1a }),
+            "type mismatch: expect i32 but got other" }),
+    case_name);
+
 /* What br_on_null, br_on_non_null and ref.as_non_null leave, or hand over, in
    dead code is a reference, of any type */
 INSTANTIATE_TEST_SUITE_P(
