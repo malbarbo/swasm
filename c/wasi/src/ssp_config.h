@@ -42,12 +42,6 @@
 
 #define CONFIG_HAS_CAP_ENTER 0
 
-#if !defined(DISABLE_CLOCK_NANOSLEEP) && !defined(__APPLE__)
-#define CONFIG_HAS_CLOCK_NANOSLEEP 1
-#else
-#define CONFIG_HAS_CLOCK_NANOSLEEP 0
-#endif
-
 /* Clang's __GNUC_PREREQ macro has a different meaning than GCC one,
 so we have to handle this case specially */
 #if defined(__clang__)

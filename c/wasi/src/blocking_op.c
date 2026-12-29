@@ -231,21 +231,15 @@ blocking_op_poll(wasm_exec_env_t exec_env, os_poll_file_handle *pfds,
     return 0;
 }
 
+/* At most the slice of poll_oneoff, a second */
 __wasi_errno_t
 blocking_op_sleep(wasm_exec_env_t exec_env, __wasi_timestamp_t duration)
 {
-    os_timespec ts = {
-        .tv_sec = (time_t)(duration / 1000000000),
-        .tv_nsec = (long)(duration % 1000000000),
-    };
     if (!wasm_runtime_begin_blocking_op(exec_env)) {
         return __WASI_EINTR;
     }
-#if CONFIG_HAS_CLOCK_NANOSLEEP
-    int error = clock_nanosleep(CLOCK_MONOTONIC, 0, &ts, NULL);
-#else
-    int error = nanosleep(&ts, NULL) == 0 ? 0 : errno;
-#endif
+    /* rounded up, not to end before a clock */
+    int ret = os_usleep((uint32)((duration + 999) / 1000));
     wasm_runtime_end_blocking_op(exec_env);
-    return error == 0 ? 0 : convert_errno(error);
+    return ret == 0 ? 0 : convert_errno(errno);
 }
