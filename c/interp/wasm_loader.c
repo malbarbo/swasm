@@ -16975,8 +16975,12 @@ re_scan:
                         }
 
                         field_type = struct_type->fields[field_idx].field_type;
+                        /* get is for the fields that are not packed, and
+                           get_s and get_u for the ones that are */
                         if (is_packed_type(field_type)
-                            && opcode1 == WASM_OP_STRUCT_GET) {
+                                ? opcode1 == WASM_OP_STRUCT_GET
+                                : opcode1 == WASM_OP_STRUCT_GET_S
+                                      || opcode1 == WASM_OP_STRUCT_GET_U) {
                             set_error_buf(error_buf, error_buf_size,
                                           "type mismatch");
                             goto fail;
@@ -17167,18 +17171,16 @@ re_scan:
                         }
 
                         elem_type = array_type->elem_type;
-                        if (is_packed_type(elem_type)) {
-                            if (opcode1 != WASM_OP_ARRAY_GET_S
-                                && opcode1 != WASM_OP_ARRAY_GET_U
-                                && opcode1 != WASM_OP_ARRAY_SET) {
-                                set_error_buf(error_buf, error_buf_size,
-                                              "type mismatch");
-                                goto fail;
-                            }
-                            else {
-                                elem_type = VALUE_TYPE_I32;
-                            }
+                        if (is_packed_type(elem_type)
+                                ? opcode1 == WASM_OP_ARRAY_GET
+                                : opcode1 == WASM_OP_ARRAY_GET_S
+                                      || opcode1 == WASM_OP_ARRAY_GET_U) {
+                            set_error_buf(error_buf, error_buf_size,
+                                          "type mismatch");
+                            goto fail;
                         }
+                        if (is_packed_type(elem_type))
+                            elem_type = VALUE_TYPE_I32;
                         ref_type = array_type->elem_ref_type;
 
                         if (opcode1 == WASM_OP_ARRAY_SET) {

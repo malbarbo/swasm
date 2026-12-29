@@ -546,6 +546,43 @@ INSTANTIATE_TEST_SUITE_P(
         "local count too large" }),
     case_name);
 
+/* A module with one function of the type 1, which is [] -> [] */
+static Bytes
+function_after_type(const Bytes &type_0, const Bytes &body)
+{
+    return module_of_sections(
+        { joined(joined({ 0x01, 0x02 }, type_0), func_type),
+          { 0x03, 0x01, 0x01 },
+          joined({ 0x0a, 0x01 }, code_entry({ 0x00 }, body)) });
+}
+
+/* A get of a field, or of an element, of i32 */
+static LoadCase
+get_from_i32(const char *name, uint8_t opcode, const char *error)
+{
+    bool of_struct = opcode < 0x0b;
+
+    return { name,
+             of_struct ? function_after_type(
+                             { 0x5f, 0x01, 0x7f, 0x00 },
+                             { 0xd0, 0x00, 0xfb, opcode, 0x00, 0x00, 0x1a })
+                       : function_after_type({ 0x5e, 0x7f, 0x00 },
+                                             { 0xd0, 0x00, 0x41, 0x00, 0xfb,
+                                               opcode, 0x00, 0x1a }),
+             error };
+}
+
+/* Only a packed type has a get with a sign */
+INSTANTIATE_TEST_SUITE_P(
+    GetFromI32, LoaderChecksTest,
+    testing::Values(get_from_i32("struct_get", 0x02, nullptr),
+                    get_from_i32("struct_get_s", 0x03, "type mismatch"),
+                    get_from_i32("struct_get_u", 0x04, "type mismatch"),
+                    get_from_i32("array_get", 0x0b, nullptr),
+                    get_from_i32("array_get_s", 0x0c, "type mismatch"),
+                    get_from_i32("array_get_u", 0x0d, "type mismatch")),
+    case_name);
+
 /* A segment copied to the address 0 of a memory of 4 GiB: the bytes from there
    to the end of the memory do not fit in 32 bits */
 class FourGiBTest : public testing::TestWithParam<bool>
