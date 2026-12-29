@@ -40,24 +40,10 @@ extern "C" {
 #define BH_TIME_T_MAX ((time_t)(((uint64)1 << (sizeof(time_t) * 8 - 1)) - 1))
 #endif
 
-#if defined(_MSC_BUILD)
-#if defined(COMPILING_WASM_RUNTIME_API)
-__declspec(dllexport) void *
-BH_MALLOC(unsigned int size);
-__declspec(dllexport) void
-BH_FREE(void *ptr);
-#else
-__declspec(dllimport) void *
-BH_MALLOC(unsigned int size);
-__declspec(dllimport) void
-BH_FREE(void *ptr);
-#endif
-#else
 void *
 BH_MALLOC(unsigned int size);
 void
 BH_FREE(void *ptr);
-#endif
 
 #if defined(BH_VPRINTF)
 #if defined(MSVC)

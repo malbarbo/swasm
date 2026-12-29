@@ -154,7 +154,7 @@ typedef uint16_t __wasi_errno_t;
 #define __WASI_EXDEV           (75)
 #define __WASI_ENOTCAPABLE     (76)
 
-#if defined(__GNUC__)
+#if defined(__GNUC__) || defined(__clang__)
 #define ALIGNED_(x) __attribute__ ((aligned(x)))
 #define WARN_UNUSED __attribute__((__warn_unused_result__))
 #endif

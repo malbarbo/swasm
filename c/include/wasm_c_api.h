@@ -17,13 +17,7 @@
 #include <assert.h>
 
 #ifndef WASM_API_EXTERN
-#if defined(_MSC_BUILD)
-#if defined(COMPILING_WASM_RUNTIME_API)
-#define WASM_API_EXTERN __declspec(dllexport)
-#else
-#define WASM_API_EXTERN __declspec(dllimport)
-#endif
-#elif defined(__GNUC__) || defined(__clang__)
+#if defined(__GNUC__) || defined(__clang__)
 #define WASM_API_EXTERN __attribute__((visibility("default")))
 #else
 #define WASM_API_EXTERN
