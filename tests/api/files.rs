@@ -656,3 +656,194 @@ mod unix {
         assert_eq!(guest.poll(&waits[..1]), Ok(vec![(0, Errno(0))]));
     }
 }
+
+/// What only Windows has. No other system says what the results are.
+#[cfg(windows)]
+mod windows {
+    use std::os::windows::fs::{symlink_dir, symlink_file};
+    use std::process::Command;
+
+    use super::*;
+    use crate::guest::{ENAMETOOLONG, ENOTSUP};
+
+    /// The names of a drive, a share, a stream or a device.
+    const OUTSIDE: [&str; 25] = [
+        "..\\out\\a",
+        "d\\..\\..\\out\\a",
+        "d/..\\../out\\a",
+        "\\a",
+        "C:",
+        "C:a",
+        "C:\\a",
+        "d/C:a",
+        "\\\\server\\a",
+        "\\\\?\\C:\\a",
+        "\\??\\C:\\a",
+        "\\\\.\\NUL",
+        "a:b",
+        "a::$DATA",
+        "d::$INDEX_ALLOCATION",
+        "NUL",
+        "nul.txt",
+        "nul .txt",
+        "d/NUL",
+        "d\\Con",
+        "NUL/a",
+        "COM1",
+        "lpt9.a.b",
+        "COM\u{b9}",
+        "CONIN$",
+    ];
+
+    /// The names that the system does not take, or that it changes.
+    const BAD: [&str; 9] = [
+        "a.", "a ", "...", "d/a. .", "a?", "a*", "a\"", "a<b", "a\tb",
+    ];
+
+    /// The directory `in` with a file `a` and a directory `d`, beside `out` with a
+    /// file `a`.
+    fn inside_and_outside() -> (Temporary, Guest) {
+        let dir = Temporary::new();
+        let (inside, outside) = (dir.path().join("in"), dir.path().join("out"));
+        fs::create_dir_all(inside.join("d")).unwrap();
+        fs::create_dir(&outside).unwrap();
+        fs::write(outside.join("a"), "secret").unwrap();
+        fs::write(inside.join("a"), "a").unwrap();
+        let guest = Guest::in_dir(&inside);
+        (dir, guest)
+    }
+
+    /// Every function that takes a path gives `error` for this one.
+    fn is_refused(guest: &mut Guest, path: &str, error: Errno) {
+        for how in [0, CREATE, CREATE | EXCLUSIVE, TRUNCATE, DIRECTORY] {
+            assert_eq!(guest.open(path, how, 0), Err(error), "{path} {how}");
+        }
+        for follow in [false, true] {
+            assert_eq!(guest.stat(path, follow), Err(error), "{path}");
+        }
+        assert_eq!(guest.set_times(path, 0, 0, 5), Err(error), "{path}");
+        assert_eq!(guest.create_dir(path), Err(error), "{path}");
+        assert_eq!(guest.remove_dir(path), Err(error), "{path}");
+        assert_eq!(guest.unlink(path), Err(error), "{path}");
+        assert_eq!(guest.rename(path, "b"), Err(error), "{path}");
+        assert_eq!(guest.rename("a", path), Err(error), "{path}");
+        assert_eq!(guest.link(path, "b"), Err(error), "{path}");
+        assert_eq!(guest.link("a", path), Err(error), "{path}");
+    }
+
+    #[test]
+    fn no_name_of_windows_leaves_its_directory() {
+        let (dir, mut guest) = inside_and_outside();
+        for path in OUTSIDE {
+            is_refused(&mut guest, path, ENOTCAPABLE);
+        }
+        for path in BAD {
+            is_refused(&mut guest, path, EINVAL);
+        }
+        let (inside, outside) = (dir.path().join("in"), dir.path().join("out"));
+        assert_eq!(fs::read(outside.join("a")).unwrap(), b"secret");
+        assert_eq!(fs::read(inside.join("a")).unwrap(), b"a");
+        assert_eq!(names(&outside), ["a"]);
+        assert_eq!(names(&inside), ["a", "d"]);
+        assert_eq!(names(&inside.join("d")), [""; 0]);
+        // These are plain names.
+        for name in [".a", "nulo", "com", "com10", "a b", "d\\console"] {
+            assert!(guest.open(name, CREATE, 0).is_ok(), "{name}");
+        }
+        assert!(guest.open("d\\..\\A", 0, 0).is_ok());
+    }
+
+    #[test]
+    fn a_link_of_windows_is_followed_only_inside() {
+        let (dir, mut guest) = inside_and_outside();
+        let (inside, outside) = (dir.path().join("in"), dir.path().join("out"));
+        symlink_file("a", inside.join("good")).unwrap();
+        symlink_file("..\\a", inside.join("d\\good")).unwrap();
+        symlink_dir("d", inside.join("good_dir")).unwrap();
+        symlink_file("..\\out\\a", inside.join("file")).unwrap();
+        symlink_dir("..\\out", inside.join("dir")).unwrap();
+        symlink_file(outside.join("a"), inside.join("whole")).unwrap();
+        symlink_dir(&outside, inside.join("whole_dir")).unwrap();
+        let mut command = Command::new("cmd");
+        command.args(["/c", "mklink", "/J"]);
+        let made = command.arg(inside.join("junction")).arg(&outside).output();
+        assert!(made.unwrap().status.success());
+
+        for path in ["good", "d/good", "good_dir/good"] {
+            let fd = guest.open(path, 0, 0).unwrap();
+            assert_eq!(guest.read(fd, &[9]), Ok("a".to_string()), "{path}");
+        }
+        assert_eq!(guest.stat("good", false).unwrap().kind, Kind::Link);
+        assert_eq!(guest.stat("good", true).unwrap().kind, Kind::File);
+        assert_eq!(guest.stat("junction", false).unwrap().kind, Kind::Link);
+        // The shell of Wine sets the variable. Its list does not say what is a link.
+        if std::env::var_os("SWASM_IN_WINE").is_some() {
+            println!("skipped: the kind of a link in a list");
+        } else {
+            let list = guest.open(".", DIRECTORY, 0).unwrap();
+            let entries = guest.list(list, 4096).unwrap();
+            for name in ["file", "dir", "junction"] {
+                assert!(entries.contains(&(name.to_string(), Kind::Link)), "{name}");
+            }
+        }
+
+        for path in ["file", "whole", "dir/a", "whole_dir/a", "junction/a"] {
+            for how in [0, CREATE, TRUNCATE] {
+                assert!(guest.open(path, how, 0).is_err(), "{path} {how}");
+            }
+            assert_eq!(guest.open(path, 0, 0), Err(ENOTCAPABLE), "{path}");
+            assert_eq!(guest.stat(path, true), Err(ENOTCAPABLE), "{path}");
+        }
+        for dir in ["dir", "whole_dir", "junction"] {
+            let path = format!("{dir}/a");
+            assert_eq!(guest.open(dir, DIRECTORY, 0), Err(ENOTCAPABLE), "{dir}");
+            assert_eq!(guest.unlink(&path), Err(ENOTCAPABLE), "{dir}");
+            assert_eq!(guest.rename(&path, "b"), Err(ENOTCAPABLE), "{dir}");
+            assert_eq!(guest.rename("a", &path), Err(ENOTCAPABLE), "{dir}");
+            assert_eq!(guest.create_dir(&format!("{dir}/b")), Err(ENOTCAPABLE));
+            assert_eq!(guest.remove_dir(dir), Err(ENOTDIR), "{dir}");
+        }
+        // The link goes, and not what it names.
+        for link in ["file", "whole", "dir", "whole_dir", "junction"] {
+            assert_eq!(guest.unlink(link), Ok(()), "{link}");
+        }
+        assert_eq!(fs::read(outside.join("a")).unwrap(), b"secret");
+        assert_eq!(names(&outside), ["a"]);
+    }
+
+    #[test]
+    fn a_path_can_be_long_and_not_ascii() {
+        let dir = Temporary::new();
+        let deep = dir
+            .path()
+            .join("ma\u{e7}\u{e3} \u{3bb}")
+            .join("x".repeat(200));
+        fs::create_dir_all(deep.join("y".repeat(200))).unwrap();
+        assert!(deep.as_os_str().len() > 200);
+        let mut guest = Guest::in_dir(&deep);
+        let path = format!("{}/{}", "y".repeat(200), "z".repeat(200));
+        let fd = guest.open(&path, CREATE, 0).unwrap();
+        assert_eq!(guest.write(fd, &["abc"]), Ok(3));
+        assert_eq!(guest.rename(&path, "\u{1f34e}"), Ok(()));
+        assert_eq!(fs::read(deep.join("\u{1f34e}")).unwrap(), b"abc");
+        // The directory itself, of more than 260 characters.
+        let mut guest = Guest::in_dir(&deep.join("y".repeat(200)));
+        assert!(guest.open("a", CREATE, 0).is_ok());
+        let long = "z".repeat(300);
+        assert_eq!(guest.open(&long, CREATE, 0), Err(ENAMETOOLONG));
+    }
+
+    #[test]
+    fn a_poll_does_not_wait_for_a_pipe() {
+        let (stdin, _to_stdin) = io::pipe().unwrap();
+        let null = File::options().write(true).open("NUL").unwrap();
+        let mut guest = Guest::new(with_wasi(|wasi| {
+            (wasi.stdin, wasi.stdout) = (file(stdin), null);
+        }));
+        let hour = Wait::Time(3_600_000_000_000);
+        let events = guest.poll(&[Wait::Read(0), hour]);
+        assert_eq!(events, Ok(vec![(0, ENOTSUP)]));
+        assert_eq!(guest.poll(&[Wait::Write(1)]), Ok(vec![(0, Errno(0))]));
+        assert_eq!(guest.descriptor(1).unwrap().0, Kind::Device);
+    }
+}

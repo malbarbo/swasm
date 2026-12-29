@@ -40,6 +40,7 @@
           "x86_64-unknown-linux-musl"
           "aarch64-unknown-linux-musl"
           "wasm32-unknown-unknown" # a part of sgleam
+          "x86_64-pc-windows-gnu"
         ];
       };
       # It brings the default GCC of nixpkgs, which would come before the one of
@@ -181,6 +182,33 @@
         CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_RUNNER = "${pkgs.qemu-user}/bin/qemu-aarch64";
       };
 
+      # The crate for Windows, in Wine. A shell of its own, for the same reason. The
+      # releases are for MSVC, whose compiler does not run here: that is in the
+      # workflow of GitHub.
+      windows =
+        let
+          inherit (pkgs.pkgsCross.mingwW64) stdenv windows;
+          cc = "${stdenv.cc}/bin/${stdenv.cc.targetPrefix}cc";
+        in
+        pkgs.mkShell {
+          packages = [ rust ];
+          CC_x86_64_pc_windows_gnu = cc;
+          CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER = cc;
+          # tests/api/files.rs reads it: what Wine does not do.
+          SWASM_IN_WINE = "1";
+          # The names of the files of Wine.
+          LC_ALL = "C.UTF-8";
+          # Rust links the first, and the thread locals of this GCC need the second.
+          CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS = toString [
+            "-Lnative=${windows.pthreads}/lib"
+            "-Lnative=${windows.mcfgthreads}/lib"
+            "-Clink-args=-l:libmcfgthread.a"
+            "-Clink-args=-lntdll"
+            "-Clink-args=-lkernel32"
+          ];
+          CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUNNER = "${pkgs.wineWow64Packages.stable}/bin/wine";
+        };
+
       # The default one with a clang that has libFuzzer, for tests/fuzz/run.py. A
       # shell of its own, as only the fuzzer needs it.
       fuzz = pkgs.mkShell {
@@ -194,7 +222,12 @@
     in
     {
       devShells.${system} = {
-        inherit aarch64 default fuzz;
+        inherit
+          aarch64
+          default
+          fuzz
+          windows
+          ;
       };
     };
 }

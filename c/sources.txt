@@ -1,5 +1,5 @@
-# The C files of the runtime, for cmake/runtime.cmake and build.rs. A file with
-# a second word is built only with that feature.
+# The C files of the runtime, for cmake/runtime.cmake and build.rs. A word
+# after the file says when it is built: on `unix` or on `windows`, or with that feature.
 capi/wasm_c_api.c
 gc/gc_canon_type.c GC
 gc/gc_common.c GC
@@ -13,15 +13,22 @@ interp/wasm_runtime.c
 platform/dir_list.c LIBC_WASI
 platform/libc_errno.c LIBC_WASI
 platform/platform_init.c
-platform/posix_blocking_op.c WAKEUP_BLOCKING_OP
-platform/posix_clock.c LIBC_WASI
-platform/posix_file.c LIBC_WASI
+platform/posix_blocking_op.c unix WAKEUP_BLOCKING_OP
+platform/posix_clock.c unix LIBC_WASI
+platform/posix_file.c unix LIBC_WASI
 platform/posix_malloc.c
-platform/posix_memmap.c
-platform/posix_sleep.c
-platform/posix_socket.c LIBC_WASI
-platform/posix_thread.c
-platform/posix_time.c
+platform/posix_memmap.c unix
+platform/posix_sleep.c unix
+platform/posix_socket.c unix LIBC_WASI
+platform/posix_thread.c unix
+platform/posix_time.c unix
+platform/win_clock.c windows
+platform/win_console.c windows LIBC_WASI
+platform/win_file.c windows LIBC_WASI
+platform/win_memmap.c windows
+platform/win_socket.c windows LIBC_WASI
+platform/win_thread.c windows
+runtime/arch/invokeNative_win64.c windows
 runtime/wasm_application.c
 runtime/wasm_blocking_op.c
 runtime/wasm_exec_env.c

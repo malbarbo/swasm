@@ -7,8 +7,8 @@ and the authors of WAMR do not answer for it.
 
 It is a WebAssembly interpreter to embed in a Rust program, for languages that
 compile to WebAssembly with garbage collection. It runs GC, exceptions, tail
-calls and WASI preview 1, on Linux and macOS. The interpreter also has multiple memories and
-SIMD, which the crate does not turn on.
+calls and WASI preview 1, on Linux, macOS and Windows (x86_64, with `clang-cl`). The
+interpreter also has multiple memories and SIMD, which the crate does not turn on.
 
 A `Program` is one module that runs to its end. A `Session` runs modules one after
 the other, each linked to what the ones before it export, as a REPL needs:

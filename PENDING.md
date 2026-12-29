@@ -79,6 +79,9 @@ closes an item deletes its line; the commit that opens an item adds it.
 - **`exnref` without GC is refused at load.**
 - **SIMD accesses only memory 0**: the loader refuses a memory index in the
   `memarg` of a v128.
+- **On Windows `path_symlink` gives `ENOTSUP`**, as a symbolic link needs a privilege.
+- **On Windows `poll_oneoff` does not wait for a pipe or a console**: the event has the
+  error `ENOTSUP`.
 - **`float_misc` fails on i386**: x87 silences the signaling NaN.
 - **A function imported under a super type loses its own type**, so a cast to the
   type of the function in a third module fails.

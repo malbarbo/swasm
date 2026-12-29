@@ -4,10 +4,10 @@
 use std::ffi::CString;
 use std::fs::File;
 use std::io;
-use std::os::fd::AsFd;
 use std::path::PathBuf;
 
 use crate::error::StartError;
+use crate::stdio::duplicate;
 
 /// The sizes of the stacks, and the WASI of the modules.
 #[derive(Debug)]
@@ -77,11 +77,10 @@ impl Wasi {
     /// The stdin, the stdout and the stderr of the process, and no argument,
     /// variable or directory.
     pub fn inherit_stdio() -> io::Result<Wasi> {
-        let file = |fd: &dyn AsFd| fd.as_fd().try_clone_to_owned().map(File::from);
         Ok(Wasi {
-            stdin: file(&io::stdin())?,
-            stdout: file(&io::stdout())?,
-            stderr: file(&io::stderr())?,
+            stdin: duplicate(&io::stdin())?,
+            stdout: duplicate(&io::stdout())?,
+            stderr: duplicate(&io::stderr())?,
             args: Vec::new(),
             env: Vec::new(),
             dirs: Vec::new(),

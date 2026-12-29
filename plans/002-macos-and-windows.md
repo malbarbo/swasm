@@ -90,9 +90,11 @@ files of WAMR for Windows. No real Windows and no MSVC ran:
 
 **WASI on Windows.**
 
-1. *The C of WAMR for Windows, corrected* (proposed). The code above the platform is
-   the same on the three systems. The experiment shows how much of it is wrong, so it
-   is read and tested as new code.
+1. *C under the same WASI* (chosen). The code above the platform is the same on the
+   three systems. The first idea was the C of WAMR for Windows, corrected. The
+   experiment showed how much of it is wrong, names are opened in another way (below),
+   and the crate makes no threads and uses no sockets. Little of it was left, so the
+   files are new.
 2. *WASI in Rust, in the crate, for all the systems.* It would end the C of `c/wasi`
    in the crate, and the sandbox of paths would have to be written again or come
    from `cap-std`, a dependency. It is a plan of its own, larger than this one.
@@ -164,15 +166,15 @@ each call, but its limits have to follow the module. It stays there.
 - `cc` writes `-std:gnu99`, which clang-cl ignores with a warning. For it `build.rs`
   gives `/clang:-std=gnu99`. `cc` turns the level 3 into `/O2`, which is `-O3` there.
 - The headers of MSVC lack what MinGW has: `strtok_r` (`bh_common.c`).
-- `build.rs` links `ntdll`, `bcrypt` and `pathcch`, and `ws2_32` for the `htonl` of
-  `posix.c`, which needs no `WSAStartup`.
+- `build.rs` links `ntdll` and `bcrypt`. The `htonl` of `posix.c` is a builtin of the
+  compiler, so nothing needs `ws2_32`.
 - Another system or architecture is still refused, with its name.
 
 ### The files of the system
 
-`c/platform/win_*.c` come from WAMR, with its headers and the note of the change, and
-`ATTRIBUTIONS.md` says from which commit. The branches for UWP, JIT, AOT, SGX and
-`uvwasi` do not come. `posix_*.c` get back the parts for macOS, one `#ifdef` for each.
+`c/platform/win_*.c` are new: the memory, the locks, the clocks, the files, the console
+and the functions of sockets, which refuse. `posix_*.c` get back the parts for macOS,
+one `#ifdef` for each.
 
 `wasm_exec_env.c` maps a `WASMExecEnv` whose stack has 1 MiB or more, and frees it by
 its `wasm_stack_size`. All the creators and the thread manager go through its two
@@ -183,22 +185,19 @@ stdout, which is of the program that runs. It writes nothing, and the caller tel
 
 `os_mprotect` can not make reserved pages usable on Windows. Instead of an `#ifdef`
 in the GC and in the linear memory, the platform gets `os_mem_commit`, which is
-`mprotect` on the others. Zero bytes, as in a memory of no pages, is a success. The
-`os_mprotect` of WAMR for Windows never works, as it gives `VirtualProtect` no place
-for the old protection, so it does not come.
+`mprotect` on the others. Zero bytes, as in a memory of no pages, is a success.
 
 The mutex of Windows is an `SRWLOCK`, and the condition variable is the one of the
 system, which waits with it. It is not recursive, as the one of Linux is not, and
-nothing in the crate asks for a recursive one. The fence of `win_atomic.cpp` is C++:
-`__atomic_thread_fence` takes its place.
+nothing in the crate asks for a recursive one.
 
 The end of the stack counts also the 20 KiB that Rust keeps for its message of
 overflow (`SetThreadStackGuarantee`), besides the guard pages.
 
-There are no sockets on Windows: the crate gives a module no address to use, so
-`win_socket.c` does not come. A small file has the functions `os_socket_*` that
-`posix.c` calls, and they answer `ENOTSUP`. Nothing else needs `WSAStartup`, and the
-branches for a socket leave `win_file.c`.
+There are no sockets on Windows: the crate gives a module no address to use. The
+functions `os_socket_*` that `posix.c` calls are in `win_socket.c` and answer
+`ENOTSUP`. The crate makes no threads either, so the functions that would make one
+fail.
 
 ### The files on macOS
 
@@ -238,7 +237,7 @@ Read and compiled, and first run at step 4:
 
 ### The files on Windows
 
-What the experiment corrected:
+What WAMR does wrong there, from the experiment, and the new files do right:
 
 - **Reads and writes.** WAMR opens files as asynchronous, uses the calls for them also
   on the stdio, which is not, and asks for the position in the file first, which a
@@ -246,8 +245,6 @@ What the experiment corrected:
   ways to read and write.
 - **The path of a directory** lost the letter of its drive, so a directory in `D:`
   became one of the current drive. It keeps it.
-
-What is known and is not corrected yet:
 
 - **`poll_oneoff`** answers `ENOSYS`, so no program can sleep. The loop of the clocks
   in `posix.c` serves, with the `Sleep` of Windows, and still sees a stop each second.
@@ -277,8 +274,7 @@ What is known and is not corrected yet:
 - **Long paths**: a name is opened from its directory, so only the path of a preopened
   directory is ever whole, and it has no limit of 260 characters.
 - **A preopened directory** that is a file is refused, as on Linux.
-- **`path_link` and `path_symlink`** work in the files of WAMR: only the branch for UWP
-  answers `ENOSYS`. `path_link` stays, with tests, as a hard link needs no privilege.
+- **`path_link`** works, with tests, as a hard link needs no privilege.
   `path_symlink` answers `ENOTSUP`, in "Known limits" of `PENDING.md`: a symbolic link
   needs a privilege on Windows.
 - **Reparse points**: only a symbolic link and a junction, by their tags, are links. A
@@ -288,9 +284,10 @@ The sandbox is what matters most here. A path of a module never leaves its
 directories. `path_get` is the one place that reads a name, also the target of a
 link. There, on Windows, `/` and `\` both separate, and a component that is not `.` or
 `..` is refused if it has a `:` or a character that Windows does not take, ends in a
-dot or a space, or is the name of a device, also with an extension. So no function of
-`win_file.c` gets more than one plain name, and what the system refuses by itself is a
-second barrier. Each gets a test, for the functions that open, create, remove, rename
+dot or a space, or is the name of a device, also with an extension. A `:` and a
+device, which name something outside, give `ENOTCAPABLE`, and the others `EINVAL`. So
+no function of `win_file.c` gets more than one plain name, and what the system refuses
+by itself is a second barrier. Each gets a test, for the functions that open, create, remove, rename
 and link: `..`, `a\..\..\b`, `\a`, `C:a`, `C:\a`, `\\server\a`,
 `\\?\C:\a`, `\??\C:\a`, a stream (`a:b`, `a::$DATA`), a device (`NUL`, `nul.txt`,
 `COM1`, `CONIN$`), `a.` and `a `, and a junction and a symbolic link to the outside,
@@ -305,7 +302,7 @@ module, so that no other file has a `cfg`. No new `unsafe` and no new dependency
 ### The tests
 
 - Both `memory.rs` ask the system for the memory: `/proc` on Linux, `ps` on macOS and
-  PowerShell on Windows.
+  `tasklist` on Windows, as Wine has no PowerShell.
 - `tests/api/wasi.rs` gets tests of what the crate gives of WASI, which on Linux only
   the C tests cover: to create, write, append, read at a place, seek, truncate, list,
   rename and remove, the times and the kind of a file, the clocks, a sleep, random
@@ -314,8 +311,9 @@ module, so that no other file has a `cfg`. No new `unsafe` and no new dependency
   macOS" lists.
 - On Windows alone: the names of the sandbox, a directory with a name that is not
   ASCII, and a file in a path of more than 260 characters. The results are written by
-  hand, as Linux has none of these cases. The `mklink` of Wine makes no junction, so
-  the tests with links say there that they were skipped, and run in the workflow.
+  hand, as Linux has none of these cases. Wine 11 makes links and junctions, but its
+  list of a directory does not say which entry is one, so there the test says that it
+  skipped that, and the workflow runs it.
 - A shell `.#windows` in the flake, with the compiler of MinGW and Wine, runs `cargo
   test --target x86_64-pc-windows-gnu`. It is for the developer: the proof is the
   workflow.
@@ -345,8 +343,8 @@ Each step updates `AGENTS.md`, the README and the messages that it makes untrue.
    asks for the push.
 5. Windows, in this order: the build and the shell; the system, with the memory, the
    locks and the call of WASI; the names and the sandbox, before any other function on
-   files; and the rest of WASI. It ends when all the tests pass in Wine, but the ones
-   with links.
+   files; and the rest of WASI. It ends when all the tests pass in Wine, but the kind
+   of a link in a list.
 6. Windows in the workflow, and what clang-cl, the headers of MSVC and a real Windows
    show. The speed is measured there with `cargo run --release --example speed`, the
    program of the experiment. The console has no test there: the user tries it by hand,

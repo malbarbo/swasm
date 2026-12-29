@@ -49,6 +49,21 @@ fn resident() -> usize {
 }
 
 /// The memory of the process, in KiB.
+#[cfg(windows)]
+fn resident() -> usize {
+    let mut list = std::process::Command::new("tasklist");
+    let output = list.args(["/FO", "CSV", "/NH"]).output().unwrap();
+    let text = String::from_utf8_lossy(&output.stdout);
+    // "api.exe","32","Console","1","18,452 K", where the comma is of the country.
+    let pid = std::process::id().to_string();
+    let mut lines = text.lines().map(|line| line.split("\",\""));
+    let mut line = lines.find(|line| line.clone().nth(1) == Some(&pid));
+    let memory = line.as_mut().and_then(|line| line.nth(4)).unwrap();
+    let digits: String = memory.chars().filter(char::is_ascii_digit).collect();
+    digits.parse().unwrap()
+}
+
+/// The memory of the process, in KiB.
 #[cfg(target_os = "linux")]
 fn resident() -> usize {
     let status = std::fs::read_to_string("/proc/self/status").unwrap();

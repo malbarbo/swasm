@@ -1344,7 +1344,6 @@ path_get(wasm_exec_env_t exec_env, struct fd_table *curfds,
     size_t expansions = 0;
     char *symlink = NULL;
     size_t symlink_len;
-#define PATH_SEPARATORS "/"
 
     for (;;) {
         // Extract the next pathname component from 'paths[curpath]', null
@@ -1352,10 +1351,10 @@ path_get(wasm_exec_env_t exec_env, struct fd_table *curfds,
         // whether the pathname component is followed by one or more
         // trailing slashes, as this requires it to be a directory.
         char *file = paths[curpath];
-        char *file_end = file + strcspn(file, PATH_SEPARATORS);
-        paths[curpath] = file_end + strspn(file_end, PATH_SEPARATORS);
+        char *file_end = file + strcspn(file, OS_PATH_SEPARATORS);
+        paths[curpath] = file_end + strspn(file_end, OS_PATH_SEPARATORS);
         bool ends_with_slashes =
-            (*file_end != '\0' && strchr(PATH_SEPARATORS, *file_end));
+            (*file_end != '\0' && strchr(OS_PATH_SEPARATORS, *file_end));
         *file_end = '\0';
 
         // Test for empty pathname strings and absolute paths.
@@ -1379,6 +1378,9 @@ path_get(wasm_exec_env_t exec_env, struct fd_table *curfds,
 
             if (error != __WASI_ESUCCESS)
                 goto fail;
+        }
+        else if ((error = os_check_name(file)) != __WASI_ESUCCESS) {
+            goto fail;
         }
         else if (curpath > 0 || *paths[curpath] != '\0'
                  || (ends_with_slashes && !needs_final_component)) {
@@ -2115,7 +2117,7 @@ poll_descriptors(wasm_exec_env_t exec_env, struct fd_table *ft,
     for (size_t i = 0; i < nsubscriptions; ++i) {
         const __wasi_subscription_t *s = &in[i];
         fos[i] = NULL;
-        pfds[i] = (os_poll_file_handle){ .fd = -1 };
+        pfds[i] = (os_poll_file_handle){ .fd = os_get_invalid_handle() };
         if (s->u.type == __WASI_EVENTTYPE_CLOCK)
             continue;
         __wasi_errno_t error =
@@ -2151,7 +2153,7 @@ poll_descriptors(wasm_exec_env_t exec_env, struct fd_table *ft,
         blocking_op_poll(exec_env, pfds, nsubscriptions, timeout, &ret);
     if (error == 0 && ret > 0) {
         for (size_t i = 0; i < nsubscriptions; ++i) {
-            if (pfds[i].fd >= 0) {
+            if (os_is_handle_valid(&pfds[i].fd)) {
                 __wasi_filesize_t nbytes = 0;
                 if (in[i].u.type == __WASI_EVENTTYPE_FD_READ) {
                     int l;
@@ -2159,12 +2161,11 @@ poll_descriptors(wasm_exec_env_t exec_env, struct fd_table *ft,
                         nbytes = (__wasi_filesize_t)l;
                 }
                 if ((pfds[i].revents & POLLNVAL) != 0) {
-                    // Bad file descriptor. This normally cannot occur, as
-                    // referencing the file descriptor object will always ensure
-                    // the descriptor is valid.
+                    // The system cannot wait for it. The descriptor itself is
+                    // valid, as its object is referenced.
                     out[(*nevents)++] = (__wasi_event_t){
                         .userdata = in[i].userdata,
-                        .error = __WASI_EBADF,
+                        .error = __WASI_ENOTSUP,
                         .type = in[i].u.type,
                     };
                 }

@@ -344,6 +344,14 @@ os_fsync(os_file_handle handle)
 }
 
 __wasi_errno_t
+os_check_name(const char *name)
+{
+    /* path_get cut it at the slashes */
+    (void)name;
+    return __WASI_ESUCCESS;
+}
+
+__wasi_errno_t
 os_open_preopendir(const char *path, os_file_handle *out)
 {
 

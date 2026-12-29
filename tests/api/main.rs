@@ -12,7 +12,10 @@ mod wasi;
 
 use std::fs::File;
 use std::io;
-use std::os::fd::OwnedFd;
+#[cfg(unix)]
+use std::os::fd::OwnedFd as OwnedHandle;
+#[cfg(windows)]
+use std::os::windows::io::OwnedHandle;
 
 use swasm::{Error, Export, HostFunction, Import, InstanceId, Options, Session, Trap, Wasi};
 use wasmparser::{Parser, Payload};
@@ -121,7 +124,7 @@ const LOOP: &str = r#"(module $forever
         (loop $l (if (call $stop) (then unreachable)) (br $l))))"#;
 
 /// An end of a pipe, as the stdio of the options.
-fn file(end: impl Into<OwnedFd>) -> File {
+fn file(end: impl Into<OwnedHandle>) -> File {
     File::from(end.into())
 }
 

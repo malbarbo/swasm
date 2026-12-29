@@ -1203,6 +1203,15 @@ __wasi_errno_t
 os_fsync(os_file_handle handle);
 
 /**
+ * Check a component of a path that a module gives, which is not "." or "..".
+ * On Windows a name can be the one of a device, a drive or a stream.
+ *
+ * @return __WASI_ESUCCESS if it is a plain name, and otherwise the error
+ */
+__wasi_errno_t
+os_check_name(const char *name);
+
+/**
  * Open a preopen directory. The path provided must refer to a directory and the
  * returned handle will allow only readonly operations.
  *

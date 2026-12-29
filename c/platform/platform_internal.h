@@ -7,6 +7,10 @@
 #ifndef _PLATFORM_INTERNAL_H
 #define _PLATFORM_INTERNAL_H
 
+#ifdef _WIN32
+#include "platform/win_internal.h"
+#else
+
 #include <inttypes.h>
 #include <stdbool.h>
 #include <assert.h>
@@ -143,6 +147,9 @@ typedef int os_raw_file_handle;
 typedef struct pollfd os_poll_file_handle;
 typedef nfds_t os_nfds_t;
 
+/* The components of a path that a module gives */
+#define OS_PATH_SEPARATORS "/"
+
 static inline os_file_handle
 os_get_invalid_handle(void)
 {
@@ -152,5 +159,7 @@ os_get_invalid_handle(void)
 #ifdef __cplusplus
 }
 #endif
+
+#endif /* end of _WIN32 */
 
 #endif /* end of _PLATFORM_INTERNAL_H */

@@ -4,7 +4,6 @@
 
 use std::ffi::{CString, c_char};
 use std::fs::File;
-use std::os::fd::AsRawFd;
 use std::ptr::null_mut;
 
 use crate::error::{Error, TrapKind};
@@ -12,6 +11,7 @@ use crate::ffi::{self, ExecEnv, Instance, InstantiationArgs};
 use crate::options::WasiTexts;
 use crate::process::{ErrorText, LoadedModule};
 use crate::relink::{Kind, Linked, Source, another_type};
+use crate::stdio;
 
 /// The arguments of an instantiation.
 pub(crate) struct InstanceArgs(*mut InstantiationArgs);
@@ -58,7 +58,7 @@ impl InstanceArgs {
         };
         let [mut args, mut env, mut dirs] =
             [&texts.args, &texts.env, &texts.dirs].map(|texts| pointers(texts));
-        let [stdin, stdout, stderr] = stdio.each_ref().map(|file| file.as_raw_fd().into());
+        let [stdin, stdout, stderr] = stdio.each_ref().map(stdio::raw);
         // SAFETY: the arguments are alive, and each list has the length given.
         // The C only reads the texts, and only in the instantiation.
         unsafe {

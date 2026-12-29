@@ -18,9 +18,13 @@ pub const EBADF: Errno = Errno(8);
 pub const EEXIST: Errno = Errno(20);
 pub const EINVAL: Errno = Errno(28);
 pub const EISDIR: Errno = Errno(31);
+#[cfg(windows)]
+pub const ENAMETOOLONG: Errno = Errno(37);
 pub const ENOENT: Errno = Errno(44);
 pub const ENOTDIR: Errno = Errno(54);
 pub const ENOTEMPTY: Errno = Errno(55);
+#[cfg(windows)]
+pub const ENOTSUP: Errno = Errno(58);
 pub const EPIPE: Errno = Errno(64);
 pub const ENOTCAPABLE: Errno = Errno(76);
 

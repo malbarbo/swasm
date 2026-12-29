@@ -261,7 +261,8 @@ wasmtime or V8.
 - `c/runtime/`, `c/gc/`, `c/capi/`: what is common, the collector, and the C API.
 - `c/wasi/`, `c/threads/`, `c/platform/`, `c/util/`: WASI, the thread manager, the
   system and the allocator.
-- `c/sources.txt`: the files to compile, each with the feature that needs it.
+- `c/sources.txt`: the files to compile, each with the system and the feature that
+  need it.
 - `cmake/`: the build of the C for the tests.
 - `tests/api/`, `tests/memory.rs`: the tests of the crate.
 - `examples/speed.rs`: the time of a call, a loop, an object and an instantiation, on
@@ -295,6 +296,11 @@ After an update of `flake.lock`, build in new directories.
 In the shell `.#aarch64`, `cargo test --target aarch64-unknown-linux-musl --tests`
 runs the crate for that system, under qemu. On a Mac, `cargo test` needs Rust and
 the clang of Apple, and not the flake.
+
+In the shell `.#windows`, `cargo test --target x86_64-pc-windows-gnu --tests` runs the
+crate in Wine, with the GCC of MinGW. The releases are for MSVC, with clang-cl. Run it
+after a change to `c/platform`, `c/wasi` or `build.rs`. `WINEPREFIX` says where Wine
+keeps its files, which are in the home directory without it.
 
 In the shell `.#fuzz`, `tests/fuzz/run.py fast` and `tests/fuzz/run.py classic`
 look for a module that breaks the loader, or that it and wasmparser do not agree
