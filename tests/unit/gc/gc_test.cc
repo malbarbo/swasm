@@ -492,9 +492,10 @@ TEST(WasmGCTypes, reference_types)
         bool is_ref = refs.count((uint8)type) > 0;
 
         EXPECT_EQ(wasm_is_type_reftype((uint8)type), is_ref) << type;
-        if (is_ref)
+        if (is_ref) {
             EXPECT_EQ(wasm_value_type_size((uint8)type), sizeof(void *))
                 << type;
+        }
     }
 }
 
