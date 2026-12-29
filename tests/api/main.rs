@@ -1,5 +1,7 @@
 //! The crate, with modules written by hand.
 
+mod files;
+mod guest;
 mod host;
 mod link;
 mod overflow;
