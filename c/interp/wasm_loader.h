@@ -59,6 +59,10 @@ wasm_loader_load_from_sections(WASMSection *section_list, char *error_buf,
 void
 wasm_loader_unload(WASMModule *module);
 
+/* Whether the string is UTF-8 with no 0, as the names of a module have to be */
+bool
+wasm_check_utf8_str(const uint8 *str, uint32 len);
+
 #if WASM_ENABLE_LAZY_TRANSLATION != 0
 /**
  * Translate a function of the module for fast-interp, on its first call.

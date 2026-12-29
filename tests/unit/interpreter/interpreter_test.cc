@@ -6,6 +6,7 @@
 
 #include <limits.h>
 #include "gtest/gtest.h"
+#include "wasm_loader.h"
 #include "wasm_runtime_common.h"
 #include "wasm_runtime.h"
 #include "bh_platform.h"

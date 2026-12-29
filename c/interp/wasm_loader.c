@@ -380,8 +380,8 @@ loader_malloc(uint64 size, char *error_buf, uint32 error_buf_size)
     return mem;
 }
 
-static bool
-check_utf8_str(const uint8 *str, uint32 len)
+bool
+wasm_check_utf8_str(const uint8 *str, uint32 len)
 {
     /* The valid ranges are taken from page 125, below link
        https://www.unicode.org/versions/Unicode9.0.0/ch03.pdf */
@@ -480,7 +480,7 @@ const_str_list_insert(const uint8 *str, uint32 len, WASMModule *module,
 {
     StringNode *node, *node_next;
 
-    if (!check_utf8_str(str, len)) {
+    if (!wasm_check_utf8_str(str, len)) {
         set_error_buf(error_buf, error_buf_size, "invalid UTF-8 encoding");
         return NULL;
     }
@@ -521,7 +521,7 @@ static char *
 const_str_list_copy(const uint8 *str, uint32 len, WASMModule *module,
                     char *error_buf, uint32 error_buf_size)
 {
-    if (!check_utf8_str(str, len)) {
+    if (!wasm_check_utf8_str(str, len)) {
         set_error_buf(error_buf, error_buf_size, "invalid UTF-8 encoding");
         return NULL;
     }
@@ -6384,7 +6384,7 @@ load_user_section(const uint8 *buf, const uint8 *buf_end, WASMModule *module,
 
     CHECK_BUF1(p, p_end, name_len);
 
-    if (!check_utf8_str(p, name_len)) {
+    if (!wasm_check_utf8_str(p, name_len)) {
         set_error_buf(error_buf, error_buf_size, "invalid UTF-8 encoding");
         return false;
     }
