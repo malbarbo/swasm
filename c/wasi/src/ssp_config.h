@@ -48,14 +48,6 @@
 #define CONFIG_HAS_CLOCK_NANOSLEEP 0
 #endif
 
-#if defined(__APPLE__)
-#define CONFIG_HAS_PTHREAD_COND_TIMEDWAIT_RELATIVE_NP 1
-#define CONFIG_HAS_PTHREAD_CONDATTR_SETCLOCK 0
-#else
-#define CONFIG_HAS_PTHREAD_COND_TIMEDWAIT_RELATIVE_NP 0
-#define CONFIG_HAS_PTHREAD_CONDATTR_SETCLOCK 1
-#endif
-
 /* Clang's __GNUC_PREREQ macro has a different meaning than GCC one,
 so we have to handle this case specially */
 #if defined(__clang__)
