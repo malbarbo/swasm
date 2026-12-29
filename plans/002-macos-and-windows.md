@@ -1,6 +1,13 @@
 # The crate on macOS and Windows
 
-Status: draft
+Status: reviewed
+
+Two subagents checked it against the code on 2026-12-29, with programs of their own.
+The one of Windows found the slow lock, the clocks, the console and most of the list of
+"The files on Windows", what clang-cl needs, and the rule of the sandbox. The one of
+macOS found what is in "The files on macOS", measured the stack, and put the tests of
+WASI before the port to macOS. The author then added the option of how a name is
+opened on Windows. The user has not seen it yet.
 
 ## Goal
 
@@ -35,6 +42,8 @@ On 2026-12-29, over `3ba452e`. The code is in the local branch
   and the `free` of macOS calls `madvise` on the block. The tests of `tests/api`
   took from 10 to 14 s, and 1.8 s with a stack from `mmap`. On Linux they take
   0.6 s.
+- What the tests did not see, found in the review with small programs on the same
+  machine, is in "The files on macOS".
 
 **Windows**, as `x86_64-pc-windows-gnu` in Wine 10, with the GCC of MinGW and the
 files of WAMR for Windows. No real Windows and no MSVC ran:
@@ -44,6 +53,9 @@ files of WAMR for Windows. No real Windows and no MSVC ran:
 - With the changes in "The files on Windows" all the 59 passed, and so did all the
   tests of srepl that run on Windows, with swasm alone.
 - `tests/memory.rs` of srepl passed only because Wine has a `/proc`.
+- **A `struct.new` was slow**: 200,000 took 1,520 ms in Wine. Each allocation locks
+  the heap, and the lock of WAMR for Windows is a mutex of the kernel. With an
+  `SRWLOCK` in its place they took 7.7 ms, and the 59 tests passed too.
 
 **The dispatch.** MSVC has no labels as values, so the interpreter falls back to a
 `switch`. The least of 7 runs, in two rounds, on Linux, on a busy machine:
@@ -62,10 +74,11 @@ files of WAMR for Windows. No real Windows and no MSVC ran:
 
 1. *clang-cl, and only it* (proposed). It makes objects for the linker of MSVC, so
    the program is still of `x86_64-pc-windows-msvc`. It has labels as values and the
-   `__atomic` operations. `build.rs` asks `cc` for `clang-cl`, unless `CC` names
-   another, and refuses `cl` with a message. Who builds needs the component "C++
-   Clang tools" of Visual Studio, or LLVM. The image of the runner should have it:
-   step 4 begins by checking it.
+   `__atomic` operations. `build.rs` asks `cc` for it with
+   `prefer_clang_cl_over_msvc`, which `CC` overrides, and refuses with a message a
+   compiler that is not `is_like_clang_cl`. Who builds needs the component "C++
+   Clang tools" of Visual Studio, or LLVM. The list of the image `windows-2022` has
+   the component and LLVM 20.1.8.
 2. *Also `cl`.* Nothing more to install. But the interpreter is slower, by the
    table above; `bh_atomic.h` has no atomic operation for `cl` and falls back to
    plain reads and writes, which a stop from another thread can not rely on; and
@@ -84,6 +97,17 @@ files of WAMR for Windows. No real Windows and no MSVC ran:
 3. *No files on Windows.* Only stdio, the clocks, the arguments and random numbers.
    srepl and its users give directories to their programs, so it is not enough.
 
+**How a name is opened on Windows.**
+
+1. *From the handle of its directory* (proposed), with `NtCreateFile`, which is the
+   `openat` of Windows. The functions that rename, remove and give the times then work
+   on the handle that was opened. A program with 20 lines did it in Wine: it made and
+   read a file in a path of 411 characters, and the system refused `..`, `\a`, `C:\` and
+   `NUL` by itself. The rest of `win_file.c` has to follow, so more of it is new.
+2. *By a path*, as WAMR does: it asks for the path of the directory, joins the name to
+   it as text, and opens that. It has the limit of 260 characters, and Windows reads
+   the text again with its own rules.
+
 **How a function of WASI is called on Windows.** WAMR has an assembly file in the
 syntax of MASM. The functions of WASI take only integers and pointers, and on
 Windows the caller frees the stack, so a C function of 15 lines does it with every
@@ -91,23 +115,52 @@ compiler. It reads the arguments where `wasm_runtime_invoke_native` puts them fo
 Linux, so that code does not change. The functions of the host of the crate do not
 come through here.
 
-**The stack of a call.** To map it, on all the systems, is a small change. One stack
-kept by the session, an item of `PENDING.md`, would also save the few us of each call
-on Linux, but its limits have to follow the module. It stays there.
+**The stack of a call.** To map it, on all the systems, is a small change. It makes a
+call faster and an instantiation that runs code, whose stack has 64 KiB, slower. The
+least of 15 runs of 200, from `malloc` and from `os_mmap`, on busy machines:
+
+| | macOS | Linux, glibc | Linux, musl |
+| --- | --- | --- | --- |
+| `Session::call`, 64 MiB | 182 to 6.1 us | 3.5 to 3.1 us | 31 to 2.9 us |
+| an instantiation with a `start` | 6.7 to 13.3 us | 1.7 to 3.5 us | 8.6 to 6.4 us |
+
+One stack kept by the session, an item of `PENDING.md`, would also save the few us of
+each call, but its limits have to follow the module. It stays there.
 
 ## Design
 
 ### The build
 
 - `c/sources.txt` gets, for a file of one kind of system, the word `unix` or
-  `windows`. `build.rs` and `cmake/runtime.cmake` read it. cmake builds only for
+  `windows`, besides the one of its feature: `posix_file.c` needs both. The three that
+  read the file change together: `build.rs`, `cmake/runtime.cmake` and
+  `tests/fuzz/CMakeLists.txt`. Now they take a second word as a feature, and the two
+  of cmake compile a line with three without looking at it. cmake builds only for
   Linux, so it takes `unix`.
 - `c/crate.txt` stays common. `build.rs` takes `WASM_HAVE_MREMAP` out where there is
   no `mremap`.
-- On macOS `build.rs` gives the C the version that `rustc --print
-  deployment-target` says, if `MACOSX_DEPLOYMENT_TARGET` is not set.
+- On macOS `build.rs` gives the C the version that `$RUSTC --print deployment-target
+  --target $TARGET` says, with `cc::Build::env`, which `cc` reads before the SDK. The
+  answer already follows `MACOSX_DEPLOYMENT_TARGET`, so `build.rs` runs again when that
+  changes.
+- Rust builds for macOS 10.12 on x86_64, and `futimens` and `utimensat` are of 10.13.
+  They are then weak symbols, null on 10.12, where a call would crash. The code tests
+  them and answers `ENOTSUP`, with the warning off in those two lines, and
+  `-Werror=unguarded-availability` finds any other.
 - The C knows the system by `__APPLE__` and `_WIN32`. The `BH_PLATFORM_DARWIN` of the
-  assembly files becomes `__APPLE__`, if the assembler runs the preprocessor there.
+  assembly files becomes `__APPLE__`: clang runs the preprocessor on a `.s` for macOS.
+  On Linux nothing does, and the lines with `#` are comments.
+- clang-cl defines `__clang__`, `_MSC_VER` and `_MSC_BUILD`, and not `__GNUC__`. So
+  `config.h` turns the labels as values on also for `__clang__`, and `ALIGNED_` of
+  `platform_wasi_types.h`, without which nothing compiles, is defined for it too. The
+  `dllimport` that `_MSC_BUILD` chooses, in `wasm_export.h`, `platform_common.h` and
+  `wasm_c_api.h`, goes away: the library is static.
+- `cc` writes `-std:gnu99`, which clang-cl ignores with a warning. For it `build.rs`
+  gives `/clang:-std=gnu99`. `cc` turns the level 3 into `/O2`, which is `-O3` there.
+- The headers of MSVC lack what MinGW has: `clockid_t` and `CLOCK_MONOTONIC`
+  (`locking.h`), and `strtok_r` (`bh_common.c`).
+- `build.rs` links `ntdll`, `bcrypt` and `pathcch`, and `ws2_32` for the `htonl` of
+  `posix.c`, which needs no `WSAStartup`.
 - Another system or architecture is still refused, with its name.
 
 ### The files of the system
@@ -116,12 +169,70 @@ on Linux, but its limits have to follow the module. It stays there.
 `ATTRIBUTIONS.md` says from which commit. The branches for UWP, JIT, AOT, SGX and
 `uvwasi` do not come. `posix_*.c` get back the parts for macOS, one `#ifdef` for each.
 
+`wasm_exec_env.c` maps the whole `WASMExecEnv`, and frees it by its `wasm_stack_size`.
+All the creators and the thread manager go through its two functions. What changes:
+
+- The block is no longer of the allocator of the program, so a memory pool does not
+  count it. The crate gives no pool.
+- `os_mmap` writes a failure on the stdout, which is of the program that runs. It has
+  to be silent there, as `malloc` was.
+- `wasm_exec_env_create(nullptr, 0)` returned null only because the allocator was not
+  started. Its unit test crashes, and the function gets a check of the module. The
+  other 762 unit tests passed with the change.
+- ASan sees no access past a mapped block. Under ASan the block stays in the
+  allocator, or `check.py --sanitize` loses the end of the wasm stack.
+
 `os_mprotect` can not make reserved pages usable on Windows. Instead of an `#ifdef`
 in the GC and in the linear memory, the platform gets `os_mem_commit`, which is
-`mprotect` on the others.
+`mprotect` on the others. Zero bytes, as in a memory of no pages, is a success. The
+`os_mprotect` of WAMR for Windows never works, as it gives `VirtualProtect` no place
+for the old protection, so it does not come.
+
+The mutex of Windows is an `SRWLOCK`, and the condition variable is the one of the
+system, which waits with it. It is not recursive, as the one of Linux is not, and
+nothing in the crate asks for a recursive one. The fence of `win_atomic.cpp` is C++:
+`__atomic_thread_fence` takes its place.
+
+The end of the stack counts also the 20 KiB that Rust keeps for its message of
+overflow (`SetThreadStackGuarantee`), besides the guard pages.
 
 There are no sockets on Windows: the crate gives a module no address to use, so
-`win_socket.c` does not come, and its functions answer `ENOTSUP`.
+`win_socket.c` does not come. A small file has the functions `os_socket_*` that
+`posix.c` calls, and they answer `ENOTSUP`. Nothing else needs `WSAStartup`, and the
+branches for a socket leave `win_file.c`.
+
+### The files on macOS
+
+What differs from Linux, and gets a test:
+
+- **`fd_readdir`** loses its place. The `telldir` of macOS gives 0 after the first
+  entry, which in WASI is the start, so a list in a small buffer had an entry twice.
+  `rewinddir` makes the older places invalid, and each new `telldir` looks at all the
+  others: a list of 20,000 files took 0.73 s, and 0.02 s without it. There the place
+  is the count of the entries that were read, and to go to one reads from the start.
+- **`poll_oneoff`** gives `EBADF` for `/dev/null` and a directory, as `poll` answers
+  `POLLNVAL` for them. The descriptor is open, so it is ready. A terminal and a pipe
+  work.
+- **`fd_allocate`**, with no `posix_fallocate`, gives `ENOSYS` for each failure, as it
+  takes the -1 of `ftruncate` for an error number. A length of 0 is `EINVAL`, as on
+  Linux.
+- **`fd_pread` and `fd_pwrite`**: `preadv` and `pwritev` are of macOS 11. The buffers go
+  one at a time, until one is short.
+- **`fd_sync` and `fd_datasync`** use `F_FULLFSYNC`, as the `std` of Rust does. `fsync`
+  there leaves the data in the cache of the disk. It took 18 ms, against 0.06 ms.
+
+### arm64 of Apple
+
+Read and compiled, and first run at step 4:
+
+- An argument in the stack takes its own size there, and not 8 bytes. Only
+  `path_open` has arguments in the stack, 2 bytes and then a pointer, which fall in
+  the same places. `invokeNative_aarch64.s` serves, and a comment there says why. It
+  does not touch `x18`.
+- The caller extends an argument of 8 or 16 bits, and a module gives 32 bits
+  of any value. The functions of `libc_wasi_wrapper.c` with such an argument take a
+  `uint32` and cut it.
+- A page has 16 KiB. The C asks for its size everywhere, with no constant.
 
 ### The files on Windows
 
@@ -136,18 +247,52 @@ What the experiment corrected:
 
 What is known and is not corrected yet:
 
-- **`poll_oneoff`** answers `ENOSYS`, so no program can sleep. The clocks are done. A
-  file is always ready. For a pipe or a console the answer is `ENOTSUP`.
+- **`poll_oneoff`** answers `ENOSYS`, so no program can sleep. The loop of the clocks
+  in `posix.c` serves, with the `Sleep` of Windows, and still sees a stop each second.
+  A file is always ready. For a pipe or a console the event has the error `ENOTSUP`.
+- **The clocks**: the monotonic one multiplies before it divides, and goes back to 0
+  after each 30 minutes of the machine on, when its counter is of 10 MHz. The time of
+  a thread fails, the time of the process has the years from 1601 to 1970 taken from
+  it, and the resolution of the real time is 0.
+- **The position in a file**: on Windows a read or a write at a place moves it, and
+  `fd_pread` and `fd_pwrite` must not. It is saved and put back, under a lock.
+- **Append**: a write goes to the end by the offset that `WriteFile` has for it, and
+  not by a move to the end before the write.
+- **Many buffers**: from a pipe or a console a read ends at the first buffer that got
+  bytes. To go on to the next would wait for more input.
+- **The console**: `WriteFile` takes the bytes in the code page of the console, so
+  text in UTF-8 comes out wrong. As in the `std` of Rust, a console is written with
+  `WriteConsoleW` and read with `ReadConsoleW`; a character cut between two calls is
+  kept for the next, and Ctrl-Z at the start of a line is the end of the input.
+- **The errors**: a pipe with no reader gives `EPIPE`, a seek in a pipe `ESPIPE`, a
+  full disk `ENOSPC`, and a path that is not there `ENOENT`. Now most are `EINVAL`.
+- **Files opened with `SYNC`** use `FILE_FLAG_NO_BUFFERING`, which takes only whole
+  sectors. `FILE_FLAG_WRITE_THROUGH` alone is enough.
 - **Names that are not ASCII**: `os_realpath` uses the functions of the code page. The
-  ones for UTF-16 take their place.
-- **Long paths**: the buffers have `MAX_PATH`, 260. A longer path gives
-  `ENAMETOOLONG`, and never one that was cut.
-- **`path_link` and `path_symlink`** answer `ENOSYS`. They stay so, in "Known limits"
-  of `PENDING.md`: a symbolic link needs a privilege on Windows.
+  ones for UTF-16 take their place. `fd_readdir` gives the length of a name in units
+  of UTF-16, and not in bytes, and its buffer is short for a long name.
+- **The end of a directory**: a read after it begins the list again.
+- **Long paths**: a name is opened from its directory, so only the path of a preopened
+  directory is ever whole, and it has no limit of 260 characters.
+- **A preopened directory** that is a file is refused, as on Linux.
+- **`path_link` and `path_symlink`** work in the files of WAMR: only the branch for UWP
+  answers `ENOSYS`. `path_link` stays, with tests, as a hard link needs no privilege.
+  `path_symlink` answers `ENOTSUP`, in "Known limits" of `PENDING.md`: a symbolic link
+  needs a privilege on Windows.
+- **Reparse points**: only a symbolic link and a junction, by their tags, are links. A
+  file of OneDrive has the same attribute and is a file.
 
 The sandbox is what matters most here. A path of a module never leaves its
-directories: `..`, `\`, `C:`, `\\server`, a stream (`a:b`), a device (`NUL`), a
-junction and a symbolic link each get a test. A defect that lets one out is not
+directories. `path_get` is the one place that reads a name, also the target of a
+link. There, on Windows, `/` and `\` both separate, and a component that is not `.` or
+`..` is refused if it has a `:` or a character that Windows does not take, ends in a
+dot or a space, or is the name of a device, also with an extension. So no function of
+`win_file.c` gets more than one plain name, and what the system refuses by itself is a
+second barrier. Each gets a test, for the functions that open, create, remove, rename
+and link: `..`, `a\..\..\b`, `\a`, `C:a`, `C:\a`, `\\server\a`,
+`\\?\C:\a`, `\??\C:\a`, a stream (`a:b`, `a::$DATA`), a device (`NUL`, `nul.txt`,
+`COM1`, `CONIN$`), `a.` and `a `, and a junction and a symbolic link to the outside,
+in the middle and at the end of the path. A defect that lets one out is not
 described in a public place before its fix (`SECURITY.md`), and this plan is public.
 
 ### The crate
@@ -163,12 +308,18 @@ module, so that no other file has a `cfg`. No new `unsafe` and no new dependency
   the C tests cover: to create, write, append, read at a place, seek, truncate, list,
   rename and remove, the times and the kind of a file, the clocks, a sleep, random
   numbers, and stdio in a file and in a pipe. They run on the five targets, and the
-  results are those of Linux, checked with wasmtime.
+  results are those of Linux, checked with wasmtime. They include what "The files on
+  macOS" lists.
+- On Windows alone: the names of the sandbox, a directory with a name that is not
+  ASCII, and a file in a path of more than 260 characters. The results are written by
+  hand, as Linux has none of these cases. The `mklink` of Wine makes no junction, so
+  the tests with links say there that they were skipped, and run in the workflow.
 - A shell `.#windows` in the flake, with the compiler of MinGW and Wine, runs `cargo
   test --target x86_64-pc-windows-gnu`. It is for the developer: the proof is the
   workflow.
 - The workflow `.github/workflows/ci.yaml` runs `cargo test` on the five targets, with
-  the runners of srepl. It takes Rust from the version of the flake.
+  the runners of srepl. It takes Rust from the version of the flake, and the C compiler
+  from the runner, which "Exceptions" of `AGENTS.md` has to say.
   `tests/check.py` stays local.
 
 ## Decisions for the user
@@ -180,28 +331,37 @@ module, so that no other file has a `cfg`. No new `unsafe` and no new dependency
 
 Each step updates `AGENTS.md`, the README and the messages that it makes untrue.
 
-1. The stack of a call from `os_mmap`. Measured before and after on Linux, also for
-   the 64 KiB of an instantiation, and on macOS.
-2. macOS: the build, `posix_*.c` and `memory.rs`.
-3. The new tests of WASI, which pass on Linux and macOS.
+1. The stack of a call from `os_mmap`. Measured before and after on Linux, with glibc
+   and musl, also for the 64 KiB of an instantiation.
+2. The new tests of WASI, which pass on Linux.
+3. macOS: the build, `posix_*.c`, `posix.c` and `memory.rs`. The tests of step 2 fail
+   there before each correction. The stack is measured there too.
 4. The workflow, with the two Linux and the two macOS. This is the first run on arm64
    of Apple. A job of Windows only says which `clang-cl` the runner has. The user
    asks for the push.
-5. Windows: the build, `win_*.c`, the call of WASI, the crate and the shell. It ends
-   when all the tests pass in Wine.
-6. Windows in the workflow, and what MSVC and a real Windows show. The speed is
-   measured there with `cargo run --release --example speed`.
+5. Windows, in this order: the build and the shell; the system, with the memory, the
+   locks and the call of WASI; the names and the sandbox, before any other function on
+   files; and the rest of WASI. It ends when all the tests pass in Wine, but the ones
+   with links.
+6. Windows in the workflow, and what clang-cl, the headers of MSVC and a real Windows
+   show. The speed is measured there with `cargo run --release --example speed`, the
+   program of the experiment. The console has no test there: the user tries it by hand,
+   with accents, a line of input and Ctrl-Z.
 7. The end of a plan of `AGENTS.md`: `/code-review`, `/simplify`, `check.py --slow`,
    `--coverage` and `--sanitize`, and `accept.py run`.
 
 Then, in srepl: the commit of swasm, `windows-sys` in the feature `swasm`, the tests
-that open `/proc` and `/dev/full`, both runtimes on all the targets of its workflow,
-and its README. That is a small change there, and not a step of this plan.
+that open `/proc` and `/dev/full`, with `toy/examples/measure.rs`, which reads `/proc`
+too, both runtimes on all the targets of its workflow, and what says that swasm is
+only for Linux: `Cargo.toml`, the README, `AGENTS.md`, `PENDING.md` and the comments of
+the `Makefile` and of the workflow. That is a small change there, and not a step of
+this plan.
 
 ## Risks
 
 - `main` has the plan of the fuzzer in progress, which changes the loader. This work is
-  in the branch `macos-windows`, and touches the loader in nothing.
+  in the branch `macos-windows`, and touches the loader in nothing. Of the fuzzer it
+  changes only how `CMakeLists.txt` reads `c/sources.txt`.
 - Wine is not Windows. What only a real one shows comes at step 6: the stack of the
   main thread, 1 MiB, the consoles, and the time to map 64 MiB, which Windows counts
   as memory in use.
