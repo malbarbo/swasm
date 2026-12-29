@@ -180,10 +180,21 @@
         CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER = muslArm;
         CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_RUNNER = "${pkgs.qemu-user}/bin/qemu-aarch64";
       };
+
+      # The default one with a clang that has libFuzzer, for tests/fuzz/run.py. A
+      # shell of its own, as only the fuzzer needs it.
+      fuzz = pkgs.mkShell {
+        inputsFrom = [ default ];
+        hardeningDisable = [ "all" ];
+        # Not in the PATH, where it would come before GCC.
+        FUZZ_CC = "${pkgs.llvmPackages_21.clang}/bin/clang";
+        # The sanitizers give the lines of the code with it.
+        ASAN_SYMBOLIZER_PATH = "${pkgs.llvmPackages_21.llvm}/bin/llvm-symbolizer";
+      };
     in
     {
       devShells.${system} = {
-        inherit aarch64 default;
+        inherit aarch64 default fuzz;
       };
     };
 }
