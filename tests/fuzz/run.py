@@ -120,6 +120,24 @@ def modules_of_text(path: Path, directory: Path) -> str | None:
     return None if done.returncode == 0 else f"{path}: {done.stderr.strip()}"
 
 
+def functions_of_many_locals() -> str:
+    """Modules with a function that takes most cells of the fast interpreter, whose
+    offsets have 16 bits, so that it lacks them for something else."""
+    modules = []
+    for count in range(16370, 16383):
+        modules.append(f"""(module
+          (func (export "f") (param $x i64) (param $c i32) (result i64)
+            (local $y i64) (local{" i64" * count})
+            (local.get $x) (local.get $y) (local.get $x)
+            (local.set $x (i64.const 1))
+            (local.set $y (i64.add (local.get $x) (i64.const 2)))
+            (if (result i64 i64) (local.get $c)
+              (then (local.get $x) (local.tee $x (local.get $y)))
+              (else (i64.const 3) (local.get $x)))
+            (i64.add) (i64.add) (i64.add) (i64.add)))""")
+    return "\n".join(modules)
+
+
 def module_of_smith(number: int, directory: Path) -> str | None:
     """Writes a module of wasm-tools smith in the directory. Returns its error."""
     command = ["wasm-tools", "smith", "-c", str(directory / "smith.json")]
@@ -147,6 +165,9 @@ def make_seeds(jobs: int) -> Path:
     for name in SUITES:
         suite = spec.fetch(name, spec.SUITES[name].patches, ROOT / "build/spec")
         texts += sorted((suite / "test/core").rglob("*.wast"))
+    texts.append(ROOT / "tests/fuzz/seeds.wast")
+    texts.append(work / "many_locals.wast")
+    texts[-1].write_text(functions_of_many_locals())
     (work / "smith.json").write_text(SMITH_CONFIG)
     with concurrent.futures.ThreadPoolExecutor(jobs) as pool:
         futures = [

@@ -211,6 +211,23 @@ found all the time hides the others. The work stops and the user decides how to
 go on if there are over 20 defects with different causes, or if the fourth hour
 of a build still finds something.
 
+## The coverage of the loader
+
+Read before the first hour ended, with the modules to start from and those kept
+by then: 87.6% of the lines of `wasm_loader.c` in the fast interpreter, and 86.0%
+in the classic one. `tests/fuzz/seeds.wast` and `run.py` got modules for what a
+module could reach and none did: imports that the functions use, programs of
+WASI, constant expressions with an operand that is not a constant, the pairs of
+instructions that the fast interpreter joins, and functions whose locals take
+almost all the offsets. What is left:
+
+- the link to the exports of another module, as the design says;
+- `wasm_loader_find_block_addr`, which only an interpreter calls;
+- a load from a list of sections, and a machine that is big-endian;
+- the constants that the fast interpreter emits in the code, past 16,383 of them
+  in one function: a module of over 60 KB would make every input slower;
+- failures of an allocation, each of which a given module and byte reach.
+
 ## Decisions of the user
 
 The `unsafe` of the reference is a new exception, and wasmparser with its feature
