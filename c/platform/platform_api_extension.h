@@ -1685,17 +1685,24 @@ os_clock_time_get(__wasi_clockid_t clock_id, __wasi_timestamp_t precision,
 
 /* Experimental */
 
-/* Used in posix.c around L2259 and expect the return code
- * of ioctl() directly.
+/**
+ * How many bytes a read gives with no wait.
  */
-int
-os_ioctl(os_file_handle handle, int request, ...);
+__wasi_errno_t
+os_readable_bytes(os_file_handle handle, __wasi_filesize_t *size);
+
+/**
+ * Fill the buffer with random numbers of the system.
+ */
+__wasi_errno_t
+os_random_buf(void *buf, size_t len);
 
 /* Higher level API:
  * __wasi_errno_t
  * blocking_op_poll(wasm_exec_env_t exec_env, os_poll_file_handle *pfds,
  *             os_nfds_t nfds, int timeout_ms, int *retp)
  * Already format the errno and expect the return code of poll() directly.
+ * POLLNVAL is for what the system cannot wait for.
  */
 int
 os_poll(os_poll_file_handle *pfds, os_nfds_t nfs, int timeout);

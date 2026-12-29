@@ -318,6 +318,9 @@ fn a_rename_moves_and_replaces() {
     assert_eq!(guest.rename("e", "a"), Err(ENOTDIR));
     fs::create_dir(at("f")).unwrap();
     assert_eq!(guest.rename("f", "e"), Err(ENOTEMPTY));
+    if is_wine("a rename over an empty directory") {
+        return;
+    }
     assert_eq!(guest.rename("e", "f"), Ok(()));
     assert_eq!(fs::read(at("f/b")).unwrap(), b"a");
 }
@@ -430,29 +433,53 @@ const OUTSIDE: [&str; 6] = [
     "/a",
 ];
 
-#[test]
-fn no_path_leaves_its_directory() {
+/// The directory `in` with a file `a` and a directory `d`, beside `out` with a
+/// file `a`.
+fn inside_and_outside() -> (Temporary, Guest) {
     let dir = Temporary::new();
     let (inside, outside) = (dir.path().join("in"), dir.path().join("out"));
     fs::create_dir_all(inside.join("d")).unwrap();
     fs::create_dir(&outside).unwrap();
     fs::write(outside.join("a"), "secret").unwrap();
-    fs::write(inside.join("a"), "").unwrap();
-    let mut guest = Guest::in_dir(&inside);
-    let refused = Err(ENOTCAPABLE);
+    fs::write(inside.join("a"), "a").unwrap();
+    let guest = Guest::in_dir(&inside);
+    (dir, guest)
+}
+
+/// Whether this is Wine, whose shell sets the variable. It does not have `what`,
+/// which only a real Windows tests.
+fn is_wine(what: &str) -> bool {
+    let is_wine = std::env::var_os("SWASM_IN_WINE").is_some();
+    if is_wine {
+        println!("skipped: {what}");
+    }
+    is_wine
+}
+
+/// Every function that takes a path gives `error` for this one.
+fn is_refused(guest: &mut Guest, path: &str, error: Errno) {
+    for how in [0, CREATE, CREATE | EXCLUSIVE, TRUNCATE, DIRECTORY] {
+        assert_eq!(guest.open(path, how, 0), Err(error), "{path} {how}");
+    }
+    for follow in [false, true] {
+        assert_eq!(guest.stat(path, follow), Err(error), "{path}");
+    }
+    assert_eq!(guest.set_times(path, 0, 0, 5), Err(error), "{path}");
+    assert_eq!(guest.create_dir(path), Err(error), "{path}");
+    assert_eq!(guest.remove_dir(path), Err(error), "{path}");
+    assert_eq!(guest.unlink(path), Err(error), "{path}");
+    assert_eq!(guest.rename(path, "b"), Err(error), "{path}");
+    assert_eq!(guest.rename("a", path), Err(error), "{path}");
+    assert_eq!(guest.link(path, "b"), Err(error), "{path}");
+    assert_eq!(guest.link("a", path), Err(error), "{path}");
+}
+
+#[test]
+fn no_path_leaves_its_directory() {
+    let (dir, mut guest) = inside_and_outside();
+    let (inside, outside) = (dir.path().join("in"), dir.path().join("out"));
     for path in OUTSIDE {
-        assert_eq!(guest.open(path, 0, 0), Err(ENOTCAPABLE), "{path}");
-        assert_eq!(guest.open(path, CREATE, 0), Err(ENOTCAPABLE), "{path}");
-        assert_eq!(guest.open(path, DIRECTORY, 0), Err(ENOTCAPABLE), "{path}");
-        assert_eq!(guest.stat(path, true), Err(ENOTCAPABLE), "{path}");
-        assert_eq!(guest.set_times(path, 0, 0, 5), refused, "{path}");
-        assert_eq!(guest.create_dir(path), refused, "{path}");
-        assert_eq!(guest.remove_dir(path), refused, "{path}");
-        assert_eq!(guest.unlink(path), refused, "{path}");
-        assert_eq!(guest.rename(path, "b"), refused, "{path}");
-        assert_eq!(guest.rename("a", path), refused, "{path}");
-        assert_eq!(guest.link(path, "b"), refused, "{path}");
-        assert_eq!(guest.link("a", path), refused, "{path}");
+        is_refused(&mut guest, path, ENOTCAPABLE);
     }
     assert_eq!(fs::read(outside.join("a")).unwrap(), b"secret");
     assert_eq!(names(&outside), ["a"]);
@@ -599,12 +626,8 @@ mod unix {
 
     #[test]
     fn a_link_is_followed_only_inside() {
-        let dir = Temporary::new();
+        let (dir, mut guest) = inside_and_outside();
         let (inside, outside) = (dir.path().join("in"), dir.path().join("out"));
-        fs::create_dir_all(inside.join("d")).unwrap();
-        fs::create_dir(&outside).unwrap();
-        fs::write(outside.join("a"), "secret").unwrap();
-        fs::write(inside.join("a"), "a").unwrap();
         for (target, link) in [
             ("a", "good"),
             ("../a", "d/good"),
@@ -614,7 +637,6 @@ mod unix {
             symlink(target, inside.join(link)).unwrap();
         }
         symlink(outside.join("a"), inside.join("whole")).unwrap();
-        let mut guest = Guest::in_dir(&inside);
         for path in ["good", "d/good"] {
             let fd = guest.open(path, 0, 0).unwrap();
             assert_eq!(guest.read(fd, &[9]), Ok("a".to_string()), "{path}");
@@ -659,10 +681,9 @@ mod unix {
 
 #[test]
 fn a_slash_at_the_end_asks_for_a_directory() {
-    let dir = Temporary::new();
+    let (dir, mut guest) = guest();
     fs::write(dir.path().join("a"), "a").unwrap();
     fs::create_dir(dir.path().join("d")).unwrap();
-    let mut guest = Guest::in_dir(dir.path());
     // macOS refuses them too, with errors of its own.
     let (to_none, to_dir) = if cfg!(target_os = "macos") {
         (ENOENT, EISDIR)
@@ -680,10 +701,9 @@ fn a_slash_at_the_end_asks_for_a_directory() {
 
 #[test]
 fn a_rename_to_the_same_file_changes_nothing() {
-    let dir = Temporary::new();
+    let (dir, mut guest) = guest();
     fs::create_dir(dir.path().join("d")).unwrap();
     fs::write(dir.path().join("d/a"), "a").unwrap();
-    let mut guest = Guest::in_dir(dir.path());
     assert_eq!(guest.link("d/a", "d/b"), Ok(()));
     assert_eq!(guest.link("d/a", "a"), Ok(()));
     assert_eq!(guest.rename("d", "d"), Ok(()));
@@ -696,10 +716,12 @@ fn a_rename_to_the_same_file_changes_nothing() {
 
 #[test]
 fn a_rename_that_fails_keeps_the_directory_it_would_replace() {
-    let dir = Temporary::new();
+    let (dir, mut guest) = guest();
     fs::create_dir_all(dir.path().join("d/e")).unwrap();
-    let mut guest = Guest::in_dir(dir.path());
-    assert_eq!(guest.rename("d", "d/e"), Err(EINVAL));
+    let error = guest.rename("d", "d/e").unwrap_err();
+    if !is_wine("the error of a directory that goes into itself") {
+        assert_eq!(error, EINVAL);
+    }
     assert_eq!(names(&dir.path().join("d")), ["e"]);
 }
 
@@ -745,47 +767,6 @@ mod windows {
     const BAD: [&str; 9] = [
         "a.", "a ", "...", "d/a. .", "a?", "a*", "a\"", "a<b", "a\tb",
     ];
-
-    /// The directory `in` with a file `a` and a directory `d`, beside `out` with a
-    /// file `a`.
-    fn inside_and_outside() -> (Temporary, Guest) {
-        let dir = Temporary::new();
-        let (inside, outside) = (dir.path().join("in"), dir.path().join("out"));
-        fs::create_dir_all(inside.join("d")).unwrap();
-        fs::create_dir(&outside).unwrap();
-        fs::write(outside.join("a"), "secret").unwrap();
-        fs::write(inside.join("a"), "a").unwrap();
-        let guest = Guest::in_dir(&inside);
-        (dir, guest)
-    }
-
-    /// Whether this is Wine, whose shell sets the variable. It does not have `what`,
-    /// which only a real Windows tests.
-    fn is_wine(what: &str) -> bool {
-        let is_wine = std::env::var_os("SWASM_IN_WINE").is_some();
-        if is_wine {
-            println!("skipped: {what}");
-        }
-        is_wine
-    }
-
-    /// Every function that takes a path gives `error` for this one.
-    fn is_refused(guest: &mut Guest, path: &str, error: Errno) {
-        for how in [0, CREATE, CREATE | EXCLUSIVE, TRUNCATE, DIRECTORY] {
-            assert_eq!(guest.open(path, how, 0), Err(error), "{path} {how}");
-        }
-        for follow in [false, true] {
-            assert_eq!(guest.stat(path, follow), Err(error), "{path}");
-        }
-        assert_eq!(guest.set_times(path, 0, 0, 5), Err(error), "{path}");
-        assert_eq!(guest.create_dir(path), Err(error), "{path}");
-        assert_eq!(guest.remove_dir(path), Err(error), "{path}");
-        assert_eq!(guest.unlink(path), Err(error), "{path}");
-        assert_eq!(guest.rename(path, "b"), Err(error), "{path}");
-        assert_eq!(guest.rename("a", path), Err(error), "{path}");
-        assert_eq!(guest.link(path, "b"), Err(error), "{path}");
-        assert_eq!(guest.link("a", path), Err(error), "{path}");
-    }
 
     #[test]
     fn no_name_of_windows_leaves_its_directory() {
@@ -888,10 +869,9 @@ mod windows {
 
     #[test]
     fn a_rename_changes_the_case() {
-        let dir = Temporary::new();
+        let (dir, mut guest) = guest();
         fs::create_dir(dir.path().join("docs")).unwrap();
         fs::write(dir.path().join("docs").join("a"), "a").unwrap();
-        let mut guest = Guest::in_dir(dir.path());
         assert_eq!(guest.link("docs/a", "docs/b"), Ok(()));
         assert_eq!(guest.rename("docs/a", "docs/A"), Ok(()));
         assert_eq!(guest.rename("docs", "Docs"), Ok(()));

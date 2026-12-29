@@ -349,7 +349,9 @@ Each step updates `AGENTS.md`, the README and the messages that it makes untrue.
    show. The speed is measured there with `cargo run --release --example speed`, the
    program of the experiment. The console has no test there: the user tries it by hand,
    with accents, a line of input and Ctrl-Z. A disk in FAT, whose files have no tags, a
-   file of OneDrive and a program with no console have no test in Wine either.
+   file of OneDrive and a program with no console have no test in Wine either. What
+   the tests skip in Wine, with a message, runs there: a rename over an empty
+   directory, its error into itself, the new case of a name and the kind of a link.
 7. The end of a plan of `AGENTS.md`: `/code-review`, `/simplify`, `check.py --slow`,
    `--coverage` and `--sanitize`, and `accept.py run`.
 

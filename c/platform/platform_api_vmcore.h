@@ -143,8 +143,10 @@ void *
 os_mmap(void *hint, size_t size, int prot, int flags, os_file_handle file);
 void
 os_munmap(void *addr, size_t size);
+/* Make pages usable that os_mmap only reserved, with MMAP_PROT_NONE. `addr` is
+   at the start of a page. 0 is a success, as it is for no bytes. */
 int
-os_mprotect(void *addr, size_t size, int prot);
+os_mem_commit(void *addr, size_t size);
 
 static inline void *
 os_mremap_slow(void *old_addr, size_t old_size, size_t new_size)

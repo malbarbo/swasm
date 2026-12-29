@@ -274,6 +274,12 @@ os_mprotect(void *addr, size_t size, int prot)
     return mprotect(addr, request_size, map_prot);
 }
 
+int
+os_mem_commit(void *addr, size_t size)
+{
+    return os_mprotect(addr, size, MMAP_PROT_READ | MMAP_PROT_WRITE);
+}
+
 void
 os_dcache_flush(void)
 {

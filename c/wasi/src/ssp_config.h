@@ -18,28 +18,6 @@
 #include "util/bh_platform.h"
 #include "util/gnuc.h"
 
-#if defined(ANDROID) || defined(__APPLE__)
-#define CONFIG_HAS_ARC4RANDOM_BUF 1
-#else
-#define CONFIG_HAS_ARC4RANDOM_BUF 0
-#endif
-
-// On Linux, prefer to use getrandom, though it isn't available in
-// GLIBC before 2.25.
-//
-// NuttX has arc4random_buf, getrandom, and /dev/urandom.
-// We prefer getrandom here because it has the best chance to be usable.
-// - Our /dev/urandom usage (keep the open descriptor in a global variable)
-//   is not compatible with NuttX flat memory model.
-// - arc4random_buf is only available with CONFIG_CRYPTO_RANDOM_POOL=y.
-#if defined(__linux__)                       \
-    && (!defined(__GLIBC__) || __GLIBC__ > 2 \
-        || __GLIBC__ == 2 && __GLIBC_MINOR__ >= 25)
-#define CONFIG_HAS_GETRANDOM 1
-#else
-#define CONFIG_HAS_GETRANDOM 0
-#endif
-
 #define CONFIG_HAS_CAP_ENTER 0
 
 /* Clang's __GNUC_PREREQ macro has a different meaning than GCC one,

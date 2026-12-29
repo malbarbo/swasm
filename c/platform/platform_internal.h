@@ -84,7 +84,7 @@ typedef sem_t korp_sem;
 #if defined(BUILD_TARGET_X86_64) || defined(BUILD_TARGET_AMD_64)            \
     || defined(BUILD_TARGET_AARCH64) || defined(BUILD_TARGET_RISCV64_LP64D) \
     || defined(BUILD_TARGET_RISCV64_LP64)
-/* os_mmap with MMAP_PROT_NONE only reserves address space, and os_mprotect
+/* os_mmap with MMAP_PROT_NONE only reserves address space, and os_mem_commit
    makes pages of it usable: a GC heap can grow in place */
 #define OS_ENABLE_MEM_RESERVE
 
@@ -121,9 +121,8 @@ os_sigreturn();
 
 #define os_getpagesize getpagesize
 
-/* Make reserved pages usable. 0 is a success. */
-#define os_mem_commit(addr, size) \
-    os_mprotect(addr, size, MMAP_PROT_READ | MMAP_PROT_WRITE)
+int
+os_mprotect(void *addr, size_t size, int prot);
 
 #ifdef __linux__
 /* os_mremap moves the pages, with no copy */

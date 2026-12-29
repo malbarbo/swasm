@@ -18,6 +18,7 @@ platform/posix_clock.c unix LIBC_WASI
 platform/posix_file.c unix LIBC_WASI
 platform/posix_malloc.c
 platform/posix_memmap.c unix
+platform/posix_random.c unix LIBC_WASI
 platform/posix_sleep.c unix
 platform/posix_socket.c unix LIBC_WASI
 platform/posix_thread.c unix
@@ -26,6 +27,7 @@ platform/win_clock.c windows
 platform/win_console.c windows LIBC_WASI
 platform/win_file.c windows LIBC_WASI
 platform/win_memmap.c windows
+platform/win_random.c windows LIBC_WASI
 platform/win_socket.c windows LIBC_WASI
 platform/win_thread.c windows
 runtime/arch/invokeNative_win64.c windows

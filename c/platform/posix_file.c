@@ -982,7 +982,7 @@ os_fdopendir(os_file_handle handle, os_dir_stream *dir_stream)
 __wasi_errno_t
 os_rewinddir(os_dir_stream dir_stream)
 {
-    dir_list_clear(&dir_stream->list);
+    dir_list_rewind(&dir_stream->list);
     return __WASI_ESUCCESS;
 }
 
@@ -993,31 +993,27 @@ os_seekdir(os_dir_stream dir_stream, __wasi_dircookie_t position)
     return __WASI_ESUCCESS;
 }
 
+static __wasi_errno_t
+read_entries(void *context, struct dir_list *list)
+{
+    DIR *dir = context;
+    struct dirent *dent;
+
+    rewinddir(dir);
+    while ((errno = 0, dent = readdir(dir)) != NULL) {
+        if (!dir_list_add(list, dent->d_ino, convert_entry_type(dent->d_type),
+                          dent->d_name))
+            return __WASI_ENOMEM;
+    }
+    return errno == 0 ? __WASI_ESUCCESS : convert_errno(errno);
+}
+
 __wasi_errno_t
 os_readdir(os_dir_stream dir_stream, __wasi_dirent_t *entry,
            const char **d_name)
 {
-    struct dir_list *list = &dir_stream->list;
-
-    *d_name = NULL;
-    if (!list->is_read) {
-        struct dirent *dent;
-        bool added = true;
-
-        rewinddir(dir_stream->dir);
-        while (added && (errno = 0, dent = readdir(dir_stream->dir)) != NULL)
-            added =
-                dir_list_add(list, dent->d_ino,
-                             convert_entry_type(dent->d_type), dent->d_name);
-        if (!added || errno != 0) {
-            __wasi_errno_t error = added ? convert_errno(errno) : __WASI_ENOMEM;
-            dir_list_drop_entries(list);
-            return error;
-        }
-        list->is_read = true;
-    }
-    *d_name = dir_list_next(list, entry);
-    return __WASI_ESUCCESS;
+    return dir_list_read(&dir_stream->list, read_entries, dir_stream->dir,
+                         entry, d_name);
 }
 
 __wasi_errno_t
@@ -1133,23 +1129,15 @@ os_invalid_raw_handle(void)
     return -1;
 }
 
-// Better to define the function here, as Linux-SGX will
-// use this file to implement the `_os` functions.
-// So we don't need to define them in the Linux-SGX platform.
-int
-os_ioctl(os_file_handle handle, int request, ...)
+__wasi_errno_t
+os_readable_bytes(os_file_handle handle, __wasi_filesize_t *size)
 {
-    int ret = -1;
-    va_list args;
-    void *argp;
+    int count;
 
-    /* ioctl takes the argument itself, not the list it is in */
-    va_start(args, request);
-    argp = va_arg(args, void *);
-    ret = ioctl(handle, request, argp);
-    va_end(args);
-
-    return ret;
+    if (ioctl(handle, FIONREAD, &count) < 0)
+        return convert_errno(errno);
+    *size = (__wasi_filesize_t)count;
+    return __WASI_ESUCCESS;
 }
 
 int

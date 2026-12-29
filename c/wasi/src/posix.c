@@ -2161,11 +2161,10 @@ poll_descriptors(wasm_exec_env_t exec_env, struct fd_table *ft,
         for (size_t i = 0; i < nsubscriptions; ++i) {
             if (os_is_handle_valid(&pfds[i].fd)) {
                 __wasi_filesize_t nbytes = 0;
-                if (in[i].u.type == __WASI_EVENTTYPE_FD_READ) {
-                    int l;
-                    if (os_ioctl(fos[i]->file_handle, FIONREAD, &l) == 0)
-                        nbytes = (__wasi_filesize_t)l;
-                }
+                if (in[i].u.type == __WASI_EVENTTYPE_FD_READ
+                    && os_readable_bytes(fos[i]->file_handle, &nbytes)
+                           != __WASI_ESUCCESS)
+                    nbytes = 0;
                 if ((pfds[i].revents & POLLNVAL) != 0) {
                     // The system cannot wait for it. The descriptor itself is
                     // valid, as its object is referenced.
@@ -2279,7 +2278,7 @@ done:
 __wasi_errno_t
 wasmtime_ssp_random_get(void *buf, size_t nbyte)
 {
-    return random_buf(buf, nbyte);
+    return os_random_buf(buf, nbyte);
 }
 
 __wasi_errno_t

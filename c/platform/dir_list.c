@@ -27,18 +27,18 @@ grow_block(void **block, uint32 *size, uint64 needed)
     return true;
 }
 
-void
-dir_list_clear(struct dir_list *list)
-{
-    list->place = __WASI_DIRCOOKIE_START;
-    dir_list_drop_entries(list);
-}
-
-void
-dir_list_drop_entries(struct dir_list *list)
+static void
+drop_entries(struct dir_list *list)
 {
     list->is_read = false;
     list->count = list->names_used = 0;
+}
+
+void
+dir_list_rewind(struct dir_list *list)
+{
+    list->place = __WASI_DIRCOOKIE_START;
+    drop_entries(list);
 }
 
 bool
@@ -61,20 +61,30 @@ dir_list_add(struct dir_list *list, __wasi_inode_t inode,
     return true;
 }
 
-const char *
-dir_list_next(struct dir_list *list, __wasi_dirent_t *entry)
+__wasi_errno_t
+dir_list_read(struct dir_list *list,
+              __wasi_errno_t (*fill)(void *context, struct dir_list *list),
+              void *context, __wasi_dirent_t *entry, const char **name)
 {
+    *name = NULL;
+    if (!list->is_read) {
+        __wasi_errno_t error = fill(context, list);
+        if (error != __WASI_ESUCCESS) {
+            drop_entries(list);
+            return error;
+        }
+        list->is_read = true;
+    }
     if (list->place >= list->count)
-        return NULL;
+        return __WASI_ESUCCESS;
 
     const struct dir_list_entry *listed = &list->entries[list->place++];
-    const char *name = list->names + listed->name;
-
+    *name = list->names + listed->name;
     entry->d_next = list->place;
     entry->d_ino = listed->inode;
     entry->d_type = listed->type;
-    entry->d_namlen = (__wasi_dirnamlen_t)strlen(name);
-    return name;
+    entry->d_namlen = (__wasi_dirnamlen_t)strlen(*name);
+    return __WASI_ESUCCESS;
 }
 
 void

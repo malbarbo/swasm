@@ -29,21 +29,21 @@ struct dir_list {
     uint32 names_used, names_size;
 };
 
-/* Go back to the start, and drop the entries, to read them again */
+/* Go back to the start, where the entries are read again */
 void
-dir_list_clear(struct dir_list *list);
-
-void
-dir_list_drop_entries(struct dir_list *list);
+dir_list_rewind(struct dir_list *list);
 
 /* Say whether there was memory for it */
 bool
 dir_list_add(struct dir_list *list, __wasi_inode_t inode,
              __wasi_filetype_t type, const char *name);
 
-/* The name of the entry at the place, which goes on, or NULL at the end */
-const char *
-dir_list_next(struct dir_list *list, __wasi_dirent_t *entry);
+/* Give the entry at the place, which goes on, or a name that is NULL at the
+   end. The first time `fill` adds all the entries of `context`. */
+__wasi_errno_t
+dir_list_read(struct dir_list *list,
+              __wasi_errno_t (*fill)(void *context, struct dir_list *list),
+              void *context, __wasi_dirent_t *entry, const char **name);
 
 void
 dir_list_free(struct dir_list *list);

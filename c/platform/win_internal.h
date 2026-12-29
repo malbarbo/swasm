@@ -35,13 +35,7 @@
 #define PATH_MAX MAX_PATH
 #endif
 
-typedef SSIZE_T ssize_t;
-
-#define BH_APPLET_PRESERVED_STACK_SIZE (32 * 1024)
-#define BH_THREAD_DEFAULT_PRIORITY 0
-
 typedef DWORD korp_tid;
-typedef DWORD korp_thread;
 typedef SRWLOCK korp_mutex;
 typedef CONDITION_VARIABLE korp_cond;
 typedef HANDLE korp_sem;
@@ -62,16 +56,10 @@ typedef struct {
 unsigned
 os_getpagesize(void);
 
-/* Make reserved pages usable. 0 is a success. */
-int
-os_mem_commit(void *addr, size_t size);
-
 #define strtok_r strtok_s
 #define sched_yield() (SwitchToThread(), 0)
 #define htonl(x) __builtin_bswap32(x)
-#define ntohl(x) __builtin_bswap32(x)
 #define htons(x) __builtin_bswap16(x)
-#define ntohs(x) __builtin_bswap16(x)
 
 /* An open file, a pipe, a console or another device */
 typedef struct os_file *os_file_handle;
@@ -94,7 +82,6 @@ os_get_invalid_handle(void)
 #define POLLERR 0x8
 #define POLLHUP 0x10
 #define POLLNVAL 0x20
-#define FIONREAD 1
 typedef struct {
     os_file_handle fd;
     short events, revents;

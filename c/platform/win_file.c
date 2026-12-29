@@ -221,10 +221,20 @@ os_check_name(const char *name)
     return __WASI_ESUCCESS;
 }
 
+/* path_get leaves one slash at the end, which asks for a directory */
+static bool
+has_slash(const char *path)
+{
+    size_t size = strlen(path);
+
+    return size > 0 && path[size - 1] == '/';
+}
+
 /* A name of path_get, for the system: "." is the directory itself, and has no
-   units. A slash at the end asks for a directory. */
+   units */
 struct name {
-    WCHAR *units;
+    /* what a file system takes in a component */
+    WCHAR units[255];
     USHORT size;
     bool is_dir;
 };
@@ -232,21 +242,24 @@ struct name {
 static __wasi_errno_t
 get_name(const char *path, struct name *name)
 {
-    size_t size = strlen(path), count;
-    __wasi_errno_t error;
+    const int most = sizeof(name->units) / sizeof(*name->units);
+    size_t size = strlen(path);
+    int count = 0;
 
-    name->is_dir = size > 0 && path[size - 1] == '/';
+    name->is_dir = has_slash(path);
     if (name->is_dir)
         size--;
     if (size == 1 && path[0] == '.')
         size = 0;
-    if ((error = to_wide(path, size, &name->units, &count)) != __WASI_ESUCCESS)
-        return error;
-    /* what a file system takes in a component, and some tell it as an ENOENT */
-    if (count > 255) {
-        BH_FREE(name->units);
+    /* a unit has at most 3 bytes */
+    if (size > (size_t)most * 3)
         return __WASI_ENAMETOOLONG;
-    }
+    if (size > 0
+        && (count = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path,
+                                        (int)size, name->units, most))
+               == 0)
+        return GetLastError() == ERROR_INSUFFICIENT_BUFFER ? __WASI_ENAMETOOLONG
+                                                           : last_error();
     name->size = (USHORT)(count * sizeof(WCHAR));
     return __WASI_ESUCCESS;
 }
@@ -258,7 +271,7 @@ open_name(HANDLE dir, const struct name *name, ACCESS_MASK access,
 {
     UNICODE_STRING text = { .Length = name->size,
                             .MaximumLength = name->size,
-                            .Buffer = name->units };
+                            .Buffer = (WCHAR *)name->units };
     OBJECT_ATTRIBUTES attributes;
     IO_STATUS_BLOCK io;
 
@@ -285,7 +298,6 @@ open_there(os_file_handle dir, const char *path, ACCESS_MASK access,
         return error;
     NTSTATUS status = open_name(dir->handle, &name, access, FILE_OPEN,
                                 FILE_OPEN_REPARSE_POINT, out);
-    BH_FREE(name.units);
     return NT_FAILED(status) ? convert_status(status) : __WASI_ESUCCESS;
 }
 
@@ -306,24 +318,34 @@ file_kind(DWORD attributes, DWORD tag)
     return __WASI_FILETYPE_REGULAR_FILE;
 }
 
-/* `is_reparse` says if the system has to look at more than the file */
+/* The kind of the file of `handle`, which has `attributes` */
+static __wasi_errno_t
+get_kind_of(HANDLE handle, DWORD attributes, __wasi_filetype_t *kind)
+{
+    FILE_ATTRIBUTE_TAG_INFO info = { 0 };
+
+    /* FAT has no tags, and refuses the question */
+    if ((attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0
+        && !GetFileInformationByHandleEx(handle, FileAttributeTagInfo, &info,
+                                         sizeof(info)))
+        return last_error();
+    *kind = file_kind(attributes, info.ReparseTag);
+    return __WASI_ESUCCESS;
+}
+
+/* `is_reparse`, if not NULL, says if the system has to look at more than the
+   file */
 static __wasi_errno_t
 get_kind(HANDLE handle, __wasi_filetype_t *kind, bool *is_reparse)
 {
     FILE_BASIC_INFO info;
-    FILE_ATTRIBUTE_TAG_INFO tag = { 0 };
 
     if (!GetFileInformationByHandleEx(handle, FileBasicInfo, &info,
                                       sizeof(info)))
         return last_error();
-    *is_reparse = (info.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
-    /* FAT has no tags, and refuses the question */
-    if (*is_reparse
-        && !GetFileInformationByHandleEx(handle, FileAttributeTagInfo, &tag,
-                                         sizeof(tag)))
-        return last_error();
-    *kind = file_kind(info.FileAttributes, tag.ReparseTag);
-    return __WASI_ESUCCESS;
+    if (is_reparse != NULL)
+        *is_reparse = (info.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
+    return get_kind_of(handle, info.FileAttributes, kind);
 }
 
 /* Whether the two are the same file, by one name or by two */
@@ -342,7 +364,7 @@ is_same_file(HANDLE handle1, HANDLE handle2)
 }
 
 static os_file_handle
-new_file(HANDLE handle, __wasi_fdflags_t flags,
+new_file(HANDLE handle, DWORD type, __wasi_fdflags_t flags,
          wasi_libc_file_access_mode access)
 {
     os_file_handle file = BH_MALLOC(sizeof(*file));
@@ -352,11 +374,11 @@ new_file(HANDLE handle, __wasi_fdflags_t flags,
         return NULL;
     memset(file, 0, sizeof(*file));
     file->handle = handle;
-    file->type = GetFileType(handle);
+    file->type = type;
     file->flags = flags;
     file->access = access;
     InitializeSRWLock(&file->lock);
-    if (file->type == FILE_TYPE_CHAR && GetConsoleMode(handle, &mode)) {
+    if (type == FILE_TYPE_CHAR && GetConsoleMode(handle, &mode)) {
         if ((file->console = BH_MALLOC(sizeof(*file->console))) == NULL) {
             BH_FREE(file);
             return NULL;
@@ -371,7 +393,6 @@ stat_handle(HANDLE handle, DWORD type, struct __wasi_filestat_t *buf)
 {
     BY_HANDLE_FILE_INFORMATION info;
     FILE_BASIC_INFO times;
-    bool is_reparse;
 
     memset(buf, 0, sizeof(*buf));
     switch (type) {
@@ -399,7 +420,7 @@ stat_handle(HANDLE handle, DWORD type, struct __wasi_filestat_t *buf)
     buf->st_atim = timestamp_of_ticks((uint64)times.LastAccessTime.QuadPart);
     buf->st_mtim = timestamp_of_ticks((uint64)times.LastWriteTime.QuadPart);
     buf->st_ctim = timestamp_of_ticks((uint64)times.ChangeTime.QuadPart);
-    return get_kind(handle, &buf->st_filetype, &is_reparse);
+    return get_kind_of(handle, times.FileAttributes, &buf->st_filetype);
 }
 
 __wasi_errno_t
@@ -480,7 +501,10 @@ static __wasi_errno_t
 whole_path(const char *path, WCHAR **out)
 {
     static const WCHAR VERBATIM[] = L"\\\\?\\", SHARE[] = L"\\\\?\\UNC\\";
-    WCHAR *wide, *whole;
+    /* room for the longest prefix */
+    const size_t PREFIX = 8;
+    WCHAR *wide, *whole = NULL;
+    const WCHAR *prefix = VERBATIM;
     size_t count;
     __wasi_errno_t error = to_wide(path, strlen(path), &wide, &count);
 
@@ -491,40 +515,36 @@ whole_path(const char *path, WCHAR **out)
         return __WASI_ESUCCESS;
     }
 
-    /* with room for the longest prefix, in place of the two slashes of a share
-     */
-    const size_t PREFIX = 8;
-    DWORD size = GetFullPathNameW(wide, 0, NULL, NULL);
+    DWORD got = 0, size = GetFullPathNameW(wide, 0, NULL, NULL);
     if (size == 0) {
         error = last_error();
+        goto done;
     }
-    else if (!(whole = BH_MALLOC((uint32)((size + PREFIX) * sizeof(WCHAR))))) {
+    if (!(whole = BH_MALLOC((uint32)((size + PREFIX) * sizeof(WCHAR))))) {
         error = __WASI_ENOMEM;
+        goto done;
     }
-    else {
-        WCHAR *start = whole + PREFIX;
-        DWORD got = GetFullPathNameW(wide, size, start, NULL);
-
-        if (got == 0 || got >= size) {
-            /* another thread changed the current directory */
-            error = got == 0 ? last_error() : __WASI_EAGAIN;
-            BH_FREE(whole);
-        }
-        else {
-            const WCHAR *prefix = VERBATIM;
-            WCHAR *rest = start;
-
-            if (start[0] == '\\' && start[1] == '\\') {
-                /* a device, as \\.\x, stays as it is */
-                prefix = start[2] == '.' ? L"" : SHARE;
-                rest += start[2] == '.' ? 0 : 2;
-            }
-            count = wcslen(prefix);
-            memmove(whole + count, rest, (wcslen(rest) + 1) * sizeof(WCHAR));
-            memcpy(whole, prefix, count * sizeof(WCHAR));
-            *out = whole;
-        }
+    WCHAR *start = whole + PREFIX;
+    got = GetFullPathNameW(wide, size, start, NULL);
+    if (got == 0 || got >= size) {
+        /* another thread changed the current directory */
+        error = got == 0 ? last_error() : __WASI_EAGAIN;
+        BH_FREE(whole);
+        goto done;
     }
+    if (wcsncmp(start, L"\\\\.", 3) == 0) {
+        /* a device stays as it is */
+        prefix = L"";
+    }
+    else if (wcsncmp(start, L"\\\\", 2) == 0) {
+        prefix = SHARE;
+        start += 2;
+    }
+    count = wcslen(prefix);
+    memmove(whole + count, start, (wcslen(start) + 1) * sizeof(WCHAR));
+    memcpy(whole, prefix, count * sizeof(WCHAR));
+    *out = whole;
+done:
     BH_FREE(wide);
     return error;
 }
@@ -534,7 +554,6 @@ os_open_preopendir(const char *path, os_file_handle *out)
 {
     WCHAR *whole = NULL;
     __wasi_filetype_t kind;
-    bool is_reparse;
     __wasi_errno_t error = whole_path(path, &whole);
 
     if (error != __WASI_ESUCCESS)
@@ -547,11 +566,12 @@ os_open_preopendir(const char *path, os_file_handle *out)
     BH_FREE(whole);
     if (error != __WASI_ESUCCESS)
         return error;
-    error = get_kind(handle, &kind, &is_reparse);
+    error = get_kind(handle, &kind, NULL);
     if (error == __WASI_ESUCCESS && kind != __WASI_FILETYPE_DIRECTORY)
         error = __WASI_ENOTDIR;
     if (error == __WASI_ESUCCESS
-        && !(*out = new_file(handle, 0, WASI_LIBC_ACCESS_MODE_READ_ONLY)))
+        && !(*out = new_file(handle, FILE_TYPE_DISK, 0,
+                             WASI_LIBC_ACCESS_MODE_READ_ONLY)))
         error = __WASI_ENOMEM;
     if (error != __WASI_ESUCCESS)
         CloseHandle(handle);
@@ -580,12 +600,12 @@ os_openat(os_file_handle dir, const char *path, __wasi_oflags_t oflags,
     bool writes = access_mode != WASI_LIBC_ACCESS_MODE_READ_ONLY;
     bool creates = (oflags & __WASI_O_CREAT) != 0;
     bool truncates = (oflags & __WASI_O_TRUNC) != 0;
+    bool is_reparse = false;
     ACCESS_MASK access = (reads ? FILE_GENERIC_READ : 0)
                          | (writes ? FILE_GENERIC_WRITE : 0)
                          | (truncates ? FILE_WRITE_DATA : 0);
     ULONG options = 0, disposition = FILE_OPEN;
     __wasi_filetype_t kind;
-    bool is_reparse;
     struct name name;
     HANDLE handle;
     NTSTATUS status;
@@ -597,10 +617,10 @@ os_openat(os_file_handle dir, const char *path, __wasi_oflags_t oflags,
     if ((error = get_name(path, &name)) != __WASI_ESUCCESS)
         return error;
     if (creates) {
-        if (name.is_dir || (oflags & __WASI_O_DIRECTORY) != 0) {
-            BH_FREE(name.units);
-            return name.is_dir ? __WASI_EISDIR : __WASI_EINVAL;
-        }
+        if (name.is_dir)
+            return __WASI_EISDIR;
+        if ((oflags & __WASI_O_DIRECTORY) != 0)
+            return __WASI_EINVAL;
         disposition =
             (oflags & __WASI_O_EXCL) != 0 ? FILE_CREATE : FILE_OPEN_IF;
         options |= FILE_NON_DIRECTORY_FILE;
@@ -617,10 +637,9 @@ os_openat(os_file_handle dir, const char *path, __wasi_oflags_t oflags,
     /* A link is opened itself, so nothing is done to what it names */
     status = open_name(dir->handle, &name, access, disposition,
                        options | FILE_OPEN_REPARSE_POINT, &handle);
-    error = NT_FAILED(status) ? convert_status(status)
-                              : get_kind(handle, &kind, &is_reparse);
     if (NT_FAILED(status))
-        goto done;
+        return convert_status(status);
+    error = get_kind(handle, &kind, &is_reparse);
     if (error == __WASI_ESUCCESS) {
         if (kind == __WASI_FILETYPE_SYMBOLIC_LINK)
             error = __WASI_ELOOP;
@@ -630,26 +649,23 @@ os_openat(os_file_handle dir, const char *path, __wasi_oflags_t oflags,
     if (error == __WASI_ESUCCESS && is_reparse) {
         /* A file whose data another part of the system keeps, as OneDrive. It
            is opened from its own handle, as its name can now be a link. */
-        const struct name itself = { .units = name.units };
+        const struct name itself = { .size = 0 };
         HANDLE again;
 
         status = open_name(handle, &itself, access, FILE_OPEN, options, &again);
         CloseHandle(handle);
-        if (NT_FAILED(status)) {
-            error = convert_status(status);
-            goto done;
-        }
+        if (NT_FAILED(status))
+            return convert_status(status);
         handle = again;
     }
     if (error == __WASI_ESUCCESS && truncates)
         error = set_size(handle, 0);
     if (error == __WASI_ESUCCESS
-        && (*out = new_file(handle, flags, access_mode)) == NULL)
+        && (*out = new_file(handle, FILE_TYPE_DISK, flags, access_mode))
+               == NULL)
         error = __WASI_ENOMEM;
     if (error != __WASI_ESUCCESS)
         CloseHandle(handle);
-done:
-    BH_FREE(name.units);
     return error;
 }
 
@@ -719,7 +735,11 @@ transfer_all(os_file_handle file, bool writes,
     /* the place that Windows takes for the end of the file */
     const uint64 END = UINT64_MAX;
     const bool is_disk = file->type == FILE_TYPE_DISK;
-    const bool appends = writes && (file->flags & __WASI_FDFLAG_APPEND) != 0;
+    const bool appends =
+        is_disk && writes && (file->flags & __WASI_FDFLAG_APPEND) != 0;
+    const bool has_place = appends || offset != NULL;
+    uint8 joined[4096];
+    struct __wasi_ciovec_t one = { .buf = joined };
     LARGE_INTEGER saved = { 0 };
     DWORD error = ERROR_SUCCESS;
 
@@ -728,6 +748,20 @@ transfer_all(os_file_handle file, bool writes,
         return __WASI_ESPIPE;
     if (offset != NULL && *offset > INT64_MAX)
         return __WASI_EINVAL;
+    /* A text and its end of line are two buffers, and a call each is slow */
+    if (writes && iovcnt > 1) {
+        int i = 0;
+        for (; i < iovcnt && iov[i].buf_len <= sizeof(joined) - one.buf_len;
+             i++) {
+            if (iov[i].buf_len > 0)
+                memcpy(joined + one.buf_len, iov[i].buf, iov[i].buf_len);
+            one.buf_len += iov[i].buf_len;
+        }
+        if (i == iovcnt) {
+            iov = &one;
+            iovcnt = 1;
+        }
+    }
     /* A read of a pipe can wait for a long time, and a pipe has no place */
     if (is_disk)
         AcquireSRWLockExclusive(&file->lock);
@@ -743,10 +777,9 @@ transfer_all(os_file_handle file, bool writes,
 
         while (left > 0) {
             size_t part = left < IO_SIZE_MAX ? left : IO_SIZE_MAX;
-            uint64 at = appends ? END : offset != NULL ? *offset + *total : 0;
-            error = transfer(
-                file, writes, bytes, part,
-                is_disk && (appends || offset != NULL) ? &at : NULL, &count);
+            uint64 at = appends ? END : has_place ? *offset + *total : 0;
+            error = transfer(file, writes, bytes, part, has_place ? &at : NULL,
+                             &count);
             *total += count;
             /* The rest of a pipe or a console may take long to come */
             if (error != ERROR_SUCCESS || count < part || (!writes && !is_disk))
@@ -854,19 +887,12 @@ __wasi_errno_t
 os_futimens(os_file_handle handle, __wasi_timestamp_t access_time,
             __wasi_timestamp_t modification_time, __wasi_fstflags_t fstflags)
 {
-    HANDLE opened;
-    __wasi_errno_t error;
-
     if (handle->type != FILE_TYPE_DISK)
         return __WASI_EINVAL;
     /* One opened to be read has no right to change its times: open it again, by
        a name with nothing from its own handle */
-    if ((error = open_there(handle, ".", FILE_WRITE_ATTRIBUTES, &opened))
-        != __WASI_ESUCCESS)
-        return error;
-    error = set_times(opened, access_time, modification_time, fstflags);
-    CloseHandle(opened);
-    return error;
+    return os_utimensat(handle, ".", access_time, modification_time, fstflags,
+                        0);
 }
 
 __wasi_errno_t
@@ -905,8 +931,7 @@ read_link(HANDLE handle, char *buf, size_t bufsize, size_t *nread)
     const DWORD size = MAXIMUM_REPARSE_DATA_BUFFER_SIZE;
     struct link_data *data;
     __wasi_filetype_t kind;
-    bool is_reparse;
-    __wasi_errno_t error = get_kind(handle, &kind, &is_reparse);
+    __wasi_errno_t error = get_kind(handle, &kind, NULL);
     DWORD got;
 
     if (error != __WASI_ESUCCESS)
@@ -987,7 +1012,7 @@ struct new_name {
 };
 
 /* Give the name `path` in `dir` to the file of `handle`, with a function of
-   NtSetInformationFile */
+   NtSetInformationFile. `status` can be NULL. */
 static __wasi_errno_t
 set_name(HANDLE handle, int function, ULONG flags, os_file_handle dir,
          const char *path, NTSTATUS *status)
@@ -1000,20 +1025,19 @@ set_name(HANDLE handle, int function, ULONG flags, os_file_handle dir,
         return error;
     uint32 size = (uint32)(sizeof(struct new_name) + name.size);
     struct new_name *info = BH_MALLOC(size);
-    if (info == NULL) {
-        BH_FREE(name.units);
+    if (info == NULL)
         return __WASI_ENOMEM;
-    }
     memset(info, 0, size);
     info->flags = flags;
     info->dir = dir->handle;
     info->size = name.size;
     memcpy(info->name, name.units, name.size);
-    *status = NtSetInformationFile(handle, &io, info, size,
-                                   (FILE_INFORMATION_CLASS)function);
+    NTSTATUS got = NtSetInformationFile(handle, &io, info, size,
+                                        (FILE_INFORMATION_CLASS)function);
     BH_FREE(info);
-    BH_FREE(name.units);
-    return NT_FAILED(*status) ? convert_status(*status) : __WASI_ESUCCESS;
+    if (status != NULL)
+        *status = got;
+    return NT_FAILED(got) ? convert_status(got) : __WASI_ESUCCESS;
 }
 
 /* Whether the system or the file system does not have the newer form of a
@@ -1032,24 +1056,13 @@ is_missing(NTSTATUS status)
     }
 }
 
-/* path_get leaves one slash at the end, which asks for a directory */
-static bool
-has_slash(const char *path)
-{
-    size_t size = strlen(path);
-
-    return size > 0 && path[size - 1] == '/';
-}
-
 __wasi_errno_t
 os_linkat(os_file_handle from_handle, const char *from_path,
           os_file_handle to_handle, const char *to_path,
           __wasi_lookupflags_t lookup_flags)
 {
     HANDLE opened;
-    NTSTATUS status;
     __wasi_filetype_t kind;
-    bool is_reparse;
     __wasi_errno_t error =
         open_there(from_handle, from_path, FILE_WRITE_ATTRIBUTES, &opened);
 
@@ -1067,12 +1080,12 @@ os_linkat(os_file_handle from_handle, const char *from_path,
             error = __WASI_EEXIST;
     }
     if (error == __WASI_ESUCCESS)
-        error = get_kind(opened, &kind, &is_reparse);
+        error = get_kind(opened, &kind, NULL);
     if (error == __WASI_ESUCCESS && kind == __WASI_FILETYPE_DIRECTORY)
         error = __WASI_EPERM;
     if (error == __WASI_ESUCCESS)
-        error = set_name(opened, FileLinkInformation_, 0, to_handle, to_path,
-                         &status);
+        error =
+            set_name(opened, FileLinkInformation_, 0, to_handle, to_path, NULL);
     CloseHandle(opened);
     return error;
 }
@@ -1096,20 +1109,15 @@ os_mkdirat(os_file_handle handle, const char *path)
 
     if (error != __WASI_ESUCCESS)
         return error;
-    if (name.size == 0) {
-        error = __WASI_EEXIST;
-    }
-    else {
-        name.is_dir = true;
-        NTSTATUS status =
-            open_name(handle->handle, &name, 0, FILE_CREATE, 0, &opened);
-        if (NT_FAILED(status))
-            error = convert_status(status);
-        else
-            CloseHandle(opened);
-    }
-    BH_FREE(name.units);
-    return error;
+    if (name.size == 0)
+        return __WASI_EEXIST;
+    name.is_dir = true;
+    NTSTATUS status =
+        open_name(handle->handle, &name, 0, FILE_CREATE, 0, &opened);
+    if (NT_FAILED(status))
+        return convert_status(status);
+    CloseHandle(opened);
+    return __WASI_ESUCCESS;
 }
 
 /* Remove the file of `handle`. Its name is free at once, also when it is open.
@@ -1138,7 +1146,6 @@ os_unlinkat(os_file_handle handle, const char *path, bool is_dir)
 {
     HANDLE opened;
     __wasi_filetype_t kind;
-    bool is_reparse;
     __wasi_errno_t error;
 
     /* as rmdir says of it */
@@ -1146,7 +1153,7 @@ os_unlinkat(os_file_handle handle, const char *path, bool is_dir)
         return is_dir ? __WASI_EINVAL : __WASI_EISDIR;
     if ((error = open_there(handle, path, DELETE, &opened)) != __WASI_ESUCCESS)
         return error;
-    error = get_kind(opened, &kind, &is_reparse);
+    error = get_kind(opened, &kind, NULL);
     if (error == __WASI_ESUCCESS
         && is_dir != (kind == __WASI_FILETYPE_DIRECTORY))
         error = is_dir ? __WASI_ENOTDIR : __WASI_EISDIR;
@@ -1176,7 +1183,7 @@ add_entry(struct dir_list *list, const FILE_ID_BOTH_DIR_INFO *info)
 }
 
 static __wasi_errno_t
-read_entries(HANDLE handle, struct dir_list *list)
+read_entries(void *handle, struct dir_list *list)
 {
     const DWORD size = 64 * BH_KB;
     __wasi_errno_t error = __WASI_ESUCCESS;
@@ -1214,16 +1221,27 @@ read_entries(HANDLE handle, struct dir_list *list)
 static __wasi_errno_t
 check_empty(HANDLE dir)
 {
-    struct dir_list list = { 0 };
-    __wasi_errno_t error = read_entries(dir, &list);
+    /* for the two names that each directory has, and one that is long */
+    union {
+        FILE_ID_BOTH_DIR_INFO info;
+        uint8 bytes[1024];
+    } buf;
 
-    for (uint32 i = 0; error == __WASI_ESUCCESS && i < list.count; i++) {
-        const char *name = list.names + list.entries[i].name;
-        if (strcmp(name, ".") != 0 && strcmp(name, "..") != 0)
-            error = __WASI_ENOTEMPTY;
+    while (GetFileInformationByHandleEx(dir, FileIdBothDirectoryInfo, &buf,
+                                        sizeof(buf))) {
+        const uint8 *at = buf.bytes;
+        for (;;) {
+            const FILE_ID_BOTH_DIR_INFO *info = (const void *)at;
+            size_t count = info->FileNameLength / sizeof(WCHAR);
+            if (count > 2 || wcsncmp(info->FileName, L"..", count) != 0)
+                return __WASI_ENOTEMPTY;
+            if (info->NextEntryOffset == 0)
+                break;
+            at += info->NextEntryOffset;
+        }
     }
-    dir_list_free(&list);
-    return error;
+    return GetLastError() == ERROR_NO_MORE_FILES ? __WASI_ESUCCESS
+                                                 : last_error();
 }
 
 /* Whether the names, of path_get, are the same for the system, which does not
@@ -1257,7 +1275,6 @@ check_replaced(HANDLE handle, __wasi_filetype_t kind, os_file_handle dir,
                const char *path, HANDLE *replaced, bool *is_same)
 {
     __wasi_filetype_t other;
-    bool is_reparse;
     HANDLE opened;
     __wasi_errno_t error = open_there(dir, path, 0, &opened);
 
@@ -1265,7 +1282,7 @@ check_replaced(HANDLE handle, __wasi_filetype_t kind, os_file_handle dir,
     *is_same = false;
     if (error != __WASI_ESUCCESS)
         return error == __WASI_ENOENT ? __WASI_ESUCCESS : error;
-    error = get_kind(opened, &other, &is_reparse);
+    error = get_kind(opened, &other, NULL);
     *is_same = is_same_file(handle, opened);
     CloseHandle(opened);
     if (error != __WASI_ESUCCESS || *is_same)
@@ -1286,25 +1303,23 @@ rename_older(HANDLE handle, os_file_handle dir, const char *path,
              HANDLE replaced)
 {
     char aside[32];
-    NTSTATUS status;
     __wasi_errno_t error;
 
     if (replaced != NULL) {
         snprintf(aside, sizeof(aside), ".swasm-%lx-%lx",
                  (unsigned long)GetCurrentProcessId(),
                  (unsigned long)GetCurrentThreadId());
-        error =
-            set_name(replaced, FileRenameInformation_, 0, dir, aside, &status);
+        error = set_name(replaced, FileRenameInformation_, 0, dir, aside, NULL);
         if (error != __WASI_ESUCCESS)
             return error;
     }
     error = set_name(handle, FileRenameInformation_, RENAME_REPLACE, dir, path,
-                     &status);
+                     NULL);
     if (replaced == NULL)
         return error;
     if (error == __WASI_ESUCCESS)
         return delete_handle(replaced);
-    set_name(replaced, FileRenameInformation_, 0, dir, path, &status);
+    set_name(replaced, FileRenameInformation_, 0, dir, path, NULL);
     return error;
 }
 
@@ -1315,7 +1330,7 @@ os_renameat(os_file_handle old_handle, const char *old_path,
     HANDLE opened, replaced = NULL;
     NTSTATUS status = 0;
     __wasi_filetype_t kind;
-    bool is_reparse, is_same;
+    bool is_same;
     __wasi_errno_t error;
 
     if (strcmp(old_path, ".") == 0 || strcmp(new_path, ".") == 0)
@@ -1323,7 +1338,7 @@ os_renameat(os_file_handle old_handle, const char *old_path,
     if ((error = open_there(old_handle, old_path, DELETE, &opened))
         != __WASI_ESUCCESS)
         return error;
-    error = get_kind(opened, &kind, &is_reparse);
+    error = get_kind(opened, &kind, NULL);
     if (error == __WASI_ESUCCESS && kind != __WASI_FILETYPE_DIRECTORY
         && has_slash(new_path))
         error = __WASI_ENOTDIR;
@@ -1339,9 +1354,7 @@ os_renameat(os_file_handle old_handle, const char *old_path,
     error = set_name(opened, FileRenameInformationEx_,
                      RENAME_REPLACE | RENAME_POSIX | RENAME_IGNORE_READONLY,
                      new_handle, new_path, &status);
-    /* Wine denies it for a directory */
-    if (NT_FAILED(status)
-        && (is_missing(status) || (replaced != NULL && error == __WASI_EACCES)))
+    if (NT_FAILED(status) && is_missing(status))
         error = rename_older(opened, new_handle, new_path, replaced);
 done:
     if (replaced != NULL)
@@ -1433,10 +1446,7 @@ convert_stdio(HANDLE raw, DWORD of_process)
         raw = GetStdHandle(of_process);
     if (raw == NULL || raw == INVALID_HANDLE_VALUE) {
         /* A program with no console: `transfer` answers as NUL does */
-        os_file_handle none = new_file(NULL, 0, access);
-        if (none != NULL)
-            none->type = FILE_TYPE_CHAR;
-        return none;
+        return new_file(NULL, FILE_TYPE_CHAR, 0, access);
     }
     if (!NT_FAILED(NtQueryInformationFile(
             raw, &io, &rights, sizeof(rights),
@@ -1448,7 +1458,7 @@ convert_stdio(HANDLE raw, DWORD of_process)
         else if (writes && !reads)
             access = WASI_LIBC_ACCESS_MODE_WRITE_ONLY;
     }
-    return new_file(raw, 0, access);
+    return new_file(raw, GetFileType(raw), 0, access);
 }
 
 os_file_handle
@@ -1485,7 +1495,7 @@ os_fdopendir(os_file_handle handle, os_dir_stream *dir_stream)
 __wasi_errno_t
 os_rewinddir(os_dir_stream dir_stream)
 {
-    dir_list_clear(&dir_stream->list);
+    dir_list_rewind(&dir_stream->list);
     return __WASI_ESUCCESS;
 }
 
@@ -1500,19 +1510,8 @@ __wasi_errno_t
 os_readdir(os_dir_stream dir_stream, __wasi_dirent_t *entry,
            const char **d_name)
 {
-    struct dir_list *list = &dir_stream->list;
-
-    *d_name = NULL;
-    if (!list->is_read) {
-        __wasi_errno_t error = read_entries(dir_stream->file->handle, list);
-        if (error != __WASI_ESUCCESS) {
-            dir_list_drop_entries(list);
-            return error;
-        }
-        list->is_read = true;
-    }
-    *d_name = dir_list_next(list, entry);
-    return __WASI_ESUCCESS;
+    return dir_list_read(&dir_stream->list, read_entries,
+                         dir_stream->file->handle, entry, d_name);
 }
 
 __wasi_errno_t
@@ -1557,23 +1556,20 @@ os_invalid_raw_handle(void)
     return INVALID_HANDLE_VALUE;
 }
 
-int
-os_ioctl(os_file_handle handle, int request, ...)
+__wasi_errno_t
+os_readable_bytes(os_file_handle handle, __wasi_filesize_t *size)
 {
-    LARGE_INTEGER size, place = { 0 };
-    va_list args;
-    int *left;
+    LARGE_INTEGER end, place = { 0 };
 
-    if (request != FIONREAD || handle->type != FILE_TYPE_DISK
-        || !GetFileSizeEx(handle->handle, &size)
+    if (handle->type != FILE_TYPE_DISK)
+        return __WASI_ENOTSUP;
+    if (!GetFileSizeEx(handle->handle, &end)
         || !SetFilePointerEx(handle->handle, place, &place, FILE_CURRENT))
-        return -1;
-    va_start(args, request);
-    left = va_arg(args, int *);
-    va_end(args);
-    int64 count = size.QuadPart - place.QuadPart;
-    *left = count < 0 ? 0 : count > INT_MAX ? INT_MAX : (int)count;
-    return 0;
+        return last_error();
+    *size = place.QuadPart < end.QuadPart
+                ? (__wasi_filesize_t)(end.QuadPart - place.QuadPart)
+                : 0;
+    return __WASI_ESUCCESS;
 }
 
 int
