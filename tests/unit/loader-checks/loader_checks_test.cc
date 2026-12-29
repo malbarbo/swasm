@@ -481,6 +481,30 @@ INSTANTIATE_TEST_SUITE_P(SegmentOffset, LoaderLeaksTest,
                              "unexpected end of section or function" }),
                          case_name);
 
+/* The names are copied when the bytes of the module do not outlive the load */
+TEST_F(FailingAllocTest, message_of_a_load_that_copies_the_names)
+{
+    bool failed = true;
+
+    for (int n = 0; failed; n++) {
+        Bytes bytes = module_with({}, {}, {}, {});
+        char error_buf[128] = { 0 }, name[] = "";
+        LoadArgs args = {};
+
+        args.name = name;
+        args.wasm_binary_freeable = true;
+        failed = fails_allocation(n, [&] {
+            wasm_module_t module =
+                wasm_runtime_load_ex(bytes.data(), (uint32_t)bytes.size(),
+                                     &args, error_buf, sizeof(error_buf));
+            if (module)
+                wasm_runtime_unload(module);
+        });
+        EXPECT_EQ(strstr(error_buf, "instantiate"), nullptr)
+            << n << ": " << error_buf;
+    }
+}
+
 /* 16 Mi elements, for which the runtime has no memory, in a few bytes */
 static const Bytes too_many = { 0x80, 0x80, 0x80, 0x08 };
 

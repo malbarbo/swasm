@@ -1134,20 +1134,6 @@ exception_unlock(WASMModuleInstance *module_inst);
 #endif
 
 bool
-wasm_check_utf8_str(const uint8 *str, uint32 len);
-
-char *
-wasm_const_str_list_insert(const uint8 *str, uint32 len, WASMModule *module,
-                           bool is_load_from_file_buf, char *error_buf,
-                           uint32 error_buf_size);
-
-/* A copy of the string, which the module owns, made without looking for an
-   equal one: for many strings, of which most are different */
-char *
-wasm_const_str_list_copy(const uint8 *str, uint32 len, WASMModule *module,
-                         char *error_buf, uint32 error_buf_size);
-
-bool
 wasm_set_module_name(WASMModule *module, const char *name, char *error_buf,
                      uint32_t error_buf_size);
 
