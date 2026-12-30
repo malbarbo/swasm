@@ -2,6 +2,14 @@
 
 Status: reviewed
 
+The user decided on 2026-12-30 the first two decisions of the last section. The third led
+to plan 005, which takes the thread manager out of the crate. What it changes here was
+then written into this plan, and a second subagent checked those parts against the code
+of plan 005, by reading. Because of it step 1 makes a unit suite with multi-module and the
+thread manager, as no build of the tests has both; there are tests for a stop with frames
+that wait; the order of the loop holds in every build; and the times of decision 3 come
+from one program.
+
 A subagent checked it against the code, and with a second prototype, of both
 interpreters, which it ran against the code of today. Because of it the frame that waits
 is found from the top of the stack; an exception is looked at before the end of the
@@ -85,6 +93,10 @@ call to another instance and its loop:
 | classic, without it | 14.6 | 17.6 |
 
 - Without the thread manager there is no lock to save, and these calls get slower.
+- **The crate has no thread manager since plan 005**, so the first row is not of the crate
+  of today. There a call and its loop take from 9.7 to 10.4 ns, and took from 11.3 to
+  12.1 ns with the first prototype of this plan (both with prototypes of plan 005, four
+  runs in turns).
 - `fib(35)` took from 158 to 166 ms before and from 159 to 169 ms after in the fast
   interpreter, and from 285 to 289 ms and from 295 to 305 ms in the classic one.
 - No jump of the dispatch of the classic interpreter has a load from `(%rsp)` in the
@@ -137,6 +149,12 @@ frame may have returned to its caller, inside the instance, and another one is t
 its place. In the first prototype, a function that calls one that resumed, then calls
 the host and throws, ended the process with a signal.
 
+With no thread manager a stop sets only the flag, and an exception does not set it. The
+order still holds: with 4 before 2, a stop that comes with an exception of wasm would end
+with the text of that exception, and not `stopped`. `wasm_interp_report_stop` writes
+`stopped` after the loop ends, in the instance of the entry. If that entry is under a
+function of the host, the outer loop sees the text, as that of a trap.
+
 The exception comes before the end of the thread because, with the thread manager,
 `wasm_set_exception` also sets the flag, in the first `ExecEnv` of the instance that it
 finds. That is the one that runs, or the singleton. The first prototype tested the flag
@@ -152,7 +170,8 @@ frames again, once for each instance with no tag.
 A text that comes from another thread after the test of 2 and 3 is not lost: the change
 of instance takes it along, and the frame that resumes looks for it, with the lock. So
 the test in the loop reads the first byte with no lock, as `wasm_get_exception` does
-today. With the lock there, the gain in the crate went away (55.0 ns).
+today. With the lock there, the gain went away in the crate of then, which had the thread
+manager (55.0 ns). Without the thread manager there is no lock.
 
 ### The frame that waits
 
@@ -179,12 +198,15 @@ call to another instance: a tail call leaves the caller of its caller waiting.
 
 ### The exception goes with the instance
 
-The `stopper` of another thread writes the text of an exception in the instance that
-the `ExecEnv` has at that moment. If the loop then goes to another instance and ends
-there, the text stays in the first, and the next call into it fails. So one function
-changes the instance and moves the text, under the lock of the cluster, which the
-thread that writes also holds. It replaces `wasm_exec_env_restore_module_inst` here.
-The other callers of that function, for a start function and for `malloc`, keep it.
+With the thread manager, `wasm_runtime_terminate` in another thread writes the text of
+an exception in the instance that the `ExecEnv` has at that moment. If the loop then
+goes to another instance and ends there, the text stays in the first, and the next call
+into it fails. So one function changes the instance and moves the text, under the lock
+of the cluster, which the thread that writes also holds. It replaces
+`wasm_exec_env_restore_module_inst` here. The other callers of that function, for a
+start function and for `malloc`, keep it. Without the thread manager, as in the crate,
+the text moves too, as that of a trap of the callee, and there is no lock: only the
+thread that runs writes it.
 
 ### What else changes
 
@@ -223,15 +245,25 @@ Each one ends with `check.py` passing. A test goes in the commit of what makes i
 so one that runs on both interpreters waits for the second of them.
 
 1. **The change of instance** that moves the exception, used by the code of today, and
-   **`wasm_take_exception`** that clears the `ExecEnv` that runs. Before it, in a commit
-   of its own, `examples/speed.rs` gets the time of a call to another instance.
+   **`wasm_take_exception`** that clears the `ExecEnv` that runs. Both matter most with
+   the thread manager, and since plan 005 no build of the tests has it with multi-module.
+   So this step makes a unit suite for both interpreters, with multi-module, exceptions,
+   the thread manager and the call stack. In it the text of `stdc++` is raised in the
+   instance of the entry and caught in another; and another thread calls
+   `wasm_runtime_terminate` during a loop of calls between two instances, again until the
+   call ends, and then a call into each instance runs.
 2. **The frame that waits**: `import_call_ip` in every build with multi-module, and the
    call stack that reads it, with a unit test of the offsets under a function of the
    host.
 3. **The fast interpreter**, with the field of its meter. In `tests/api`, which runs
-   only this one: the depth on a thread of 2 MiB; a `stopper` that comes many times to
-   a loop of calls, and a call into each instance after each stop; the frames of a
-   trap; a collection with references held by frames that wait.
+   only this one: the depth on a thread of 2 MiB; a `stopper` that comes many times to a
+   loop of calls, once to each call of the session, and a call into each instance after
+   each stop (`one_stop_ends_calls_between_two_instances` does it for one loop); the
+   frames of a trap; a collection with references held by frames that wait. In
+   `tests/unit/stop`, which has no thread manager, a stop comes to a recursion between two
+   instances as that of `fib(70)`, with many frames that wait, and to a loop that catches
+   what its callee in the other instance throws. Each is seen failing with the test of the
+   flag in the loop, or the order of 2 and 4, broken, or the plan says what else covers it.
 4. **The classic interpreter**, with its meter. The old functions go away, and the tests
    of both come in:
    - `tests/spec/gc/linked_calls.wast`: 40,000 calls between two instances by import,
@@ -246,13 +278,12 @@ so one that runs on both interpreters waits for the second of them.
      exceptions, and this one has 128 KB of stack, so far fewer calls.
    - Both names go in the list of `cases_of` in `run.py` that the runs with no
      multi-module leave out.
-   - A unit suite with multi-module, exceptions, the thread manager and the call stack,
-     as no build of the tests has them all in the classic interpreter: a function that
-     calls one that resumed, then the host, and then throws; the text of `stdc++` raised
-     in the instance of the entry and caught in another; the offsets of a trap in the
-     instance of the entry, under another; the legacy `rethrow` and `delegate` with
-     handlers open in many instances; a function of the host that calls wasm again under
-     them, and clears or passes on its exception.
+   - The two cases of a stop of step 3, which this interpreter now passes too.
+   - The rest of the suite of step 1: a function that calls one that resumed, then the
+     host, and then throws; the offsets of a trap in the instance of the entry, under
+     another; the legacy `rethrow` and `delegate` with handlers open in many instances; a
+     function of the host that calls wasm again under them, and clears or passes on its
+     exception.
    - A suite of the meter with multi-module: a loop of calls to a leaf ends at its
      limit, and a second entry has the whole limit.
 5. **The end**: `/code-review` and `/simplify`; `check.py --slow`, `--coverage` and
@@ -266,10 +297,12 @@ still right.
 
 ## The speed
 
-`tests/programs/run.py`, before and after, as `AGENTS.md` says, plus the time of a call
-to another instance, which step 1 adds to `examples/speed.rs`. The step stops if a load of one module gets slower by more than
-the noise, or a call between instances gets slower than today in the crate or with the
-thread manager. Without it these calls are slower (decision 3).
+`tests/programs/run.py`, before and after, as `AGENTS.md` says, plus "1M calls between
+instances" of `examples/speed.rs`. The step stops if a load of one module gets slower by
+more than the noise. A call between instances may get slower only in a build with no
+thread manager, the crate among them, and by no more than decision 3 accepts.
+`speed.rs` runs only the crate: the classic interpreter and the builds with the thread
+manager are timed with a program of their own, over two linked modules.
 
 ## Risks
 
@@ -286,13 +319,18 @@ thread manager. Without it these calls are slower (decision 3).
 - **The registers of the classic interpreter**: the new entry is in `WASM_OP_IMPDEP`,
   which runs once for each entry, but the compiler may still place the code apart.
 
-## Decisions still open
+## Decisions
 
-1. Option 1, against the other two.
+1. Option 1, against the other two: the user agreed.
 2. The limit of 8 MiB (`APP_THREAD_STACK_SIZE_MAX`) stays as an item of `PENDING.md`:
-   after this plan it matters only to code that goes through the host many times.
-3. A call between instances in a build with no thread manager gets about 2.7 ns slower
-   in the fast interpreter and 3 ns in the classic one. The crate always has the thread
-   manager. The proposal is to accept it.
-4. The meter counts the callee in another instance against the limit of the entry, which
-   is what `wasm_export.h` says of the limit, and not what the code does today.
+   after this plan it matters only to code that goes through the host many times. The
+   user agreed.
+3. Open. In a build with no thread manager a call between instances gets slower: in the
+   crate by about 1.6 ns over 10 ns, by the first prototype, and by about 2.7 ns in the
+   fast interpreter and 3 ns in the classic one, by the second. In
+   `examples/speed.rs` the call took about 32 ns before plan 005 and takes about 10 now,
+   so with 3 ns more it stays more than twice as fast as before. The proposal is to accept
+   up to 3 ns.
+4. Open. The meter counts the callee in another instance against the limit of the entry,
+   which is what `wasm_export.h` says of the limit, and not what the code does today. The
+   crate does not use the meter. The proposal is to accept it.
