@@ -146,8 +146,9 @@ no call would see what another one left.
 
     tests/fuzz/fuzz_run.c      what libFuzzer runs for each input
     tests/fuzz/engine.c        one interpreter: runs a module, returns what it did
+    tests/fuzz/runtime.c       the runtime of one input, which the loader uses too
     tests/fuzz/reference/      gets the generator, and wasmtime
-    tests/fuzz/run.py          gets the mode: loader, which it has, or run
+    tests/fuzz/run.py          gets one more fuzzer, `run`, beside `fast` and `classic`
 
 For each input, `fuzz_run.c` makes the module, runs it in the two libraries and
 compares the two records. With an option of ours it also compares them with
@@ -160,8 +161,9 @@ A record is a text with a line for each event:
 - how the load and the instantiation ended;
 - for each exported function, in order, its results or its trap. The arguments
   come from the position of each parameter, and a reference is null. A function
-  with a parameter that can not be null, or with an `exnref`, is not called;
-- the exported globals, and the size and a hash of the memory.
+  with a parameter that can not be null is not called;
+- after all the calls, the exported globals, the size and a hash of the memory, and
+  the size and the first elements of the table.
 
 As in the fuzzer of the loader, the runtime starts and ends for each module, with an
 allocator that counts, so that a finding happens again alone and a leak is seen. At
@@ -205,7 +207,7 @@ too much is seen.
 - The first bytes of the input choose the options: `disallow_traps` in three of four
   modules, as without the fourth no load, division or cast would trap; a start
   function in half of them; and the kinds of instructions.
-- The name of the exported fuel is one that the module does not have. libFuzzer
+- The fuel is the last export, with a name that the module does not have. libFuzzer
   learns a fixed name from the comparisons, and makes a second export with it.
 - `run.py` starts from inputs of 3,000 bytes by chance, with `-len_control=0`. From
   nothing, libFuzzer was still at inputs of 8 bytes after 10 s.
@@ -275,6 +277,25 @@ the module, with `run.py run --case` as its test.
 The findings of a step are fixed before the next one starts. The work stops and the
 user decides how to go on if there are over 20 defects with different causes, or if
 the fourth hour of a build still finds something.
+
+## What the steps showed
+
+**Step 2.** On this machine, with 14 processes, 45 s run about 38,000 modules. Of the
+calls of the modules that were kept, 58% end.
+
+The first run found that a global with a `ref.func`, read by the constant expression
+of another global, gave the index of the function in the place of a reference. It is
+fixed, with a test in `tests/spec/gc/global_ref_func.wast`.
+
+A copy of the fast interpreter that notes each instruction that runs showed which
+ones are reached. Of the pairs that it joins with a branch or a load, about 70 were
+reached by neither the generator nor `tests/spec`, and `tests/spec/gc/joined_pairs.wast`
+has them now, so that each of them runs in one of the three.
+
+Changed on purpose, in 30 to 35 s with 5 to 8 processes: `i32.rotl` was found, the
+branch of `i32.eqz` was found, and the branch of `i32.le_u` was not, though
+`joined_pairs.wast` fails with it. A free taken out ends the first module, and so does
+the lack of the version script, which ASan sees too.
 
 ## Decisions of the user
 

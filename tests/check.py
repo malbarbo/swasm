@@ -115,20 +115,22 @@ def unit_musl(out: Path, jobs: int) -> Step:
 
 
 def crate(out: Path, jobs: int) -> Step:
-    """The checks of the crate and of the reference of the fuzzer, and the tests of
-    the crate with glibc and with musl."""
+    """The checks and the tests of the crate, with glibc and with musl, and of the
+    crate of the fuzzers."""
     cargo = ["cargo", "--locked"]
-    reference = ["--manifest-path", str(ROOT / "tests/fuzz/reference/Cargo.toml")]
+    manifest = ["--manifest-path", str(ROOT / "tests/fuzz/reference/Cargo.toml")]
+    reference = [*manifest, "--target-dir", str(out / "reference")]
     lint = [*cargo, "clippy", "--all-targets"]
     warnings = ["--", "-D", "warnings"]
     return Step(
         "crate",
         [
             ["cargo", "fmt", "--check"],
-            ["cargo", "fmt", "--check", *reference],
+            ["cargo", "fmt", "--check", *manifest],
             [*lint, *warnings],
-            [*lint, *reference, "--target-dir", str(out / "reference"), *warnings],
+            [*lint, *reference, *warnings],
             [*cargo, "test"],
+            [*cargo, "test", *reference],
             [*cargo, "test", "--target", "x86_64-unknown-linux-musl"],
         ],
         {"CARGO_BUILD_JOBS": str(jobs)},

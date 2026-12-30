@@ -268,8 +268,10 @@ wasmtime or V8.
 - `tests/spec/`: `run.py`, which runs the suites of the specification and ours.
 - `tests/programs/`: the programs of three compilers, with `accept.py` (they all
   pass) and `run.py` (their speed).
-- `tests/fuzz/`: the fuzzer of the loader. `run.py` builds and runs it, and
-  `reference/` asks wasmparser about the same module.
+- `tests/fuzz/`: the fuzzers, which `run.py` builds and runs. `fuzz_loader.c` loads
+  modules, and `fuzz_run.c` compares what the two interpreters do with modules that
+  are generated. `reference/` is what they ask of Rust: the answer of wasmparser, and
+  the generator.
 - `tests/runner/`: the program that the tests run. `tests/libs/`: the native
   libraries that only the tests use. `tests/crate_library.py` makes the library of
   `build.rs`, which the runner of the run and of the interpreter `crate` links.
@@ -296,8 +298,9 @@ runs the crate for that system, under qemu.
 In the shell `.#fuzz`, `tests/fuzz/run.py fast` and `tests/fuzz/run.py classic`
 look for a module that breaks the loader, or that it and wasmparser do not agree
 on. Run both for a minute, the default, after a change to the loader, and with
-`--seconds 3600 -j 20` at the end of a plan that changes it. `--case` runs one
-module.
+`--seconds 3600 -j 20` at the end of a plan that changes it. `tests/fuzz/run.py run`
+looks for a module that the two interpreters run in another way: the same, after a
+change to an interpreter or to the GC. `--case` runs one module.
 
 ASan does not see an access past a block inside a memory pool or the GC heap.
 
@@ -334,8 +337,8 @@ The prefix is the part of the tree: `crate:` for `src/`, `fast:`, `classic:`, `l
 ### Exceptions
 
 - `unsafe` is in the modules that call the C or that it calls: `ffi.rs`,
-  `process.rs`, `instance.rs`, `run.rs` and `session.rs`, and in the function
-  that the fuzzer calls, in `tests/fuzz/reference/`.
+  `process.rs`, `instance.rs`, `run.rs` and `session.rs`, and in the functions
+  that the fuzzers call, in `tests/fuzz/reference/src/lib.rs`.
 - The C code has its tests in `tests/`, not in the file it tests.
 - `tests/check.py` takes more than a minute (`PENDING.md`).
 - `accept.py` and `run.py` take the compilers of the three languages from their

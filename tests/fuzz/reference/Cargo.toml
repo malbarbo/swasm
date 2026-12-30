@@ -3,7 +3,7 @@ name = "reference"
 version = "0.0.0"
 edition = "2024"
 license = "Apache-2.0 WITH LLVM-exception"
-description = "What wasmparser says of a module, for the fuzzer of the loader"
+description = "What the fuzzers in C ask of Rust"
 publish = false
 
 [lib]
@@ -16,6 +16,10 @@ missing_docs = "warn"
 undocumented_unsafe_blocks = "deny"
 
 [dependencies]
+# wasm-smith takes its choices from it.
+arbitrary = { version = "1", default-features = false }
+# Makes the modules to run.
+wasm-smith = { version = "0.263", default-features = false }
 # Validates the modules. The version is that of the crate of the root, which does
 # not need `validate`.
 wasmparser = { version = "0.254", default-features = false, features = ["std", "validate", "features"] }

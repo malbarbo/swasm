@@ -1,19 +1,23 @@
 #!/usr/bin/env python3
-"""Fuzzes the loader, in the shell .#fuzz. It fails if there is a finding.
+"""Runs the fuzzers, in the shell .#fuzz. It fails if there is a finding.
 
-    run.py                      both interpreters, a minute for each
-    run.py fast --seconds 3600  one of them, for an hour
-    run.py fast --case FILE     one module, or one input of a finding
+    run.py fast classic         the loader of each interpreter, a minute for each
+    run.py run --seconds 3600   what the interpreters do, for an hour
+    run.py run --case FILE      one module, or one input of a finding
 
-An input is a byte that says which allocation fails, 0 for none, and a module.
-Everything goes to build/fuzz: the modules to start from are in seeds, those
-that reached something new in corpus, and what each run found in findings.
+fast and classic load modules. An input is a byte that says which allocation
+fails, 0 for none, and a module. run compares what the two interpreters do with
+modules of wasm-smith. An input is the choices that make a module, so it makes
+another one after a change of the generator.
+Everything goes to build/fuzz. In the directory of each fuzzer, the inputs that
+reached something new in corpus, and what each run found in findings.
 """
 
 from __future__ import annotations
 
 import argparse
 import concurrent.futures
+import hashlib
 import os
 import random
 import re
@@ -22,6 +26,8 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections import Counter
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO
@@ -32,7 +38,9 @@ sys.path.insert(0, str(ROOT))
 from tests.spec import run as spec
 
 OUT = ROOT / "build/fuzz"
-INTERPRETERS = ("classic", "fast")
+REFERENCE = ROOT / "tests/fuzz/reference"
+# The fuzzers, each with its FUZZ_PROGRAM of CMakeLists.txt
+PROGRAMS = {"fast": "loader-fast", "classic": "loader-classic", "run": "run"}
 MAGIC = b"\0asm"
 
 # The suites of what c/crate.txt turns on, and of the legacy exceptions
@@ -48,6 +56,10 @@ SMITH_CONFIG = """{
 }
 """
 
+# The inputs of run, whose modules have about 20 functions
+CHOICES = 1000
+CHOICES_SIZE = 3000
+
 # Seconds for one input, and megabytes for the process of the fuzzer, which grows
 # with the corpus
 INPUT_SECONDS = 10
@@ -55,6 +67,7 @@ PROCESS_MEGABYTES = 4096
 # Seconds to make each finding small
 SMALL_SECONDS = 10
 
+NO_SETTINGS: Mapping[str, str] = {}
 SANITIZERS = {
     "ASAN_OPTIONS": "allocator_may_return_null=1:detect_stack_use_after_return=1",
     "UBSAN_OPTIONS": "print_stacktrace=1",
@@ -84,25 +97,25 @@ class Finding:
     place: str
 
 
-def build(interpreter: str, jobs: int) -> Path:
-    directory = OUT / interpreter / "build"
+def build(fuzzer: str, jobs: int) -> Path:
+    directory = OUT / fuzzer / "build"
     directory.mkdir(parents=True, exist_ok=True)
     log = directory / "build.log"
     log.unlink(missing_ok=True)
-    classic = "ON" if interpreter == "classic" else "OFF"
     compiler = os.environ.get("FUZZ_CC")
     if not compiler:
         raise SystemExit("no FUZZ_CC: run it in the shell .#fuzz")
     target = OUT / "reference"
-    manifest = str(ROOT / "tests/fuzz/reference/Cargo.toml")
     reference = ["cargo", "build", "--locked", "--release", "--target-dir"]
-    spec.execute([*reference, str(target), "--manifest-path", manifest], ROOT, log)
+    reference += [str(target), "--manifest-path", str(REFERENCE / "Cargo.toml")]
+    spec.execute(reference, ROOT, log)
     configure = ["cmake", "-S", str(ROOT / "tests/fuzz"), "-B", str(directory)]
     configure += [f"-DFUZZ_REFERENCE={target / 'release/libreference.a'}"]
-    configure += [f"-DCMAKE_C_COMPILER={compiler}", f"-DFUZZ_CLASSIC={classic}"]
+    configure += [f"-DCMAKE_C_COMPILER={compiler}"]
+    configure += [f"-DFUZZ_PROGRAM={PROGRAMS[fuzzer]}"]
     spec.execute(configure, ROOT, log)
     spec.execute(["cmake", "--build", str(directory), "-j", str(jobs)], ROOT, log)
-    return directory / "fuzz_loader"
+    return directory / "fuzz"
 
 
 def modules_of_text(path: Path, directory: Path) -> str | None:
@@ -145,8 +158,18 @@ def module_of_smith(number: int, directory: Path) -> str | None:
     return None if done.returncode == 0 else f"smith {number}: {done.stderr.decode()}"
 
 
+def make_choices() -> Path:
+    """The inputs to start from of run."""
+    seeds = OUT / "run/seeds"
+    seeds.mkdir(parents=True, exist_ok=True)
+    for number in range(CHOICES):
+        data = random.Random(number).randbytes(CHOICES_SIZE)
+        (seeds / str(number)).write_bytes(data)
+    return seeds
+
+
 def make_seeds(jobs: int) -> Path:
-    """The inputs to start from. Those that are there already are kept."""
+    """The inputs to start from of the loader. Those that are there are kept."""
     seeds = OUT / "seeds"
     if (OUT / "seeds.done").exists():
         return seeds
@@ -208,14 +231,19 @@ def finding_of(log: str) -> Finding | None:
     return Finding(what, places[0] if places else "no place in c/")
 
 
-def run_fuzzer(
-    fuzzer: Path, arguments: list[str], output: BinaryIO, cwd: Path = ROOT
+def run_program(
+    program: Path,
+    arguments: list[str],
+    output: BinaryIO,
+    settings: Mapping[str, str] = NO_SETTINGS,
+    cwd: Path = ROOT,
 ) -> int:
-    """Runs it with the limits of each input. Returns its status."""
+    """Runs it with the limits of each input. Returns its status. The settings are
+    the variables that fuzz_run.c reads."""
     limits = [f"-timeout={INPUT_SECONDS}", f"-rss_limit_mb={PROCESS_MEGABYTES}"]
     return subprocess.run(
-        [str(fuzzer), *limits, *arguments],
-        env={**os.environ, **SANITIZERS},
+        [str(program), *limits, *arguments],
+        env={**os.environ, **SANITIZERS, **settings},
         stdout=output,
         stderr=output,
         cwd=cwd,
@@ -223,10 +251,12 @@ def run_fuzzer(
     ).returncode
 
 
-def run_input(fuzzer: Path, path: Path) -> tuple[Finding | None, str]:
+def run_input(
+    program: Path, path: Path, settings: Mapping[str, str] = NO_SETTINGS
+) -> tuple[Finding | None, str]:
     """What an input does in a process of its own, and its log."""
     with tempfile.TemporaryFile() as output:
-        status = run_fuzzer(fuzzer, [str(path)], output)
+        status = run_program(program, [str(path)], output, settings)
         output.seek(0)
         log = output.read().decode(errors="replace")
     if status == 0:
@@ -234,38 +264,78 @@ def run_input(fuzzer: Path, path: Path) -> tuple[Finding | None, str]:
     return finding_of(log) or Finding("an unknown failure", ""), log
 
 
-def make_small(fuzzer: Path, path: Path, finding: Finding, directory: Path) -> Path:
+def make_small(program: Path, path: Path, finding: Finding, directory: Path) -> Path:
     """A smaller input with the same finding, or the same input."""
     small = directory / "small"
     arguments = ["-minimize_crash=1", f"-max_total_time={SMALL_SECONDS}"]
     arguments += [f"-exact_artifact_path={small}", str(path)]
     with (directory / "small.log").open("wb") as output:
-        run_fuzzer(fuzzer, arguments, output)
+        run_program(program, arguments, output)
     # It keeps any failure, which can be another finding
-    if small.exists() and run_input(fuzzer, small)[0] == finding:
+    if small.exists() and run_input(program, small)[0] == finding:
         return small
     return path
 
 
 def write_finding(
-    fuzzer: Path, finding: Finding, inputs: list[Path], directory: Path
+    fuzzer: str, program: Path, finding: Finding, inputs: list[Path], directory: Path
 ) -> None:
     directory.mkdir(parents=True)
     smallest = min(inputs, key=lambda path: path.stat().st_size)
-    data = make_small(fuzzer, smallest, finding, directory).read_bytes()
+    data = make_small(program, smallest, finding, directory).read_bytes()
     (directory / "input").write_bytes(data)
     # wasm-tools reads this one
-    (directory / "module.wasm").write_bytes(data[1:])
-    (directory / "log").write_text(run_input(fuzzer, directory / "input")[1])
+    module = directory / "module.wasm"
+    if fuzzer != "run":
+        module.write_bytes(data[1:])
+    settings = {"FUZZ_MODULE_PATH": str(module)}
+    (directory / "log").write_text(run_input(program, directory / "input", settings)[1])
 
 
-def fuzz(interpreter: str, seconds: int, jobs: int, seeds: Path) -> int:
+def corpus_of(fuzzer: str) -> Path:
+    """Where the inputs that reached something new are kept."""
+    if fuzzer != "run":
+        return OUT / fuzzer / "corpus"
+    # With another generator the same choices make another module
+    generator = hashlib.sha256()
+    for name in ("Cargo.lock", "src/generate.rs"):
+        generator.update((REFERENCE / name).read_bytes())
+    return OUT / fuzzer / f"corpus-{generator.hexdigest()[:8]}"
+
+
+def print_counts(program: Path, corpus: Path, jobs: int, directory: Path) -> None:
+    """Says what the modules that were kept do, to see if they are of use."""
+    paths = [str(path) for path in sorted(corpus.iterdir())]
+    totals: Counter[str] = Counter()
+
+    def count(number: int) -> str:
+        log = directory / f"counts-{number}.log"
+        with log.open("wb") as output:
+            run_program(
+                program, paths[number::jobs], output, {"FUZZ_PRINTS_COUNTS": "1"}
+            )
+        return log.read_text(errors="replace")
+
+    with concurrent.futures.ThreadPoolExecutor(jobs) as pool:
+        for log in pool.map(count, range(min(jobs, len(paths)))):
+            line = re.search(r"^counts: (.*)", log, re.MULTILINE)
+            if not line:
+                raise SystemExit(f"a kept input fails, see {directory}")
+            for number, what in re.findall(r"(\d+) ([^,]+)", line[1]):
+                totals[what] += int(number)
+    print(
+        "run: of what was kept,",
+        ", ".join(f"{number} {what}" for what, number in totals.items()),
+    )
+
+
+def fuzz(fuzzer: str, seconds: int, jobs: int) -> int:
     """Returns how many different findings there are."""
-    fuzzer = build(interpreter, jobs)
-    out = OUT / interpreter
-    corpus = out / "corpus"
+    program = build(fuzzer, jobs)
+    seeds = make_choices() if fuzzer == "run" else make_seeds(jobs)
+    corpus = corpus_of(fuzzer)
     corpus.mkdir(exist_ok=True)
-    findings = out / "findings" / time.strftime("%Y%m%d-%H%M%S")
+    findings = OUT / fuzzer / "findings" / time.strftime("%Y%m%d-%H%M%S")
     inputs = findings / "inputs"
     inputs.mkdir(parents=True)
     # libFuzzer cuts the longer ones
@@ -273,66 +343,79 @@ def fuzz(interpreter: str, seconds: int, jobs: int, seeds: Path) -> int:
     arguments = [f"-fork={jobs}", f"-max_total_time={seconds}"]
     arguments += ["-ignore_crashes=1", "-ignore_ooms=1", "-ignore_timeouts=1"]
     arguments += [f"-max_len={longest}", f"-artifact_prefix={inputs}/"]
+    if fuzzer == "run":
+        # Short inputs make empty functions, and libFuzzer would begin with them
+        arguments += ["-len_control=0"]
     log = findings / "fuzz.log"
     with log.open("wb") as output:
-        run_fuzzer(fuzzer, [*arguments, str(corpus), str(seeds)], output, findings)
+        run_program(
+            program, [*arguments, str(corpus), str(seeds)], output, cwd=findings
+        )
     progress = re.findall(
         r"^#\d+: cov: .*", log.read_text(errors="replace"), re.MULTILINE
     )
     if not progress:
         raise SystemExit(f"the fuzzer did not run, see {log}")
-    print(f"{interpreter}: {progress[-1]}", flush=True)
+    print(f"{fuzzer}: {progress[-1]}", flush=True)
+    if fuzzer == "run":
+        print_counts(program, corpus, jobs, findings)
 
     groups: dict[Finding, list[Path]] = {}
     paths = sorted(inputs.iterdir())
     alone = 0
     with concurrent.futures.ThreadPoolExecutor(jobs) as pool:
         for path, (finding, _) in zip(
-            paths, pool.map(lambda path: run_input(fuzzer, path), paths)
+            paths, pool.map(lambda path: run_input(program, path), paths)
         ):
             if finding:
                 groups.setdefault(finding, []).append(path)
             else:
                 alone += 1
         written = [
-            pool.submit(write_finding, fuzzer, *group, findings / str(number))
+            pool.submit(write_finding, fuzzer, program, *group, findings / str(number))
             for number, group in enumerate(groups.items(), 1)
         ]
         for future in written:
             future.result()
     if alone:
-        print(f"{interpreter}: {alone} inputs that fail only after others, in {inputs}")
+        print(f"{fuzzer}: {alone} inputs that fail only after others, in {inputs}")
     for number, (finding, of_it) in enumerate(groups.items(), 1):
         print(f"{number:4} {finding.kind} | {finding.place} ({len(of_it)} inputs)")
-    print(f"{interpreter}: {len(groups)} findings, in {findings}", flush=True)
+    print(f"{fuzzer}: {len(groups)} findings, in {findings}", flush=True)
     return len(groups) + alone
+
+
+def run_case(fuzzer: str, case: Path, jobs: int) -> bool:
+    """Runs a module, or an input. Returns whether there is no finding."""
+    program = build(fuzzer, jobs)
+    data = case.read_bytes()
+    settings = {}
+    if data.startswith(MAGIC):
+        if fuzzer == "run":
+            settings["FUZZ_TAKES_MODULES"] = "1"
+        else:
+            data = b"\0" + data
+    path = OUT / fuzzer / "case"
+    path.write_bytes(data)
+    finding, log = run_input(program, path, settings)
+    print(log if finding else f"{fuzzer}: no finding")
+    return finding is None
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
-    parser.add_argument("interpreters", nargs="*", choices=INTERPRETERS)
-    parser.add_argument("--seconds", type=int, default=60, help="of each interpreter")
+    parser.add_argument("fuzzers", nargs="+", choices=PROGRAMS)
+    parser.add_argument("--seconds", type=int, default=60, help="of each fuzzer")
     parser.add_argument("-j", "--jobs", type=int, default=os.cpu_count() or 1)
     parser.add_argument("--case", type=Path, help="run only this file")
     args = parser.parse_args()
-    interpreters = args.interpreters or INTERPRETERS
 
     if args.case:
-        data = args.case.read_bytes()
-        passed = True
-        for interpreter in interpreters:
-            fuzzer = build(interpreter, args.jobs)
-            path = OUT / interpreter / "case"
-            path.write_bytes(b"\0" + data if data.startswith(MAGIC) else data)
-            finding, log = run_input(fuzzer, path)
-            print(log if finding else f"{interpreter}: no finding")
-            passed &= finding is None
-        return 0 if passed else 1
-
-    seeds = make_seeds(args.jobs)
-    found = [fuzz(name, args.seconds, args.jobs, seeds) for name in interpreters]
+        passed = [run_case(name, args.case, args.jobs) for name in args.fuzzers]
+        return 0 if all(passed) else 1
+    found = [fuzz(name, args.seconds, args.jobs) for name in args.fuzzers]
     return 1 if any(found) else 0
 
 

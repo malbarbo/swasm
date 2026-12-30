@@ -1,5 +1,7 @@
-//! What wasmparser says of a module, for `fuzz_loader.c`, which declares the same
-//! types.
+//! What the fuzzers in C ask of Rust: what wasmparser says of a module, for
+//! `fuzz_loader.c`, and a module to run, for `fuzz_run.c`. They declare the same types.
+
+mod generate;
 
 use std::ffi::c_char;
 
@@ -222,4 +224,39 @@ pub unsafe extern "C" fn reference_answer(module: *const u8, size: usize, classi
         causes,
         message,
     }
+}
+
+/// Writes at `module` the one that the choices of the generator make, and returns its
+/// size. It is 0 if they make none, or one of over `capacity` bytes.
+///
+/// # Safety
+///
+/// `choices` points to `size` bytes, and `module` to `capacity` ones that nothing else
+/// uses during the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn generate_module(
+    choices: *const u8,
+    size: usize,
+    module: *mut u8,
+    capacity: usize,
+) -> usize {
+    // libFuzzer may give a null pointer for no bytes.
+    if size == 0 {
+        return 0;
+    }
+    // SAFETY: the caller gives the bytes of both.
+    let (choices, module) = unsafe {
+        (
+            std::slice::from_raw_parts(choices, size),
+            std::slice::from_raw_parts_mut(module, capacity),
+        )
+    };
+    let Some(bytes) = generate::generate(choices) else {
+        return 0;
+    };
+    let Some(to) = module.get_mut(..bytes.len()) else {
+        return 0;
+    };
+    to.copy_from_slice(&bytes);
+    bytes.len()
 }
