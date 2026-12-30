@@ -1263,7 +1263,7 @@ is_same_name(os_file_handle dir1, const char *path1, os_file_handle dir2,
 
 /* The whole name of the file of `handle`, or NULL. BH_FREE frees it. */
 static WCHAR *
-get_whole_name(HANDLE handle, DWORD *count)
+get_whole_name(HANDLE handle)
 {
     const DWORD how = FILE_NAME_NORMALIZED | VOLUME_NAME_NT;
     DWORD size = GetFinalPathNameByHandleW(handle, NULL, 0, how);
@@ -1271,9 +1271,9 @@ get_whole_name(HANDLE handle, DWORD *count)
 
     if (name == NULL)
         return NULL;
-    *count = GetFinalPathNameByHandleW(handle, name, size, how);
+    DWORD count = GetFinalPathNameByHandleW(handle, name, size, how);
     /* it is longer now if a directory above it has a new name */
-    if (*count == 0 || *count >= size) {
+    if (count == 0 || count >= size) {
         BH_FREE(name);
         return NULL;
     }
@@ -1284,14 +1284,15 @@ get_whole_name(HANDLE handle, DWORD *count)
 static bool
 is_inside(HANDLE inner, HANDLE outer)
 {
-    DWORD inner_count = 0, outer_count = 0;
-    WCHAR *inner_name = get_whole_name(inner, &inner_count);
-    WCHAR *outer_name = get_whole_name(outer, &outer_count);
-    bool is =
-        inner_name != NULL && outer_name != NULL && inner_count >= outer_count
-        && wcsncmp(inner_name, outer_name, outer_count) == 0
-        && (inner_count == outer_count || inner_name[outer_count] == L'\\');
+    WCHAR *inner_name = get_whole_name(inner);
+    WCHAR *outer_name = get_whole_name(outer);
+    bool is = false;
 
+    if (inner_name != NULL && outer_name != NULL) {
+        size_t count = wcslen(outer_name);
+        is = wcsncmp(inner_name, outer_name, count) == 0
+             && (inner_name[count] == 0 || inner_name[count] == L'\\');
+    }
     if (inner_name != NULL)
         BH_FREE(inner_name);
     if (outer_name != NULL)
@@ -1361,7 +1362,7 @@ os_renameat(os_file_handle old_handle, const char *old_path,
 {
     HANDLE opened, replaced = NULL;
     NTSTATUS status = 0;
-    __wasi_filetype_t kind = __WASI_FILETYPE_UNKNOWN;
+    __wasi_filetype_t kind;
     bool is_same;
     __wasi_errno_t error;
 
@@ -1374,6 +1375,11 @@ os_renameat(os_file_handle old_handle, const char *old_path,
     if (error == __WASI_ESUCCESS && kind != __WASI_FILETYPE_DIRECTORY
         && has_slash(new_path))
         error = __WASI_ENOTDIR;
+    /* Before what is there, as on Linux. The system would say that the
+       directory is in use or that it denies access. */
+    if (error == __WASI_ESUCCESS && kind == __WASI_FILETYPE_DIRECTORY
+        && is_inside(new_handle->handle, opened))
+        error = __WASI_EINVAL;
     if (error == __WASI_ESUCCESS)
         error = check_replaced(opened, kind, new_handle, new_path, &replaced,
                                &is_same);
@@ -1389,11 +1395,6 @@ os_renameat(os_file_handle old_handle, const char *old_path,
     if (NT_FAILED(status) && is_missing(status))
         error = rename_older(opened, new_handle, new_path, replaced);
 done:
-    /* A directory that goes into itself has this error on Linux whatever is
-       there. The system says that it is in use or that it denies access. */
-    if (error != __WASI_ESUCCESS && kind == __WASI_FILETYPE_DIRECTORY
-        && is_inside(new_handle->handle, opened))
-        error = __WASI_EINVAL;
     if (replaced != NULL)
         CloseHandle(replaced);
     CloseHandle(opened);
