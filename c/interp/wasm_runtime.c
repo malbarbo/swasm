@@ -2368,7 +2368,6 @@ globals_instantiate(WASMModule *module, WASMModuleInstance *module_inst,
     /* instantiate globals from global section */
     for (i = 0; i < module->global_count; i++) {
         InitializerExpression *init_expr = &(module->globals[i].init_expr);
-        uint8 flag = init_expr->init_expr_type;
 
         global->type = module->globals[i].type.val_type;
         global->is_mutable = module->globals[i].type.is_mutable;
@@ -2378,54 +2377,20 @@ globals_instantiate(WASMModule *module, WASMModuleInstance *module_inst,
         global->ref_type = module->globals[i].ref_type;
 #endif
 
-        switch (flag) {
-            case INIT_EXPR_TYPE_I32_CONST:
-            case INIT_EXPR_TYPE_I64_CONST:
-            case INIT_EXPR_TYPE_GET_GLOBAL:
-#if WASM_ENABLE_EXTENDED_CONST_EXPR != 0
-            case INIT_EXPR_TYPE_I32_ADD:
-            case INIT_EXPR_TYPE_I32_SUB:
-            case INIT_EXPR_TYPE_I32_MUL:
-            case INIT_EXPR_TYPE_I64_ADD:
-            case INIT_EXPR_TYPE_I64_SUB:
-            case INIT_EXPR_TYPE_I64_MUL:
+#if WASM_ENABLE_GC == 0
+        /* Without GC, a reference is an index */
+        if (init_expr->init_expr_type == INIT_EXPR_TYPE_FUNCREF_CONST) {
+            global->initial_value.ref_index =
+                wasm_get_func_ref(module_inst, init_expr->u.unary.v.ref_index);
+        }
+        else
 #endif
-            {
-                if (!eval_const_expr(module, module_inst, globals, init_expr,
-                                     &global->initial_value, error_buf,
-                                     error_buf_size)) {
-                    goto fail;
-                }
-                break;
+        {
+            if (!eval_const_expr(module, module_inst, globals, init_expr,
+                                 &global->initial_value, error_buf,
+                                 error_buf_size)) {
+                goto fail;
             }
-#if WASM_ENABLE_GC != 0
-            case INIT_EXPR_TYPE_STRUCT_NEW:
-            case INIT_EXPR_TYPE_STRUCT_NEW_DEFAULT:
-            case INIT_EXPR_TYPE_ARRAY_NEW:
-            case INIT_EXPR_TYPE_ARRAY_NEW_DEFAULT:
-            case INIT_EXPR_TYPE_ARRAY_NEW_FIXED:
-            case INIT_EXPR_TYPE_I31_NEW:
-            case INIT_EXPR_TYPE_I31_NEW_EXPR:
-            case INIT_EXPR_TYPE_ANY_CONVERT_EXTERN:
-            case INIT_EXPR_TYPE_EXTERN_CONVERT_ANY:
-            case INIT_EXPR_TYPE_FUNCREF_CONST:
-            {
-                if (!eval_const_expr(module, module_inst, globals, init_expr,
-                                     &global->initial_value, error_buf,
-                                     error_buf_size)) {
-                    goto fail;
-                }
-                break;
-            }
-#else
-            case INIT_EXPR_TYPE_FUNCREF_CONST:
-                global->initial_value.ref_index = wasm_get_func_ref(
-                    module_inst, init_expr->u.unary.v.ref_index);
-                break;
-#endif /* end of WASM_ENABLE_GC != 0 */
-            default:
-                global->initial_value = init_expr->u.unary.v;
-                break;
         }
 
         global++;
