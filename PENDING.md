@@ -21,10 +21,6 @@ closes an item deletes its line; the commit that opens an item adds it.
 - **The crate has no SIMD and no multi-memory**: SIMD needs SIMDe in the crate, and
   `c/crate.txt` turns them on. jwonder uses more than one memory.
 
-- **More than 1,024 buffers in one call give `EINVAL` on Linux**: `fd_read`, `fd_write`,
-  `fd_pread` and `fd_pwrite` give the system the whole list, and its limit is `IOV_MAX`.
-  `fitting_buffers` could cut the list there, and the first two use it already.
-
 ## Speed
 
 - **The latency of a call in the fast interpreter**: it loads the hot memory

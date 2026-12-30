@@ -268,26 +268,73 @@ fn a_call_with_no_buffer_checks_its_other_arguments() {
     assert_eq!(guest.read_at(0, &[], 0), Err(ESPIPE));
 }
 
+/// A system has a limit of buffers in a call, which is 1,024 on Linux and macOS.
+#[test]
+fn a_call_can_have_any_number_of_buffers() {
+    let (dir, mut guest) = guest();
+    let fd = guest.open("a", CREATE, 0).unwrap();
+    let some = 1024..=1025;
+    let digits: Vec<String> = (0..1025).map(|i| (i % 10).to_string()).collect();
+    let digits: Vec<&str> = digits.iter().map(String::as_str).collect();
+    let all = digits.concat();
+    assert!(some.contains(&guest.write(fd, &digits).unwrap()));
+    assert!(some.contains(&guest.write_at(fd, &digits, 0).unwrap()));
+    let written = fs::read_to_string(dir.path().join("a")).unwrap();
+    assert!(some.contains(&(written.len() as u32)) && all.starts_with(&written));
+
+    assert_eq!(guest.seek(fd, 0, START), Ok(0));
+    let read = guest.read(fd, &[1; 1025]).unwrap();
+    assert!(read.len() >= 1024 && written.starts_with(&read));
+    let read = guest.read_at(fd, &[1; 1025], 0).unwrap();
+    assert!(read.len() >= 1024 && written.starts_with(&read));
+}
+
+/// No bytes would say that the file ended.
+#[test]
+fn the_empty_buffers_at_the_start_do_not_end_a_read() {
+    let (_dir, mut guest) = guest();
+    let fd = guest.open("a", CREATE, 0).unwrap();
+    let mut texts = [""; 1025];
+    texts[1024] = "ab";
+    assert_eq!(guest.write(fd, &texts), Ok(2));
+    assert_eq!(guest.write_at(fd, &texts, 1), Ok(2));
+    assert_eq!(guest.seek(fd, 0, START), Ok(0));
+    let sizes = texts.map(str::len);
+    assert_eq!(guest.read(fd, &sizes), Ok("aa".to_string()));
+    assert_eq!(guest.read_at(fd, &sizes, 1), Ok("ab".to_string()));
+}
+
 #[test]
 fn a_buffer_can_have_more_than_two_gib() {
     let dir = Temporary::new();
     let path = dir.path().join("in");
     fs::write(&path, "abc").unwrap();
     let mut session = with(with_wasi(|wasi| wasi.stdin = File::open(&path).unwrap()));
-    // The second list has a small buffer, and with the next more than 2 GiB.
+    // The second list has a small buffer, and with the next more than 2 GiB. The
+    // third has an empty one before that of 2 GiB.
     let wat = r#"(module (import "wasi_snapshot_preview1" "fd_read"
             (func $read (param i32 i32 i32 i32) (result i32)))
         (import "wasi_snapshot_preview1" "fd_pread"
             (func $pread (param i32 i32 i32 i64 i32) (result i32)))
+        (import "wasi_snapshot_preview1" "fd_seek"
+            (func $fd_seek (param i32 i64 i32 i32) (result i32)))
         (memory (export "memory") 0x8002)
         (data (i32.const 0) "\00\00\01\00\00\00\00\80")
         (data (i32.const 8) "\00\00\01\00\01\00\00\00\00\00\01\00\ff\ff\ff\7f")
+        (data (i32.const 40) "\00\00\01\00\00\00\00\00\00\00\01\00\00\00\00\80")
         (func $got (param $error i32) (param $size i32)
             (if (local.get $error) (then unreachable))
             (if (i32.ne (i32.load (i32.const 32)) (local.get $size)) (then unreachable)))
+        (func $seek (if (call $fd_seek (i32.const 0) (i64.const 0) (i32.const 0) (i32.const 32))
+            (then unreachable)))
         (func (export "run")
             (call $got (call $pread (i32.const 0) (i32.const 0) (i32.const 1) (i64.const 1)
                 (i32.const 32)) (i32.const 2))
+            (call $got (call $pread (i32.const 0) (i32.const 40) (i32.const 2) (i64.const 1)
+                (i32.const 32)) (i32.const 2))
+            (call $got (call $read (i32.const 0) (i32.const 40) (i32.const 2) (i32.const 32))
+                (i32.const 3))
+            (call $seek)
             (call $got (call $read (i32.const 0) (i32.const 0) (i32.const 1) (i32.const 32))
                 (i32.const 3))
             (call $got (call $read (i32.const 0) (i32.const 8) (i32.const 2) (i32.const 32))

@@ -42,14 +42,20 @@ full_sync(int fd)
 #define IO_SIZE(size) ((size) < IO_SIZE_MAX ? (size) : IO_SIZE_MAX)
 
 /* The buffers that one call can take, and their count in `*iovcnt`. When not
-   even the first fits, it is `*cut`, with a part of that one. */
+   even the first fits, it is `*cut`, with a part of that one. The empty ones at
+   the start go, as a call with only them would say that the file ended. */
 static const struct iovec *
 fitting_buffers(const struct iovec *iov, int *iovcnt, struct iovec *cut)
 {
     size_t total = 0;
     int count = 0;
 
-    while (count < *iovcnt && iov[count].iov_len <= IO_SIZE_MAX - total)
+    while (*iovcnt > 1 && iov->iov_len == 0) {
+        iov++;
+        --*iovcnt;
+    }
+    while (count < *iovcnt && count < IOV_MAX
+           && iov[count].iov_len <= IO_SIZE_MAX - total)
         total += iov[count++].iov_len;
     if (count == 0 && *iovcnt > 0) {
         *cut =
@@ -513,8 +519,10 @@ os_preadv(os_file_handle handle, const struct __wasi_iovec_t *iov, int iovcnt,
           __wasi_filesize_t offset, size_t *nread)
 {
 #ifndef __APPLE__
-    ssize_t len =
-        preadv(handle, (const struct iovec *)iov, (int)iovcnt, (off_t)offset);
+    struct iovec cut;
+    const struct iovec *fitting =
+        fitting_buffers((const struct iovec *)iov, &iovcnt, &cut);
+    ssize_t len = preadv(handle, fitting, iovcnt, (off_t)offset);
     if (len < 0)
         return convert_errno(errno);
 
@@ -551,8 +559,10 @@ os_pwritev(os_file_handle handle, const struct __wasi_ciovec_t *iov, int iovcnt,
            __wasi_filesize_t offset, size_t *nwritten)
 {
 #ifndef __APPLE__
-    ssize_t len =
-        pwritev(handle, (const struct iovec *)iov, (int)iovcnt, (off_t)offset);
+    struct iovec cut;
+    const struct iovec *fitting =
+        fitting_buffers((const struct iovec *)iov, &iovcnt, &cut);
+    ssize_t len = pwritev(handle, fitting, iovcnt, (off_t)offset);
     if (len < 0)
         return convert_errno(errno);
 
