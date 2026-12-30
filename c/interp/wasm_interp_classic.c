@@ -1466,9 +1466,15 @@ call_tail_callee(WASMModuleInstance *module_inst, WASMExecEnv *exec_env,
         }                                                             \
         WASM_SUSPEND_FLAGS_UNLOCK(exec_env->wait_lock);               \
     } while (0)
+#elif WASM_ENABLE_STOP != 0
+#define CHECK_SUSPEND_FLAGS()                   \
+    do {                                        \
+        if (wasm_exec_env_is_stopped(exec_env)) \
+            return;                             \
+    } while (0)
 #else
 #define CHECK_SUSPEND_FLAGS() (void)0
-#endif /* WASM_ENABLE_THREAD_MGR */
+#endif /* WASM_ENABLE_STOP */
 
 #if WASM_ENABLE_LABELS_AS_VALUES != 0
 
@@ -2152,9 +2158,7 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
 
             HANDLE_OP(WASM_OP_BR)
             {
-#if WASM_ENABLE_THREAD_MGR != 0
                 CHECK_SUSPEND_FLAGS();
-#endif
                 read_leb_uint32(frame_ip, frame_ip_end, depth);
             label_pop_csp_n:
                 POP_CSP_N(depth);
@@ -2174,9 +2178,7 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
 
             HANDLE_OP(WASM_OP_BR_IF)
             {
-#if WASM_ENABLE_THREAD_MGR != 0
                 CHECK_SUSPEND_FLAGS();
-#endif
                 read_leb_uint32(frame_ip, frame_ip_end, depth);
                 cond = (uint32)POP_I32();
                 if (cond)
@@ -2186,9 +2188,7 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
 
             HANDLE_OP(WASM_OP_BR_TABLE)
             {
-#if WASM_ENABLE_THREAD_MGR != 0
                 CHECK_SUSPEND_FLAGS();
-#endif
                 read_leb_uint32(frame_ip, frame_ip_end, count);
                 lidx = POP_I32();
                 if (lidx > count)
@@ -2203,9 +2203,7 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
                     bh_list_first_elem(module->module->br_table_cache_list);
                 BrTableCache *node_next;
 
-#if WASM_ENABLE_THREAD_MGR != 0
                 CHECK_SUSPEND_FLAGS();
-#endif
                 lidx = POP_I32();
 
                 while (node_cache) {
@@ -2233,9 +2231,7 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
 
             HANDLE_OP(WASM_OP_CALL)
             {
-#if WASM_ENABLE_THREAD_MGR != 0
                 CHECK_SUSPEND_FLAGS();
-#endif
                 read_leb_uint32(frame_ip, frame_ip_end, fidx);
 #if WASM_ENABLE_MULTI_MODULE != 0
                 if (fidx >= module->e->function_count) {
@@ -2251,9 +2247,7 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
 #if WASM_ENABLE_TAIL_CALL != 0
             HANDLE_OP(WASM_OP_RETURN_CALL)
             {
-#if WASM_ENABLE_THREAD_MGR != 0
                 CHECK_SUSPEND_FLAGS();
-#endif
                 read_leb_uint32(frame_ip, frame_ip_end, fidx);
 #if WASM_ENABLE_MULTI_MODULE != 0
                 if (fidx >= module->e->function_count) {
@@ -2279,9 +2273,7 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
 #if WASM_ENABLE_TAIL_CALL != 0
                 opcode = *(frame_ip - 1);
 #endif
-#if WASM_ENABLE_THREAD_MGR != 0
                 CHECK_SUSPEND_FLAGS();
-#endif
 
                 /**
                  * type check. compiler will make sure all like
@@ -2576,9 +2568,7 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
 
             HANDLE_OP(WASM_OP_CALL_REF)
             {
-#if WASM_ENABLE_THREAD_MGR != 0
                 CHECK_SUSPEND_FLAGS();
-#endif
                 read_leb_uint32(frame_ip, frame_ip_end, type_index);
                 func_obj = POP_REF();
                 if (!func_obj) {
@@ -2594,9 +2584,7 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
 
             HANDLE_OP(WASM_OP_RETURN_CALL_REF)
             {
-#if WASM_ENABLE_THREAD_MGR != 0
                 CHECK_SUSPEND_FLAGS();
-#endif
                 read_leb_uint32(frame_ip, frame_ip_end, type_index);
                 func_obj = POP_REF();
                 if (!func_obj) {
@@ -2633,9 +2621,7 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
 
             HANDLE_OP(WASM_OP_BR_ON_NULL)
             {
-#if WASM_ENABLE_THREAD_MGR != 0
                 CHECK_SUSPEND_FLAGS();
-#endif
                 read_leb_uint32(frame_ip, frame_ip_end, depth);
                 gc_obj = GET_REF_FROM_ADDR(frame_sp - REF_CELL_NUM);
                 if (gc_obj == NULL_REF) {
@@ -2647,9 +2633,7 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
 
             HANDLE_OP(WASM_OP_BR_ON_NON_NULL)
             {
-#if WASM_ENABLE_THREAD_MGR != 0
                 CHECK_SUSPEND_FLAGS();
-#endif
                 read_leb_uint32(frame_ip, frame_ip_end, depth);
                 gc_obj = GET_REF_FROM_ADDR(frame_sp - REF_CELL_NUM);
                 if (gc_obj != NULL_REF) {
@@ -3284,9 +3268,7 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
                         int32 heap_type, heap_type_dst;
                         uint8 castflags;
 
-#if WASM_ENABLE_THREAD_MGR != 0
                         CHECK_SUSPEND_FLAGS();
-#endif
                         castflags = *frame_ip++;
                         read_leb_uint32(frame_ip, frame_ip_end, depth);
                         read_leb_int32(frame_ip, frame_ip_end, heap_type);
@@ -6173,9 +6155,7 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
                         if (ret == (uint32)-1)
                             goto got_exception;
 
-#if WASM_ENABLE_THREAD_MGR != 0
                         CHECK_SUSPEND_FLAGS();
-#endif
 
                         PUSH_I32(ret);
                         break;
@@ -6197,9 +6177,7 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
                         if (ret == (uint32)-1)
                             goto got_exception;
 
-#if WASM_ENABLE_THREAD_MGR != 0
                         CHECK_SUSPEND_FLAGS();
-#endif
 
                         PUSH_I32(ret);
                         break;
@@ -6730,9 +6708,7 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
 
             wasm_exec_env_set_cur_frame(exec_env, frame);
         }
-#if WASM_ENABLE_THREAD_MGR != 0
         CHECK_SUSPEND_FLAGS();
-#endif
         HANDLE_OP_END();
     }
 
@@ -6890,6 +6866,12 @@ wasm_interp_call_wasm(WASMModuleInstance *module_inst, WASMExecEnv *exec_env,
 #endif
 
 output:
+#if WASM_ENABLE_STOP != 0 && WASM_ENABLE_THREAD_MGR == 0
+    /* The code that a stop ended left no result */
+    if (wasm_exec_env_is_stopped(exec_env)
+        && !wasm_copy_exception(module_inst, NULL))
+        wasm_set_exception(module_inst, "stopped");
+#endif
     /* Output the return value to the caller */
     if (!wasm_copy_exception(module_inst, NULL)) {
         if (alloc_frame) {

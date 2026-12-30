@@ -340,3 +340,12 @@ wasm_exec_env_pop_jmpbuf(WASMExecEnv *exec_env)
     return NULL;
 }
 #endif
+
+#if WASM_ENABLE_STOP != 0 && WASM_ENABLE_THREAD_MGR == 0
+void
+wasm_exec_env_stop(WASMExecEnv *exec_env)
+{
+    WASM_SUSPEND_FLAGS_FETCH_OR(exec_env->suspend_flags,
+                                WASM_SUSPEND_FLAG_TERMINATE);
+}
+#endif

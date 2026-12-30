@@ -11,6 +11,7 @@
 #include <thread>
 
 #include "wasi_test_fixture.h"
+#include "wasm_exec_env.h"
 
 static const uint64_t MILLISECOND = 1000000;
 /* A timeout that only a test that fails waits for */
@@ -205,6 +206,33 @@ TEST_F(WasiPollTest, ATerminatedInstanceDoesNotWait)
         EXPECT_NE(std::string::npos, trap.find("terminated by user")) << trap;
 
         /* the instance stays terminated */
+        unload();
+        InstanceOptions options;
+        options.stdio[0] = pipe_fds[0];
+        options.stdio[1] = pipe_fds[1];
+        ASSERT_NO_FATAL_FAILURE(start(options));
+    }
+}
+#elif WASM_ENABLE_STOP != 0
+TEST_F(WasiPollTest, AStoppedCallWaitsForLessThanItAsked)
+{
+    for (bool descriptor : { false, true }) {
+        put(DATA, clock(1, LONG));
+        put(DATA + (uint32_t)sizeof(__wasi_subscription_t),
+            ready(2, __WASI_EVENTTYPE_FD_READ, 0));
+        uint64_t before = host_clock(CLOCK_MONOTONIC);
+        wasm_exec_env_t stopped = exec_env;
+        std::thread other([stopped] {
+            usleep(50000);
+            wasm_exec_env_stop(stopped);
+        });
+        EXPECT_EQ(TRAPPED,
+                  call("poll_oneoff", DATA, EVENTS, descriptor ? 2u : 1u, OUT));
+        EXPECT_GT(before + LONG, host_clock(CLOCK_MONOTONIC));
+        other.join();
+        EXPECT_NE(std::string::npos, trap.find("stopped")) << trap;
+
+        /* the exec_env stays stopped */
         unload();
         InstanceOptions options;
         options.stdio[0] = pipe_fds[0];

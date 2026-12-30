@@ -11837,12 +11837,11 @@ wasm_loader_emit_br_info(WASMLoaderContext *ctx, BranchBlock *frame_csp,
             ctx->dynamic_offset = dynamic_offset;
     }
 
-    /* A br of one value at most has only the jump. With threads, one to a loop
+    /* A br of one value at most has only the jump. With a stop, one to a loop
        checks whether to stop. The label of one past a branch may not be the
        last thing emitted. */
     if (is_br && arity <= 1
-        && (WASM_ENABLE_THREAD_MGR == 0
-            || frame_csp->label_type != LABEL_TYPE_LOOP)
+        && (WASM_ENABLE_STOP == 0 || frame_csp->label_type != LABEL_TYPE_LOOP)
         && !(ctx->frame_csp - 1)->is_stack_polymorphic)
         return emit_jump(ctx, frame_csp, cell_num, error_buf, error_buf_size);
 

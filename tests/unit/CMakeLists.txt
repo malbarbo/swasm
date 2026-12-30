@@ -74,6 +74,8 @@ foreach(_suite
     runtime-common/multi-module
     runtime-common/references
     shared-utils
+    stop
+    stop/legacy
     table/general-32
     table/general-64
     thread/pthread

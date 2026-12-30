@@ -1419,6 +1419,9 @@ wasm_runtime_clear_exception(wasm_module_inst_t module_inst);
  *  - Another thread has a copy of `wasm_module_inst_t` of
  *    the module instance and wants to terminate it asynchronously.
  *
+ * That needs the thread manager (WASM_ENABLE_THREAD_MGR). Without it, the
+ * running code does not look at what this function sets.
+ *
  * @param module_inst the WASM module instance
  */
 WASM_RUNTIME_API_EXTERN void

@@ -306,6 +306,24 @@ void
 wasm_exec_env_restore_module_inst(
     WASMExecEnv *exec_env, struct WASMModuleInstanceCommon *const module_inst);
 
+#if WASM_ENABLE_STOP != 0 && WASM_ENABLE_THREAD_MGR == 0
+#if WASM_SUSPEND_FLAGS_IS_ATOMIC == 0
+#error "The stop with no thread manager needs atomic operations"
+#endif
+/* Ends the code that runs in exec_env, from any thread, with the exception
+   "stopped". It is for good: exec_env runs no more code of wasm. */
+void
+wasm_exec_env_stop(WASMExecEnv *exec_env);
+
+static inline bool
+wasm_exec_env_is_stopped(WASMExecEnv *exec_env)
+{
+    return (WASM_SUSPEND_FLAGS_GET(exec_env->suspend_flags)
+            & WASM_SUSPEND_FLAG_TERMINATE)
+           != 0;
+}
+#endif
+
 void
 wasm_exec_env_set_thread_info(WASMExecEnv *exec_env);
 

@@ -7,6 +7,7 @@ if(NOT UNIT_TEST_SUITE_ENABLED)
 endif()
 
 # The tests of poll_oneoff of ../files, without the thread manager
+set(SWASM_BUILD_STOP 1)
 set(SWASM_BUILD_LIBC_WASI 1)
 # The bounds are checked by the code, and not by guard pages
 set(SWASM_DISABLE_HW_BOUND_CHECK 1)

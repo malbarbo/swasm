@@ -122,6 +122,20 @@
 #define WASM_ENABLE_THREAD_MGR 0
 #endif
 
+/* Another thread can end the code, which looks for that at each branch and
+   call: with wasm_runtime_terminate if there is the thread manager, and with
+   wasm_exec_env_stop if not */
+#ifndef WASM_ENABLE_STOP
+#define WASM_ENABLE_STOP WASM_ENABLE_THREAD_MGR
+#endif
+#if WASM_ENABLE_STOP == 0 && WASM_ENABLE_THREAD_MGR != 0
+#error "The thread manager needs WASM_ENABLE_STOP"
+#endif
+#if WASM_ENABLE_STOP != 0 && WASM_ENABLE_THREAD_MGR == 0 \
+    && WASM_ENABLE_SHARED_MEMORY != 0
+#error "Without the thread manager a stop does not end memory.atomic.wait"
+#endif
+
 /* Custom sections */
 #ifndef WASM_ENABLE_LOAD_CUSTOM_SECTION
 #define WASM_ENABLE_LOAD_CUSTOM_SECTION 0
