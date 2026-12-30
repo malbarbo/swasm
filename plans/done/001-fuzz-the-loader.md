@@ -1,6 +1,6 @@
 # Fuzz the loader
 
-Status: in progress, from `3dce931`
+Status: done, on 2026-12-29, from `3dce931` to `ceb5839`
 
 The user approved it on 2026-12-29, with its two open decisions.
 
@@ -233,3 +233,43 @@ almost all the offsets. What is left:
 
 The `unsafe` of the reference is a new exception, and wasmparser with its feature
 `validate` enters a second `Cargo.toml`, both only for the fuzzer.
+
+## What landed
+
+The fuzzer, in `tests/fuzz`, with its shell `.#fuzz`, and the comparisons with
+wasmparser and with the lazy translation. Each kind of check was seen finding a
+check of the loader that was taken out.
+
+Fixed because of it, each with a test but for the atomic operations, which only a
+build with clang reaches:
+
+- modules that the loader took and should refuse: a get with a sign on a type that
+  is not packed, a `ref.func` of an import that nothing else refers to, and in dead
+  code a value of `br_on_null` used as a number;
+- counts that were not checked before the room for their elements was allocated,
+  and the segment of `array.new_elem`, found before its check;
+- a module, and a sub-module, never freed when there was no memory to register it;
+- 26 s to load an `array.new_fixed` of 4 Gi elements in dead code;
+- loads that said that the instantiation had failed;
+- the lazy translation, off in a build with clang and glibc, as the atomic
+  operations were.
+
+The count of the memories, the sub-module and one of the messages came from the
+review at the end, as the fuzzer has no multi-memory and links no modules.
+
+The long runs, with 18 processes for each build and not 20, as both ran at once:
+
+- The first hour: 110.3 million modules in the classic interpreter and 62.2
+  million in the fast one, with no finding.
+- The second one, with the modules of "The coverage of the loader", was stopped
+  after 9 minutes, as the review had changed the loader. Its one finding was a
+  mistake of the fuzzer, which took the message of a first translation for a
+  refusal.
+- The hour over the final loader: 109.8 million and 51.9 million. The fast one had
+  no finding. The classic one had two modules that took over 10 s, both in
+  wasmparser, in the same `array.new_fixed` in dead code. The reference now leaves
+  such modules out, and after that only runs of a minute were made, with no
+  finding.
+
+Not done, and in `PENDING.md`: to run the modules, and to fuzz the features that
+are not in `c/crate.txt`.

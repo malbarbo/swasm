@@ -5,9 +5,16 @@ closes an item deletes its line; the commit that opens an item adds it.
 
 ## Next
 
-- **Fuzzing of the loader.**
+- **Run the modules that a generator makes**, and compare the results with
+  wasmtime: the fuzzer of the loader (`tests/fuzz`) runs none.
+- **The fuzzer has only the features of `c/crate.txt`**: the branch hints, the
+  custom name section, SIMD, threads, memory64, multi-memory and stringref are not
+  fuzzed.
 - **AOT**: a compiler apart from the runtime.
 - **macOS and Windows.**
+- **`check.py --coverage` fails after a file of `c/` is deleted**: `gcovr` reads the
+  `.gcno` that an older build left in `build/check-coverage`. `check.py` could
+  delete those of no source.
 - **`tests/check.py` takes more than a minute**: a set of tests for each change
   has to be chosen.
 - **`memory64_test_suite.memory_8GB` depends on the free memory of the machine**: it
@@ -45,6 +52,9 @@ closes an item deletes its line; the commit that opens an item adds it.
 - **`call` and `call_indirect` copy from each other** the loops that pop the
   parameters and push the results in `wasm_loader.c`, and `throw` has a third
   version of the first.
+- **The C API keeps a deleted module until the runtime ends with multi-module**: its
+  three calls of `wasm_runtime_unload` do nothing then, and
+  `wasm_runtime_unload_registered_module` is the one that frees it.
 - **What makes two rec groups equal is written three times**: `type_equal`,
   `type_hash` and `write_type`.
 - **The unit suites repeat the load, the call of `run` and the end**, and the
