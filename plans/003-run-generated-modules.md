@@ -324,6 +324,12 @@ In 27 modules `run-gc` passed the 10 s of an input. They end, in up to 67 s: one
 100 of fuel, and not 1,000, with which they take from 0.5 to 4.3 s. It still finds the
 root that is taken out, in 33 s with 8 processes.
 
+The second hour, with 8 processes for each, ran 2,933,445 modules in `run`, which found
+nothing, and 3,378,177 in `run-gc`, which found one thing that is not a defect of the
+crate. libFuzzer learned the name `__post_instantiate` from a comparison, and the C
+calls an export with that name by itself. The crate gives the C no such name
+(`src/relink.rs`), so the generator now makes no module with one.
+
 ## Decisions of the user
 
 `wasm-smith`, `arbitrary` and `wasmtime` enter the crate of the fuzzer, and

@@ -63,7 +63,8 @@ fn write_leb(bytes: &mut Vec<u8>, mut value: u32) {
 }
 
 /// The module with one more export, the last one, of the global `index`. `None` if it
-/// exports nothing.
+/// exports nothing, or a name that the C may give a meaning, as `__post_instantiate`,
+/// which it calls by itself: `src/relink.rs` never gives it one of those.
 fn export_global(module: &[u8], index: u32) -> Option<Vec<u8>> {
     let mut names = Vec::new();
     let mut section = None;
@@ -77,6 +78,9 @@ fn export_global(module: &[u8], index: u32) -> Option<Vec<u8>> {
         }
     }
     let (range, first) = section?;
+    if names.iter().any(|name| name.starts_with("__")) {
+        return None;
+    }
     // libFuzzer would learn a fixed name, and make a module that has it already.
     let name = (0..)
         .map(|number| format!("fuel{number}"))
@@ -169,6 +173,14 @@ mod tests {
             b"\0asm\x01\0\0\0\x06\x06\x01\x7f\0\x41\0\x0b\
             \x07\x11\x02\x05fuel0\x03\0\x05fuel1\x03\0"
         );
+    }
+
+    #[test]
+    fn a_name_with_a_meaning_makes_no_module() {
+        // (module (global i32 i32.const 0) (export "__new" (global 0)))
+        let module = b"\0asm\x01\0\0\0\x06\x06\x01\x7f\0\x41\0\x0b\
+            \x07\x09\x01\x05__new\x03\0";
+        assert_eq!(export_global(module, 0), None);
     }
 
     #[test]
