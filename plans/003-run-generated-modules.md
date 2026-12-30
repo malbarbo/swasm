@@ -220,9 +220,9 @@ At least half of the calls end with no trap, which `run.py` prints. The prototyp
 ### The collector
 
 A second build of the two libraries collects at each allocation
-(`GC_IN_EVERY_ALLOCATION`). The fuzzer `run-gc` uses it, with the same comparisons. An object
-that is lost shows in a result, an assertion or a bad pointer: ASan does not see it,
-as the heap of the GC is one block. What the two interpreters share, such as the
+(`GC_IN_EVERY_ALLOCATION`). The fuzzer `run-gc` uses it, with the same comparisons. An
+object that is lost shows in a result, an assertion or a bad pointer: ASan does not see
+it, as the heap of the GC is one block. What the two interpreters share, such as the
 roots, may fail in the same way in both, so its kept modules go to wasmtime too.
 
 ### Dependencies
@@ -309,6 +309,20 @@ their end, as an engine had no memory for an object.
 its own build and corpus. With the first root of each stack map taken out, 34 s with
 14 processes found it in 9 modules, in the sweep of the heap and in wrong values.
 Without a change, 38 s and 1,350 modules that were kept gave no difference.
+
+**Step 5.** The first hour of `run`, with 8 processes, ran 3,976,331 modules and found
+a `memory.fill` of 0 bytes in a memory without pages, which gave a null pointer to
+`memset`. It is fixed, with a test in `tests/unit/linear-memory`. The first hour of
+`run-gc` found the same.
+
+One difference with wasmtime is allowed: an `array.copy` from a null to a place out of
+bounds. The specification looks at the null first, as its interpreter does, and
+wasmtime 49 at the bounds.
+
+In 27 modules `run-gc` passed the 10 s of an input. They end, in up to 67 s: one made
+42,000 collections, and each looks at the frames of up to 1,000 calls. So `run-gc` has
+100 of fuel, and not 1,000, with which they take from 0.5 to 4.3 s. It still finds the
+root that is taken out, in 33 s with 8 processes.
 
 ## Decisions of the user
 

@@ -131,6 +131,30 @@ compare(const char *what, const char *left_name, const char *left,
     different(what, left, right);
 }
 
+/* An array.copy to a place out of bounds, from a null, has two reasons to trap.
+   The specification looks at the null first, and wasmtime at the bounds. This
+   gives wasmtime's record the trap of ours in the lines with the two. */
+static void
+allow_order_of_traps(const char *ours, char *wasmtime)
+{
+    static const char null[] = ": trap: null\n";
+    static const char bounds[] = ": trap: out of array bounds\n";
+    const size_t null_length = sizeof(null) - 1;
+    const size_t bounds_length = sizeof(bounds) - 1;
+
+    while (*ours && *ours == *wasmtime) {
+        if (strncmp(ours, null, null_length) == 0
+            && strncmp(wasmtime, bounds, bounds_length) == 0) {
+            char *rest = wasmtime + bounds_length;
+
+            memcpy(wasmtime, null, null_length);
+            memmove(wasmtime + null_length, rest, strlen(rest) + 1);
+        }
+        ours++;
+        wasmtime++;
+    }
+}
+
 static void
 compare_with_wasmtime(const uint8_t *bytes, size_t size)
 {
@@ -150,6 +174,7 @@ compare_with_wasmtime(const uint8_t *bytes, size_t size)
         counts.no_memory++;
     if (end_before(NO_STACK, fast_record, wasmtime_record))
         counts.no_stack++;
+    allow_order_of_traps(fast_record, wasmtime_record);
     compare("wasmtime differs", "fast", fast_record, "wasmtime",
             wasmtime_record);
 }
