@@ -138,7 +138,8 @@ Refusals of ours:
 
 Refusals of wasmparser, for limits of its own and not of the specification, such
 as 1,000 parameters, 50,000 locals, 100 tables and 63 super types. Only its
-messages of a limit are in the list.
+messages of a limit are in the list. It is not asked about an `array.new_fixed` of
+over a million elements either, as it takes a step for each one in dead code.
 
 Modules that wasmparser takes and should not: an import of the kind 0x20, of a
 proposal that is off.

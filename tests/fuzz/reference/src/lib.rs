@@ -4,7 +4,7 @@
 use std::ffi::c_char;
 
 use wasmparser::{
-    CompositeInnerType, ExternalKind, Parser, Payload, TypeRef, Validator, WasmFeatures,
+    CompositeInnerType, ExternalKind, Operator, Parser, Payload, TypeRef, Validator, WasmFeatures,
 };
 
 /// The answer for a module.
@@ -15,7 +15,8 @@ pub enum Verdict {
     Refused = 0,
     /// It is valid.
     Accepted = 1,
-    /// It passes a limit of wasmparser, which the specification does not have.
+    /// It passes a limit of wasmparser, or of its time, which the specification does
+    /// not have.
     PastLimit = 2,
 }
 
@@ -48,6 +49,28 @@ const LIMITS: [&str; 7] = [
     "implementation limit",
 ];
 
+/// The most elements of an `array.new_fixed` that wasmparser is asked about. In dead
+/// code it takes a step for each one, and there may be 4 Gi of them.
+const MAX_FIXED_ELEMENTS: u32 = 1_000_000;
+
+/// Whether a function has an `array.new_fixed` past `MAX_FIXED_ELEMENTS`, as far as
+/// the module can be read.
+fn has_large_array(module: &[u8]) -> bool {
+    let bodies = Parser::new(0)
+        .parse_all(module)
+        .map_while(Result::ok)
+        .filter_map(|payload| match payload {
+            Payload::CodeSectionEntry(body) => body.get_operators_reader().ok(),
+            _ => None,
+        });
+    bodies
+        .flat_map(|operators| operators.into_iter().map_while(Result::ok))
+        .any(|operator| {
+            matches!(operator, Operator::ArrayNewFixed { array_size, .. }
+                if array_size > MAX_FIXED_ELEMENTS)
+        })
+}
+
 /// The features of `c/crate.txt`, and the legacy exceptions, which only the classic
 /// interpreter has.
 fn features(classic: bool) -> WasmFeatures {
@@ -74,6 +97,9 @@ fn features(classic: bool) -> WasmFeatures {
 
 /// The answer for a module, with the message of a refusal.
 fn validate(module: &[u8], classic: bool) -> (Verdict, String) {
+    if has_large_array(module) {
+        return (Verdict::PastLimit, String::new());
+    }
     match Validator::new_with_features(features(classic)).validate_all(module) {
         Ok(_) => (Verdict::Accepted, String::new()),
         Err(error) => {
