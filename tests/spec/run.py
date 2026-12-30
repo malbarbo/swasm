@@ -226,6 +226,7 @@ def runs_of(interpreter: str) -> list[Run]:
         Run(interpreter, "gc", gc=True),
         Run(interpreter, "multi-memory", multi_module=True),
         Run(interpreter, "gc", gc=True, try_table=True),
+        Run(interpreter, "gc", gc=True, multi_module=True),
         Run(interpreter, "multi-memory", multi_module=True, try_table=True),
         Run(interpreter, multi_module=True, try_table=True),
         Run(interpreter, "threads"),
@@ -371,6 +372,10 @@ def cases_of(
     left_out = left_out | {"comments", "inline-module", "names"}
     if not run.multi_module:
         left_out |= {"imports", "linking", "simd_linking"}
+    elif run.gc:
+        # They need the instance that another module changed, and the runner makes
+        # a new one. The patches of the other suites take out only these parts.
+        left_out |= {"imports", "linking"}
     cases = []
     for directory in run.directories(suite / "test/core"):
         for path in sorted(directory.glob("*.wast")):
