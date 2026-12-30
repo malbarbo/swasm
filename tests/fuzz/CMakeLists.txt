@@ -53,7 +53,7 @@ function(add_interpreter target interpreter)
 endfunction()
 
 if(FUZZ_PROGRAM MATCHES "^loader-(fast|classic)$")
-  add_executable(fuzz fuzz_loader.c)
+  add_executable(fuzz fuzz_loader.c reference.c)
   add_interpreter(fuzz ${CMAKE_MATCH_1})
 elseif(FUZZ_PROGRAM STREQUAL "run")
   add_executable(fuzz fuzz_run.c)
