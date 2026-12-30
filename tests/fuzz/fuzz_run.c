@@ -137,8 +137,9 @@ compare(const char *what, const char *left_name, const char *left,
 static void
 allow_order_of_traps(const char *ours, char *wasmtime)
 {
-    static const char null[] = ": trap: null\n";
-    static const char bounds[] = ": trap: out of array bounds\n";
+    /* After "trap" or "instantiation" */
+    static const char null[] = ": null\n";
+    static const char bounds[] = ": out of array bounds\n";
     const size_t null_length = sizeof(null) - 1;
     const size_t bounds_length = sizeof(bounds) - 1;
 

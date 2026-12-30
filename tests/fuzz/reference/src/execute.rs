@@ -246,8 +246,8 @@ fn argument(position: i32, ty: &ValType) -> Option<Val> {
     })
 }
 
-/// The record of a module. If its last export is a global, that is the fuel, which
-/// each call starts with.
+/// The record of a module. If its last export is a mutable i32, that is the fuel,
+/// which each call starts with.
 pub fn execute(module: &[u8], fuel: i32) -> String {
     let module = match Module::new(&ENGINE, module) {
         Ok(module) => module,
@@ -264,7 +264,10 @@ pub fn execute(module: &[u8], fuel: i32) -> String {
         .map(|name| (instance.get_export(&mut store, name)).expect("the module has it"))
         .collect();
     let fuel = match exports.last() {
-        Some(Extern::Global(global)) => Some((*global, fuel)),
+        Some(Extern::Global(global)) => {
+            let ty = global.ty(&store);
+            (ty.content().is_i32() && ty.mutability().is_var()).then_some((*global, fuel))
+        }
         _ => None,
     };
     if fuel.is_some() {
@@ -281,6 +284,22 @@ pub fn execute(module: &[u8], fuel: i32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_mutable_i32_is_the_fuel() {
+        for (global, value) in [
+            ("i32 (i32.const 7)", "7"),
+            ("(mut i64) (i64.const 7)", "7"),
+            ("(mut anyref) (ref.null any)", "null"),
+        ] {
+            let text = format!(r#"(module (func (export "f")) (global (export "g") {global}))"#);
+            let module = wat::parse_str(text).expect("it is right");
+            assert_eq!(
+                execute(&module, 1000),
+                format!("function 0:\nglobal 1: {value}\n")
+            );
+        }
+    }
 
     #[test]
     fn a_record_has_the_words_of_engine_c() {

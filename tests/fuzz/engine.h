@@ -34,7 +34,7 @@ struct Counts {
 };
 
 /* Writes in `record`, of RECORD_SIZE bytes, what the module does. If its last
-   export is a global, that is the fuel. */
+   export is a mutable i32, that is the fuel. */
 void
 run_fast(const uint8_t *module, uint32_t size, char *record,
          struct Counts *counts);

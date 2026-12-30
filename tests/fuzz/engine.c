@@ -13,6 +13,7 @@
 
 #include "include/gc_export.h"
 #include "include/wasm_export.h"
+#include "gc/gc_object.h"
 #include "interp/wasm.h"
 #include "interp/wasm_runtime.h"
 #include "engine.h"
@@ -110,7 +111,7 @@ write_double(struct Record *record, float64 value)
 
 /* What is inside another object is not opened: there may be a cycle */
 static void
-write_ref(struct Record *record, wasm_obj_t obj, uint8 type, bool open);
+write_ref(struct Record *record, wasm_obj_t obj, bool open);
 
 static void
 write_value(struct Record *record, const wasm_value_t *value, uint8 type,
@@ -133,7 +134,7 @@ write_value(struct Record *record, const wasm_value_t *value, uint8 type,
             write_double(record, value->f64);
             break;
         default:
-            write_ref(record, value->gc_obj, type, open);
+            write_ref(record, value->gc_obj, open);
             break;
     }
 }
@@ -178,16 +179,15 @@ write_array(struct Record *record, wasm_array_obj_t obj)
 }
 
 static void
-write_ref(struct Record *record, wasm_obj_t obj, uint8 type, bool open)
+write_ref(struct Record *record, wasm_obj_t obj, bool open)
 {
     if (!obj)
         write_text(record, " null");
-    /* It is no object of the GC */
-    else if (type == REF_TYPE_EXNREF)
-        write_text(record, " exn");
     else if (wasm_obj_is_i31_obj(obj))
         write_text(record, " i31:%d",
                    (int32)wasm_i31_obj_get_value((wasm_i31_obj_t)obj, true));
+    else if (wasm_obj_is_exn_obj((WASMObjectRef)obj))
+        write_text(record, " exn");
     else if (wasm_obj_is_externref_obj(obj))
         write_text(record, " extern");
     else if (wasm_obj_is_func_obj(obj))
@@ -304,7 +304,7 @@ write_table(struct Record *record, const WASMTableInstance *table)
 
     write_text(record, " %u elements", table->cur_size);
     for (i = 0; i < table->cur_size && i < MAX_ELEMENTS; i++)
-        write_ref(record, (wasm_obj_t)table->elems[i], table->elem_type, true);
+        write_ref(record, (wasm_obj_t)table->elems[i], true);
 }
 
 /* Nothing: a call that fails prints its frames if no one takes them */
@@ -312,6 +312,23 @@ static void
 ignore_frames(wasm_exec_env_t exec_env)
 {
     (void)exec_env;
+}
+
+/* The fuel of a module of the generator is its last export. A module of --case
+   may have none. */
+static uint32 *
+find_fuel(const WASMModuleInstance *instance)
+{
+    const WASMModule *module = instance->module;
+    const WASMExport *last = module->exports + module->export_count - 1;
+    const WASMGlobalInstance *global;
+
+    if (module->export_count == 0 || last->kind != EXPORT_KIND_GLOBAL)
+        return NULL;
+    global = &instance->e->globals[last->index];
+    if (global->type != VALUE_TYPE_I32 || !global->is_mutable)
+        return NULL;
+    return (uint32 *)(instance->global_data + global->data_offset);
 }
 
 static void
@@ -322,16 +339,12 @@ run_instance(struct Record *record, WASMModuleInstance *instance,
     uint32 count = module->export_count, i;
     wasm_exec_env_t exec_env =
         wasm_runtime_get_exec_env_singleton((wasm_module_inst_t)instance);
-    uint32 *fuel = NULL;
+    uint32 *fuel = find_fuel(instance);
 
     if (!exec_env)
         finding("no environment to run");
-    if (count > 0 && module->exports[count - 1].kind == EXPORT_KIND_GLOBAL) {
-        const WASMExport *last = &module->exports[--count];
-
-        fuel = (uint32 *)(instance->global_data
-                          + instance->e->globals[last->index].data_offset);
-    }
+    if (fuel)
+        count--;
 
     for (i = 0; i < count; i++) {
         const WASMExport *export = &module->exports[i];
