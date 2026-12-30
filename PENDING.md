@@ -21,6 +21,12 @@ closes an item deletes its line; the commit that opens an item adds it.
 - **The crate has no SIMD and no multi-memory**: SIMD needs SIMDe in the crate, and
   `c/crate.txt` turns them on. jwonder uses more than one memory.
 
+- **A call to a function of another instance takes native stack**, about 530 bytes, so a
+  recursion between two instances ends after 15,739 calls, and 3,821 on a thread of
+  2 MiB: `plans/004-calls-between-instances.md`.
+- **The runtime uses at most 8 MiB of the stack of a thread**
+  (`APP_THREAD_STACK_SIZE_MAX`), so a larger one gives no more calls.
+
 ## Speed
 
 - **The latency of a call in the fast interpreter**: it loads the hot memory
