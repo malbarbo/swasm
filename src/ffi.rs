@@ -205,10 +205,9 @@ unsafe extern "C" {
 
     pub(crate) fn wasm_runtime_set_exception(instance: *mut Instance, exception: *const c_char);
     pub(crate) fn wasm_runtime_clear_exception(instance: *mut Instance);
-    /// Not in `wasm_export.h`, whose `wasm_runtime_terminate` looks for the
-    /// `ExecEnv` by the instance, and a call to another one changes that of an
-    /// `ExecEnv`. With no exception it clears the one there is.
-    pub(crate) fn wasm_cluster_set_exception(env: *mut ExecEnv, exception: *const c_char);
+    /// Not in `wasm_export.h`, whose `wasm_runtime_terminate` needs the thread
+    /// manager.
+    pub(crate) fn wasm_exec_env_stop(env: *mut ExecEnv);
     /// Not in `wasm_export.h`, whose `wasm_runtime_get_exception` gives a
     /// pointer into the instance.
     pub(crate) fn wasm_runtime_copy_exception(

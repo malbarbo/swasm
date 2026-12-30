@@ -3,8 +3,7 @@
 #![expect(unsafe_code, reason = "calls the C functions, which call back")]
 
 use std::cell::RefCell;
-use std::ffi::{CStr, c_void};
-use std::ptr::null;
+use std::ffi::c_void;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -105,24 +104,20 @@ impl State {
 }
 
 /// The call that runs, for the thread that stops it. The thread of the code takes
-/// the lock only before and after a call, and never in a function that the call
-/// calls, since the stop waits for locks of the C with this one taken.
+/// the lock before and after a call, so the `ExecEnv` lives while it is stopped.
 #[derive(Default)]
 pub(crate) struct Running {
     env: Mutex<Option<RunningEnv>>,
-    /// A stop came to this call.
+    /// A stop came to this call. The code ends at its next jump or call.
     struck: AtomicBool,
 }
 
 /// The `ExecEnv` of a call.
 struct RunningEnv(*mut ExecEnv);
 
-// SAFETY: another thread only gives it to `wasm_cluster_set_exception`, which
-// takes the locks of the C for that.
+// SAFETY: another thread only gives it to `wasm_exec_env_stop`, which sets an
+// atomic flag.
 unsafe impl Send for RunningEnv {}
-
-/// The exception of a stop.
-const STRUCK: &CStr = c"stopped";
 
 impl Running {
     pub fn begin(&self, env: &Env) {
@@ -141,11 +136,12 @@ impl Running {
     pub fn strike(&self) {
         let env = self.env.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(env) = &*env {
-            // First, as `catch_overflow` looks at it after it clears an exception.
-            self.struck.store(true, Ordering::SeqCst);
             // SAFETY: the `ExecEnv` is alive until `end`, which waits for the
             // lock.
-            unsafe { ffi::wasm_cluster_set_exception(env.0, STRUCK.as_ptr()) };
+            unsafe { ffi::wasm_exec_env_stop(env.0) };
+            // Last: `overflow_of` hides an overflow when it sees this, and then the
+            // code has to end before it uses the answer.
+            self.struck.store(true, Ordering::SeqCst);
         }
     }
 }
@@ -264,13 +260,9 @@ unsafe fn overflow_of(env: *mut ExecEnv, f: *mut c_void, x: *mut c_void) -> Opti
             with_state(|state| state.settled = exception != UNCAUGHT);
             return None;
         }
-        // By the `ExecEnv`. `wasm_runtime_clear_exception` looks for one of the
-        // instance, and can find the one that the C keeps for the calls from other
-        // instances. This one would then end at its next jump.
-        ffi::wasm_cluster_set_exception(env, null());
+        ffi::wasm_runtime_clear_exception(instance);
         if with_state(|state| state.running.struck.load(Ordering::SeqCst)) {
-            // The stop came with the overflow, and was cleared too.
-            ffi::wasm_cluster_set_exception(env, STRUCK.as_ptr());
+            // The code ends when this function returns.
             return None;
         }
         // The C says nothing of a call that had no stack for its first frame.

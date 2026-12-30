@@ -5,9 +5,9 @@ use std::io::Read;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use swasm::{Export, Session, Trap, TrapKind};
+use swasm::{Export, Options, Session, Trap, TrapKind};
 
 use crate::{EMPTY, LOOP, exports, link, run, session, trap, with, with_stdout_to_a_pipe};
 
@@ -194,4 +194,88 @@ fn the_stopper_ends_tail_calls_between_two_modules() {
         assert_eq!(trap.kind, TrapKind::Interrupt);
     }
     assert_eq!(run(&mut session, EMPTY), Ok(()));
+}
+
+/// Calls `run` with one stop, that comes `spins` turns of a short wait after the
+/// call begins.
+fn stopped_once(session: &mut Session, run: &Export, spins: u32) -> Trap {
+    let stop = session.stopper();
+    let thread = thread::spawn(move || {
+        for _ in 0..spins {
+            hint::spin_loop();
+        }
+        stop();
+    });
+    let result = session.call(run);
+    thread.join().unwrap();
+    session.start();
+    trap(result)
+}
+
+#[test]
+fn one_stop_ends_a_loop_that_catches_overflows() {
+    let wat = r#"(module
+        (import "host" "try" (func $try (param funcref anyref) (result i32)))
+        (global $returned (mut i32) (i32.const 0))
+        (elem declare func $f)
+        (func $f (param anyref) (call $f (local.get 0)))
+        (func (export "run")
+            (loop $l
+                (if (i32.eqz (call $try (ref.func $f) (ref.null any)))
+                    (then (global.set $returned (i32.const 1))))
+                (br $l)))
+        (func (export "check") (if (global.get $returned) (then unreachable))))"#;
+    // The overflows of a small stack come often enough to meet the stop.
+    let mut session = with(Options {
+        max_wasm_stack: 64 << 10,
+        ..Options::inherit_stdio().unwrap()
+    });
+    let [run, check] = exports(&mut session, wat, ["run", "check"]);
+    for round in 0..1000 {
+        let trap = stopped_once(&mut session, &run, round * 7 % 3000);
+        assert_eq!(trap.kind, TrapKind::Interrupt);
+        assert_eq!(
+            session.call(&check),
+            Ok(()),
+            "a recursion with no end ended"
+        );
+    }
+}
+
+#[test]
+fn one_stop_ends_calls_between_two_instances() {
+    let mut session = session();
+    let first = r#"(module (func (export "f")))"#;
+    let [f] = exports(&mut session, first, ["f"]);
+    let second = r#"(module
+        (import "repl" "f" (func $f))
+        (func (export "run") (loop $l (call $f) (br $l)))
+        (func (export "nothing")))"#;
+    let instance = link(&mut session, second, &[&f]).unwrap();
+    let [run, nothing] = ["run", "nothing"].map(|name| session.export(instance, name).unwrap());
+    for round in 0..1000 {
+        let trap = stopped_once(&mut session, &run, round * 7 % 3000);
+        assert_eq!(trap.kind, TrapKind::Interrupt);
+        assert_eq!(session.call(&f), Ok(()));
+        assert_eq!(session.call(&nothing), Ok(()));
+    }
+}
+
+#[test]
+fn one_stop_ends_a_sleep() {
+    // A clock of a minute
+    let wat = r#"(module
+        (import "wasi_snapshot_preview1" "poll_oneoff"
+            (func $poll (param i32 i32 i32 i32) (result i32)))
+        (memory (export "memory") 1)
+        (func (export "run")
+            (i32.store (i32.const 16) (i32.const 1))
+            (i64.store (i32.const 24) (i64.const 60000000000))
+            (drop (call $poll (i32.const 0) (i32.const 100) (i32.const 1) (i32.const 200)))))"#;
+    let mut session = session();
+    let [run] = exports(&mut session, wat, ["run"]);
+    let start = Instant::now();
+    let trap = stopped_once(&mut session, &run, 100_000);
+    assert_eq!(trap.kind, TrapKind::Interrupt);
+    assert!(start.elapsed() < Duration::from_secs(20));
 }

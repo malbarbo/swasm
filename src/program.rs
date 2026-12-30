@@ -39,9 +39,8 @@ impl<T: 'static> Program<T> {
     }
 
     /// A function that stops the program, from any thread, also in a loop that asks
-    /// nothing. The program can catch an exception at the moment that a stop comes,
-    /// so call it again until the program ends. A start function ends only if it
-    /// asks, and a function of the host returns first.
+    /// nothing. One call is enough. A start function ends only if it asks, and a
+    /// function of the host returns first.
     pub fn stopper(&self) -> impl Fn() + Send + Sync + 'static {
         self.session.stopper()
     }

@@ -167,9 +167,8 @@ impl<T: 'static> Session<T> {
 
     /// A function that stops the code of this session, from any thread: that of a
     /// call, also in a loop that asks nothing, and what would run until the next
-    /// [`Session::start`]. The code can catch an exception at the moment that a
-    /// stop comes, so call it again until the code ends. A start function ends only
-    /// if it asks, and a function of the host returns first.
+    /// [`Session::start`]. One call is enough. A start function ends only if it
+    /// asks, and a function of the host returns first.
     pub fn stopper(&self) -> impl Fn() + Send + Sync + 'static {
         let (stop, running) = (self.stop.clone(), self.running.clone());
         move || {
