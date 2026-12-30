@@ -523,7 +523,9 @@ fn the_clocks_go_on() {
     thread::sleep(Duration::from_millis(50));
     let slept = guest.time(MONOTONIC).unwrap() - first;
     let passed = start.elapsed().as_nanos() as u64;
-    assert!((45_000_000..=passed).contains(&slept), "{slept} {passed}");
+    // The system can adjust the pace of one of the two clocks, as macOS does.
+    let most = passed + passed / 100;
+    assert!((45_000_000..=most).contains(&slept), "{slept} {passed}");
     // A thread that sleeps has no time of its own.
     let busy = guest.time(THREAD).unwrap() - busy;
     assert!(busy < slept, "{busy} {slept}");
