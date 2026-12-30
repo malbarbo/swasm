@@ -31,7 +31,7 @@ endforeach()
 swasm_sources(_sources)
 list(APPEND _sources ${SWASM_C_DIR}/runtime/arch/invokeNative_em64.s)
 
-add_executable(fuzz_loader fuzz_loader.c ${_sources})
+add_executable(fuzz_loader fuzz_loader.c runtime.c ${_sources})
 target_include_directories(fuzz_loader PRIVATE ${SWASM_C_DIR})
 target_compile_definitions(fuzz_loader PRIVATE
   $<$<COMPILE_LANGUAGE:C>:${_definitions}>)

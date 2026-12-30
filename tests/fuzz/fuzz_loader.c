@@ -8,7 +8,6 @@
    validation and with the one of wasmparser. An error of the sanitizers ends
    the process, and so does finding(). */
 
-#include <malloc.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -17,94 +16,11 @@
 #include "interp/wasm.h"
 #include "interp/wasm_loader.h"
 #include "util/bh_atomic.h"
+#include "runtime.h"
 
 #if WASM_ENABLE_LAZY_TRANSLATION != 0 && BH_ATOMIC_PTR_IS_ATOMIC == 0
 #error "the loader does not translate later without an atomic pointer"
 #endif
-
-/* The clang of nixpkgs does not find their headers */
-void
-__sanitizer_print_stack_trace(void);
-void
-__lsan_do_leak_check(void);
-
-/* What a module may hold. The largest one of the spec suites holds under
-   1 MiB. */
-#define MAX_HELD ((size_t)64 << 20)
-
-static size_t held;
-static size_t blocks;
-/* The allocation that fails, counted from 1, or 0 */
-static unsigned failing;
-
-/* run.py reads it, and the first function of the stack that is in c/ */
-static void
-finding(const char *what)
-{
-    fprintf(stderr, "finding: %s\n", what);
-    __sanitizer_print_stack_trace();
-    abort();
-}
-
-static void *
-fuzz_realloc(void *old, unsigned int size)
-{
-    size_t old_size = old ? malloc_usable_size(old) : 0;
-    void *new;
-
-    if (failing > 0 && --failing == 0)
-        return NULL;
-    if (held - old_size + size > MAX_HELD)
-        finding("too much memory");
-    if (!(new = realloc(old, size)))
-        finding("no memory for the fuzzer");
-    held = held - old_size + malloc_usable_size(new);
-    blocks += old == NULL;
-    return new;
-}
-
-static void *
-fuzz_malloc(unsigned int size)
-{
-    return fuzz_realloc(NULL, size);
-}
-
-static void
-fuzz_free(void *block)
-{
-    if (block) {
-        held -= malloc_usable_size(block);
-        blocks--;
-        free(block);
-    }
-}
-
-/* The types of the GC and the registered modules are of the process: a runtime
-   for each module makes a finding happen again alone. */
-static void
-start_runtime(void)
-{
-    RuntimeInitArgs args = { 0 };
-
-    args.mem_alloc_type = Alloc_With_Allocator;
-    args.mem_alloc_option.allocator.malloc_func = (void *)fuzz_malloc;
-    args.mem_alloc_option.allocator.realloc_func = (void *)fuzz_realloc;
-    args.mem_alloc_option.allocator.free_func = (void *)fuzz_free;
-    if (!wasm_runtime_full_init(&args))
-        finding("the runtime does not start");
-    wasm_runtime_set_log_level(WASM_LOG_LEVEL_FATAL);
-}
-
-static void
-end_runtime(void)
-{
-    wasm_runtime_destroy();
-    if (blocks > 0) {
-        /* It says where they come from, and ends the process */
-        __lsan_do_leak_check();
-        finding("blocks that are left, with a pointer to them");
-    }
-}
 
 /* From here to reference_answer: as in reference/src/lib.rs */
 enum Verdict { REFUSED, ACCEPTED, PAST_LIMIT };
@@ -245,7 +161,7 @@ LLVMFuzzerTestOneInput(const uint8_t *input, size_t size)
     /* With no module there is no block for the copy */
     if (size < 2)
         return -1;
-    start_runtime();
+    start_runtime(0);
     failing = input[0];
     load(input + 1, size - 1, false, error);
     failing = 0;
@@ -254,7 +170,7 @@ LLVMFuzzerTestOneInput(const uint8_t *input, size_t size)
         return 0;
 
 #if WASM_ENABLE_LAZY_TRANSLATION != 0
-    start_runtime();
+    start_runtime(0);
     load(input + 1, size - 1, true, lazy_error);
     end_runtime();
     /* Of a module with two errors, each load may say the other one */
