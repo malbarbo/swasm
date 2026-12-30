@@ -24,6 +24,9 @@ closes an item deletes its line; the commit that opens an item adds it.
 - **The crate has no SIMD and no multi-memory**: SIMD needs SIMDe in the crate, and
   `c/crate.txt` turns them on. jwonder uses more than one memory.
 
+- **The loader refuses a table whose initializer makes a struct or an array**, which is
+  valid: "unsupported initializer expression for table".
+
 ## Speed
 
 - **The latency of a call in the fast interpreter**: it loads the hot memory
