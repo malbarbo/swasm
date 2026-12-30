@@ -1,6 +1,15 @@
 # Stop the code with a flag, and build the crate with no thread manager
 
-Status: draft
+Status: reviewed
+
+A subagent checked it against the code, and with a prototype of the whole design, which
+it ran in both interpreters, with TSan, ASan and UBSan too. Because of it `strike` sets
+the flag before `struck`; `wasm_exec_env_stop` exists only with no thread manager; a
+build with shared memory or with no atomic operations is refused; the tests say what has
+to break for each to fail; and "Steps" says what changes in plan 004.
+
+Read in the code and not run: the tags of linked instances, the `malloc` of a module, the
+exit code of WASI, the C API, and a second call in an `ExecEnv` that was stopped.
 
 ## Goal
 
@@ -13,8 +22,10 @@ for the builds that turn it on, with its tests.
 
 Not here:
 
-- A stop that wakes a call of WASI that waits, such as a sleep or a read. It ends when
-  the call returns, as today: the crate has `WASM_DISABLE_WAKEUP_BLOCKING_OP`.
+- A stop that wakes a call of WASI that waits, such as a read of a pipe. It ends when
+  the call returns, as today: the crate has `WASM_DISABLE_WAKEUP_BLOCKING_OP`. A sleep
+  and a `poll_oneoff` are not of these: they wait in slices of a second (`POLL_SLICE`),
+  and look for a stop after each one, today and with this plan.
 - A stop of a start function that does not ask, which runs in an `ExecEnv` of its own.
 - The recursion between instances, which is `plans/004-calls-between-instances.md`.
 
@@ -31,7 +42,9 @@ each exception, which looks for the `ExecEnv` of the instance under the locks of
 clusters. It also makes the stop harder: the other thread writes the text of an exception
 in the instance that the `ExecEnv` has at that moment, and `wasm_set_exception` marks and
 clears the same flag that the stop uses. So a stop can be cleared with an exception of
-the code, and the doc of `stopper` says to call it again.
+the code. In the crate only `overflow_of` clears one while the code runs, and it sets
+the stop again, so one stop is already enough there: the tests of a single stop that
+step 3 adds pass on the code of today. The doc of `stopper` still says to call it again.
 
 ## What was measured
 
@@ -53,8 +66,28 @@ the same tests, one more of a single stop to a loop that catches overflows, and 
 Its first form hung in four tests of the stop. With no thread manager the loader writes
 a `br` to a loop as a jump that checks nothing ("The loader").
 
-Not tried: the classic interpreter, a call of WASI that waits, the systems other than
-Linux on x86-64, and the fuzzers.
+The review made a second prototype, of the whole design: both interpreters, the feature,
+the loader, `posix.c` and the crate. It passed the unit suites of both interpreters (769
+and 502), all the default runs of the suites with `crate-gc-try-table`, `tests/api` with
+glibc and with musl, and the fuzzers `run` and `run-gc` for a minute each, which now
+check the maps of the collector. A program in C stopped 38 forms of loops, calls and
+throws in each interpreter, between instances and under a function of the host too, with
+one stop for each run. No stop was lost and no call gave a value. TSan, ASan and UBSan
+found nothing in it.
+
+With each check taken out alone, in both interpreters, the loops of `br`, `br_if`,
+`br_table`, `br_on_*`, `throw` and `throw_ref` never ended, so those checks are all
+needed and no way back lacks one. The legacy `catch`, `rethrow` and `delegate` go back
+only with a `br`. Four things of the first form of this plan were wrong, and are changed
+below: the order of the two stores of `strike`, a stop in a build with the thread
+manager, `atomic.wait`, and what the tests can show.
+
+In another program, with a callee that does nothing, a call to another instance and its
+loop took from 30.4 to 31.1 ns today and from 8.4 to 8.6 ns in this prototype, and
+`fib(32)` from 37.6 to 39.0 ms and from 37.9 to 38.5 ms (four runs in turns).
+
+Not tried: the systems other than Linux on x86-64, the fuzzers of the loader, and the
+speed of the classic interpreter.
 
 ## Options
 
@@ -78,14 +111,25 @@ without it. A build with the thread manager and with it at 0 is an error. `c/cra
 has it in place of `WASM_ENABLE_THREAD_MGR`, and `cmake/runtime.cmake` takes
 `SWASM_BUILD_STOP`.
 
+With the feature and no thread manager, two more builds are errors:
+
+- **With no atomic operations** (`WASM_SUSPEND_FLAGS_IS_ATOMIC` at 0): the flag then
+  needs `wait_lock`, which only the thread manager has.
+- **With shared memory**: `wasm_runtime_atomic_wait` looks for a stop only with the
+  thread manager, and has no `ExecEnv` to look at. In the prototype, a stop did not end
+  a `memory.atomic.wait32` with no limit.
+
 It turns on what today depends on the thread manager and is of the stop only:
 
-- `CHECK_SUSPEND_FLAGS` of the two interpreters, and the places that call it. In the
-  classic one the wait for `WASM_SUSPEND_FLAG_SUSPEND` stays with the thread manager,
-  which has the lock and the condition that it uses.
+- `CHECK_SUSPEND_FLAGS` of the two interpreters. The macro is already empty without the
+  feature, so the `#if` around many of its uses goes away. In the classic one the wait
+  for `WASM_SUSPEND_FLAG_SUSPEND` stays with the thread manager, which has the lock and
+  the condition that it uses.
 - **The loader**: the condition of `emit_jump` for a `br` to a loop.
 - The test at the end of each turn of `poll_oneoff` in `c/wasi/src/posix.c`. With no
-  thread manager it reads the flag, with no lock.
+  thread manager it reads the flag, with no lock. The file knows the `ExecEnv` only by
+  `thread_manager.h`, so it includes `wasm_exec_env.h`. Without this test a sleep of an
+  hour goes on for the hour, and nothing in the tests of today shows it.
 
 `get_linear_mem_size` stays with the thread manager: with one thread the size changes
 only in `memory.grow`, so the interpreters keep it in a local.
@@ -94,21 +138,43 @@ only in `memory.grow`, so the interpreters keep it in a local.
 
 `wasm_exec_env_stop(exec_env)`, a new function of `c/runtime/wasm_exec_env.c`, sets
 `WASM_SUSPEND_FLAG_TERMINATE` with an atomic operation and does nothing else. Any thread
-can call it while the `ExecEnv` is alive. Nothing clears the flag: the `ExecEnv` of a
-call of the crate is made for that call and goes with it.
+can call it while the `ExecEnv` is alive. It exists only with the feature and no thread
+manager. With the thread manager a flag with no text is the end of a thread that was
+cancelled, and its call looks like one that returned: there, a prototype of this function
+made a stopped call succeed with a value that nobody wrote. The stop of those builds is
+still `wasm_runtime_terminate`.
+
+Nothing clears the flag: the `ExecEnv` of a call of the crate is made for that call and
+goes with it. An `ExecEnv` that was stopped runs no more code of wasm, and the comment of
+the function says so. It matters to who keeps one: `wasm_application.c` and the C API run
+every call in the singleton of the instance, so a stop of that one is for good. Neither
+stops anything today.
+
+`wasm_runtime_terminate` does not use the flag in a build with no thread manager. It gets
+an instance, which does not say what `ExecEnv` runs, and it only writes a text that a
+loop does not look at, as today. Its doc in `wasm_export.h` gets a sentence that says
+that it needs the thread manager.
 
 The thread that runs writes the text. When `wasm_interp_call_wasm` ends with the flag set
-and no exception, it sets the exception `stopped` in its instance. So a call that a
-function of the host made fails, and does not look like one that returned. Only a build
-with no thread manager does this, since with it the text is already there.
+and no exception, it sets the exception `stopped` in its instance. This is at `output`,
+before it looks for an exception to decide whether to copy the results. So a call that a
+function of the host made fails, and does not look like one that returned. A stop inside
+a call to another instance needs no more: the caller looks at the flag right after the
+call, before it uses the result.
 
 A stop that comes after the last check and before the end makes a call that finished
 fail. The crate gives the same answer today, as `Running::end` says that a stop came.
 
 ### The crate
 
-- `Running::strike` calls `wasm_exec_env_stop`. The lock of `Running` stays: it keeps the
-  `ExecEnv` alive.
+- `Running::strike` calls `wasm_exec_env_stop`, and only then sets `struck`, the opposite
+  of the order of today. `overflow_of` answers "no overflow" when it sees `struck`, which
+  is right only if the code ends before it uses the answer. With `struck` first and the
+  flag not there yet, the code went on as if the function had returned: in two of three
+  runs of 60,000 stops, a recursion with no end gave a normal return to the module. With
+  the flag first, three runs had none.
+- The lock of `Running` stays: it keeps the `ExecEnv` alive. The comments of `Running` and
+  `RunningEnv`, which speak of the locks of the C, change.
 - `overflow_of` clears the exception with `wasm_runtime_clear_exception`, which now does
   not touch the flag, and does not set the stop again. It still gives no overflow if a
   stop came.
@@ -127,6 +193,9 @@ fail. The crate gives the same answer today, as `Running::end` says that a stop 
   take `c/crate.txt`, also check the maps of the collector.
 - The runner has `--timeout` only with the thread manager. Nothing uses it over the
   library of the crate.
+- The runner over the library of the crate leaves the memory to the end of the process
+  (`LEAVE_TEARDOWN_TO_EXIT`), as in the other builds with no thread manager. So
+  `crate-gc-try-table` no longer takes the instances down, and `cargo test` still does.
 
 ## Steps
 
@@ -135,32 +204,74 @@ Each one ends with `check.py` passing.
 1. **The time of a call to another instance** in `examples/speed.rs`. It was in step 1 of
    plan 004, which loses it.
 2. **`WASM_ENABLE_STOP` and `wasm_exec_env_stop`** in the C, with the text at the end of a
-   call. A unit suite with the feature and no thread manager, built for each of the two
-   interpreters: another thread stops a loop of `br`, of `br_if`, of `br_table`, of calls,
-   of tail calls and of a `catch` that goes back; a stop that comes before the call; a call that a function of the
-   host made ends with `stopped`; `poll_oneoff` ends; the next call, in another
-   `ExecEnv`, runs. Each case is seen failing with its check taken out.
-3. **The crate**: `c/crate.txt`, `run.rs`, `ffi.rs` and the docs. In `tests/api/stop.rs`,
-   one stop ends a loop that catches overflows, and one ends a loop of calls between two
-   instances, with a call into each instance after it. The commit has the times before
-   and after.
+   call. The crate still has the thread manager. A unit suite with the feature and no
+   thread manager, built for each of the two interpreters, with GC, exceptions, tail
+   calls and multi-module. Another thread stops, once:
+   - a loop of `br` with no value, with one of 32 and of 64 bits, and with two; of
+     `br_if`, plain, fused with a comparison, and with a value; of `br_table`, also with a
+     depth over 255, which the classic interpreter runs with another instruction; of
+     `br_on_null`, `br_on_non_null`, `br_on_cast` and `br_on_cast_fail`, to an abstract
+     type and to one of the module;
+   - a `throw` and a `throw_ref` whose `catch` is the loop, and one that a callee throws;
+   - calls with no loop: a recursion as that of `fib(70)`, and tail calls, direct, by a
+     table and by a reference;
+   - a loop in another instance, and tail calls between two.
+
+   And: a stop that comes before the call; a call that a function of the host made ends
+   with `stopped`, and its result is not written; a second call in the same `ExecEnv`
+   fails; the next one, in another `ExecEnv`, runs. The legacy `catch` needs a build of
+   the classic interpreter with no GC.
+
+   `libc-wasi/poll-single`, which has no thread manager, gets the feature and a stop of a
+   long `poll_oneoff`, with a signal that ends the slice.
+
+   Each loop is seen failing with its check taken out. Most calls have two checks, at the
+   instruction and at the frame of the callee, and end with either, so they are seen
+   failing with both taken out. In the fast interpreter a direct call inside the module
+   has only the second.
+3. **The crate**: `c/crate.txt`, `run.rs`, `ffi.rs` and the docs. In `tests/api/stop.rs`:
+   - one stop ends a loop that catches overflows, and `try` never answers 0 for a
+     recursion with no end. It has a stack of 64 KiB and hundreds of stops: with the
+     default stack, eight stops passed on code that loses one, and with 64 KiB fewer than
+     a hundred found it. The wrong order in `strike` takes tens of thousands of stops to
+     show, so it is seen failing with a pause between the two stores;
+   - one stop ends a loop of calls between two instances, with a call into each instance
+     after it;
+   - one stop ends a sleep of a minute in a few seconds.
+
+   All of them pass on the code of today, so each is seen failing on code broken on
+   purpose: an `overflow_of` that clears the flag, a `strike` that does not set it, and
+   `posix.c` with no test of it. The commit has the times before and after.
 4. **The end**: `/code-review medium` and `/simplify`; `check.py --slow`, `--coverage` and
    `--sanitize`; `accept.py run` on the three interpreters, and with `--test-gc 97`; the
    fuzzers `run` and `run-gc` for an hour each, and `fast` and `classic` too, as the
    loader changes; the crate in Wine and on AArch64; `tests/programs/run.py`, before and
    after.
 
-Then plan 004 is written again where this one changes it: the text that another thread
-writes, the order of the tests in its loop, its times, and its decision about the builds
-with no thread manager.
+Then plan 004 is written again where this one changes it:
+
+- In the crate no other thread writes a text, and an exception does not set the flag. The
+  function that moves the text under the lock, the `wasm_take_exception` that clears the
+  `ExecEnv` that runs, and the reason to look at an exception before the flag are then
+  only for the builds with the thread manager.
+- A stop has no text while the loop of 004 runs: it is written after the loop ends.
+- The crate becomes a build with no thread manager, where 004 makes these calls slower
+  and not faster (about 1.6 ns, in the table above). Its decision 3 says that the crate
+  always has the thread manager, and its speed step stops if these calls get slower in
+  the crate. Both have to change, or 004 stops there.
 
 ## Risks
 
 - **A loop with no check.** A stop is then lost, as in the first prototype. The unit suite
   has a case for each instruction that can go back, and for each form that the loader
-  gives it.
-- **A flag that is read out of order.** The flag says only that the code has to end, and
-  no other data goes with it.
+  gives it. An instruction that works on much memory, such as `memory.fill`, does not
+  look at the flag, as today: it ends by itself.
+- **A flag that is read out of order.** In the C the flag says only that the code has to
+  end, and no other data goes with it. In the crate `struck` goes with it, and the order
+  in `strike` is what keeps the two together.
+- **An `ExecEnv` that is used again.** `PENDING.md` has the idea of one stack for all the
+  calls of a session. With this plan that needs a way to clear the flag that does not
+  lose a stop of the next call.
 - **Less of the thread manager is tested**, as the crate no longer has it. What stays is
   the runs `threads` of both interpreters and the unit suites that turn it on.
 - **An assertion of the maps of the collector that never ran on the crate.** If one
