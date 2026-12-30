@@ -1251,20 +1251,14 @@ is_same_name(os_file_handle dir1, const char *path1, os_file_handle dir2,
              const char *path2)
 {
     struct name a, b;
-    bool is_same = false;
 
     if (!is_same_file(dir1->handle, dir2->handle)
-        || get_name(path1, &a) != __WASI_ESUCCESS)
+        || get_name(path1, &a) != __WASI_ESUCCESS
+        || get_name(path2, &b) != __WASI_ESUCCESS)
         return false;
-    if (get_name(path2, &b) == __WASI_ESUCCESS) {
-        is_same =
-            CompareStringOrdinal(a.units, a.size / (int)sizeof(WCHAR), b.units,
-                                 b.size / (int)sizeof(WCHAR), TRUE)
-            == CSTR_EQUAL;
-        BH_FREE(b.units);
-    }
-    BH_FREE(a.units);
-    return is_same;
+    return CompareStringOrdinal(a.units, a.size / (int)sizeof(WCHAR), b.units,
+                                b.size / (int)sizeof(WCHAR), TRUE)
+           == CSTR_EQUAL;
 }
 
 /* Whether the file of `handle`, of kind `kind`, can take the place of what
