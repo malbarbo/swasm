@@ -20,9 +20,15 @@ undocumented_unsafe_blocks = "deny"
 arbitrary = { version = "1", default-features = false }
 # Makes the modules to run.
 wasm-smith = { version = "0.263", default-features = false }
+# Runs them too. The collector that never collects starts in less time.
+wasmtime = { version = "49", default-features = false, features = ["cranelift", "gc", "gc-null", "runtime", "std"] }
 # Validates the modules. The version is that of the crate of the root, which does
 # not need `validate`.
 wasmparser = { version = "0.254", default-features = false, features = ["std", "validate", "features"] }
+
+[dev-dependencies]
+# The tests write their modules in the text format.
+wat = "1.254"
 
 [profile.release]
 # A panic ends the fuzzer, which keeps the input.

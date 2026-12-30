@@ -121,13 +121,13 @@ references and exceptions behind JavaScript. The interpreter of the specificatio
 in OCaml, is another process for each module, and serves to say who is right when
 there is a difference.
 
-**When to ask the reference.** At the end of the run, about the modules that
-libFuzzer kept, which are those that reached something new. With the sanitizers it
+**When to ask the reference.** During the run, about one module in 8, and at the end
+about those that libFuzzer kept, which reached something new. With the sanitizers it
 costs more than all the rest together: in 40 s, 6 processes ran 30,300 modules
 without it and 13,700 with it. With an `i32.rotl` changed in both interpreters, 2 of
 the 1,810 modules kept in 30 s showed it, and 1 of 7,083 when each one was compared.
-What this loses is a wrong value that reaches no new code, in a module that is not
-kept.
+The modules that are kept are few, about one in 13 of a short run, and a wrong value
+seldom reaches new code, so they alone are not enough: "Step 3" below.
 
 **The generator.** The crate `wasm-smith` in the process, so that the coverage
 guides it: the input of libFuzzer is the choices of the generator. `wasm-tools
@@ -147,13 +147,15 @@ no call would see what another one left.
     tests/fuzz/fuzz_run.c      what libFuzzer runs for each input
     tests/fuzz/engine.c        one interpreter: runs a module, returns what it did
     tests/fuzz/runtime.c       the runtime of one input, which the loader uses too
+    tests/fuzz/reference.c     the refusals of the loader that are allowed, for both
     tests/fuzz/reference/      gets the generator, and wasmtime
     tests/fuzz/run.py          gets one more fuzzer, `run`, beside `fast` and `classic`
 
 For each input, `fuzz_run.c` makes the module, runs it in the two libraries and
-compares the two records. With an option of ours it also compares them with
-wasmtime: `run.py` runs the same program again over the modules that were kept, so a
-difference is reported, made small and run alone in one way. wasmtime is told not to
+compares the two records. It compares them with wasmtime too for one module in 8,
+chosen by its bytes, and for all with an option of ours: `run.py` runs the same
+program again over the modules that were kept, so a difference is reported, made small
+and run alone in one way. wasmtime is told not to
 use signals, which the sanitizers and libFuzzer take.
 
 A record is a text with a line for each event:
@@ -185,8 +187,8 @@ As in the fuzzer of the loader, a difference is allowed only in a function that
 says so, with its reason:
 
 - the stack: when an engine has an overflow, the comparison of that module ends
-  there, as their frames have different sizes. The stack has 8 MB, which 1,000 of
-  fuel seldom fill;
+  there, as their frames have different sizes. The stack has 8 MB, and 4 MB in
+  wasmtime, which uses the one of the process; 1,000 of fuel seldom fill them;
 - the memory, only against wasmtime: when an engine refuses an allocation, the
   comparison ends there. The interpreters have the same heap, and between them it is
   a finding. It was 1.4% of the modules, most of them an array of a constant
@@ -296,6 +298,12 @@ Changed on purpose, in 30 to 35 s with 5 to 8 processes: `i32.rotl` was found, t
 branch of `i32.eqz` was found, and the branch of `i32.le_u` was not, though
 `joined_pairs.wast` fails with it. A free taken out ends the first module, and so does
 the lack of the version script, which ASan sees too.
+
+**Step 3.** With `i32.rotl` changed in both interpreters, 30 s with 8 processes did not
+find it when wasmtime ran only the 1,946 modules that were kept. With one module in 8
+too, 36 s found it in 7 modules, 4 of them during the run. Without a change, 2,682
+modules that were kept gave no difference, and 107 of them were not compared to
+their end, as an engine had no memory for an object.
 
 ## Decisions of the user
 

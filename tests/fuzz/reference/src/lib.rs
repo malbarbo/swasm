@@ -1,6 +1,8 @@
 //! What the fuzzers in C ask of Rust: what wasmparser says of a module, for
-//! `fuzz_loader.c`, and a module to run, for `fuzz_run.c`. They declare the same types.
+//! `fuzz_loader.c`, and a module to run and what it does in wasmtime, for `fuzz_run.c`.
+//! `reference.h` declares the same types.
 
+mod execute;
 mod generate;
 
 use std::ffi::c_char;
@@ -259,4 +261,31 @@ pub unsafe extern "C" fn generate_module(
     };
     to.copy_from_slice(&bytes);
     bytes.len()
+}
+
+/// Writes at `record` what the module of `size` bytes does in wasmtime, with a 0 at the
+/// end. A record that does not fit in `capacity` bytes is cut.
+///
+/// # Safety
+///
+/// `module` points to `size` bytes, and `record` to `capacity` ones, at least one, that
+/// nothing else uses during the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn run_wasmtime(
+    module: *const u8,
+    size: usize,
+    record: *mut u8,
+    capacity: usize,
+) {
+    // SAFETY: the caller gives the bytes of both.
+    let (module, record) = unsafe {
+        (
+            std::slice::from_raw_parts(module, size),
+            std::slice::from_raw_parts_mut(record, capacity),
+        )
+    };
+    let text = execute::execute(module);
+    let length = text.len().min(capacity - 1);
+    record[..length].copy_from_slice(&text.as_bytes()[..length]);
+    record[length] = 0;
 }

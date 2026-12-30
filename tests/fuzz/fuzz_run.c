@@ -4,7 +4,8 @@
 
 /* What libFuzzer runs for each input, which is the choices of the generator of
    modules. The module that they make runs in the two interpreters, and what it
-   does in each one is compared. */
+   does in each one is compared. A few modules run in wasmtime too, which takes
+   longer than all the rest, and all of them if run.py asks for it. */
 
 #include <stdbool.h>
 #include <stdio.h>
@@ -12,16 +13,15 @@
 #include <string.h>
 
 #include "engine.h"
+#include "reference.h"
 
-/* As in reference/src/lib.rs */
-size_t
-generate_module(const uint8_t *choices, size_t size, uint8_t *module,
-                size_t capacity);
+#define WASMTIME_SAMPLE 8
 
 #define MODULE_SIZE ((size_t)1 << 20)
 
 static uint8_t module[MODULE_SIZE];
 static char fast_record[RECORD_SIZE], classic_record[RECORD_SIZE];
+static char wasmtime_record[RECORD_SIZE];
 
 /* What run.py sets. They are not options, as libFuzzer refuses those that it
    does not know, and not in the input, as it would learn them. */
@@ -30,24 +30,29 @@ static char fast_record[RECORD_SIZE], classic_record[RECORD_SIZE];
 static bool takes_modules;
 /* Where to write the module of an input */
 static const char *module_path;
+/* Compare all with wasmtime, and not one in WASMTIME_SAMPLE */
+static bool asks_wasmtime;
 /* Print the counts at the end */
 static bool prints_counts;
 
 static struct {
     unsigned modules;
     unsigned refused;
+    /* What was not compared to its end, for each reason */
     unsigned no_stack;
+    unsigned no_memory;
     struct Counts of_calls;
 } counts;
 
 static void
 print_counts(void)
 {
-    fprintf(stderr,
-            "counts: %u modules, %u refused, %u with no stack, %u calls, %u "
-            "ended\n",
-            counts.modules, counts.refused, counts.no_stack,
-            counts.of_calls.calls, counts.of_calls.ended);
+    fprintf(
+        stderr,
+        "counts: %u modules, %u refused, %u with no stack, %u with no memory, "
+        "%u calls, %u ended\n",
+        counts.modules, counts.refused, counts.no_stack, counts.no_memory,
+        counts.of_calls.calls, counts.of_calls.ended);
 }
 
 /* A line of a record without its numbers and values, as one mistake gives many
@@ -88,33 +93,97 @@ different(const char *what, const char *left, const char *right)
     print_event(left_line);
     print_event(right_line);
     fprintf(stderr, "\n");
+    /* abort() does not call it */
+    if (prints_counts)
+        print_counts();
     abort();
 }
 
-/* Their frames have other sizes, so only one of them may have an overflow */
+/* Ends both records before the first line in which one of them has the word:
+   what comes after it depends on how much of the call ran. Returns whether
+   there is one. */
 static bool
-has_no_stack(void)
+end_before(const char *word, char *left, char *right)
 {
-    return strstr(fast_record, NO_STACK) || strstr(classic_record, NO_STACK);
+    while (*left && *right) {
+        char *left_end = left + strcspn(left, "\n");
+        char *right_end = right + strcspn(right, "\n");
+        char *left_word = strstr(left, word), *right_word = strstr(right, word);
+
+        if ((left_word && left_word < left_end)
+            || (right_word && right_word < right_end)) {
+            *left = *right = '\0';
+            return true;
+        }
+        left = *left_end ? left_end + 1 : left_end;
+        right = *right_end ? right_end + 1 : right_end;
+    }
+    return false;
+}
+
+static void
+compare(const char *what, const char *left_name, const char *left,
+        const char *right_name, const char *right)
+{
+    if (strcmp(left, right) == 0)
+        return;
+    fprintf(stderr, "--- %s\n%s--- %s\n%s", left_name, left, right_name, right);
+    different(what, left, right);
+}
+
+static void
+compare_with_wasmtime(const uint8_t *bytes, size_t size)
+{
+    static const char load[] = "load: ";
+
+    run_wasmtime(bytes, size, wasmtime_record, sizeof(wasmtime_record));
+    if (strncmp(fast_record, load, sizeof(load) - 1) == 0) {
+        struct Answer answer = reference_answer(bytes, size, false);
+
+        /* The line ends the record */
+        fast_record[strlen(fast_record) - 1] = '\0';
+        if (is_allowed_refusal(fast_record + sizeof(load) - 1, answer.causes))
+            return;
+    }
+    /* Each engine has its own heap, and its own size of an object */
+    if (end_before(NO_MEMORY, fast_record, wasmtime_record))
+        counts.no_memory++;
+    if (end_before(NO_STACK, fast_record, wasmtime_record))
+        counts.no_stack++;
+    compare("wasmtime differs", "fast", fast_record, "wasmtime",
+            wasmtime_record);
+}
+
+/* It depends only on the module, so that an input always does the same */
+static bool
+is_in_sample(const uint8_t *bytes, size_t size)
+{
+    uint32_t hash = 0;
+    size_t i;
+
+    for (i = 0; i < size; i++)
+        hash = hash * 31 + bytes[i];
+    return (hash >> 16) % WASMTIME_SAMPLE == 0;
 }
 
 static void
 run(const uint8_t *bytes, size_t size)
 {
     struct Counts same = { 0 };
+    bool no_stack;
 
     run_fast(bytes, (uint32_t)size, fast_record, &counts.of_calls);
     run_classic(bytes, (uint32_t)size, classic_record, &same);
     counts.modules++;
     counts.refused += strncmp(fast_record, "load: ", 6) == 0;
-    if (strcmp(fast_record, classic_record) == 0)
-        return;
-    if (has_no_stack()) {
-        counts.no_stack++;
-        return;
-    }
-    fprintf(stderr, "--- fast\n%s--- classic\n%s", fast_record, classic_record);
-    different("the interpreters differ", fast_record, classic_record);
+    /* Their frames have other sizes, so only one of them may have an overflow
+     */
+    no_stack = end_before(NO_STACK, fast_record, classic_record);
+    counts.no_stack += no_stack;
+    compare("the interpreters differ", "fast", fast_record, "classic",
+            classic_record);
+    if (!no_stack && (asks_wasmtime || is_in_sample(bytes, size)))
+        compare_with_wasmtime(bytes, size);
 }
 
 /* Only the classic interpreter takes the legacy exceptions. The same answer
@@ -149,6 +218,7 @@ LLVMFuzzerInitialize(int *argc, char ***argv)
     (void)argv;
     takes_modules = getenv("FUZZ_TAKES_MODULES") != NULL;
     module_path = getenv("FUZZ_MODULE_PATH");
+    asks_wasmtime = getenv("FUZZ_ASKS_WASMTIME") != NULL;
     prints_counts = getenv("FUZZ_PRINTS_COUNTS") != NULL;
     check_that_they_are_two();
     if (prints_counts)

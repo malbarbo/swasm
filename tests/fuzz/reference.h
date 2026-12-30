@@ -39,6 +39,10 @@ size_t
 generate_module(const uint8_t *choices, size_t size, uint8_t *module,
                 size_t capacity);
 
+/* Writes what the module does in wasmtime, as the functions of engine.h */
+void
+run_wasmtime(const uint8_t *module, size_t size, char *record, size_t capacity);
+
 /* Whether the loader may refuse a valid module with this message, if it has
    these causes */
 bool

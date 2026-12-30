@@ -7,7 +7,8 @@
 
 fast and classic load modules. An input is a byte that says which allocation
 fails, 0 for none, and a module. run compares what the two interpreters do with
-modules of wasm-smith. An input is the choices that make a module, so it makes
+modules of wasm-smith, and some of them, with all those that it kept, with what
+they do in wasmtime. An input is the choices that make a module, so it makes
 another one after a change of the generator.
 Everything goes to build/fuzz. In the directory of each fuzzer, the inputs that
 reached something new in corpus, and what each run found in findings.
@@ -68,6 +69,8 @@ PROCESS_MEGABYTES = 4096
 SMALL_SECONDS = 10
 
 NO_SETTINGS: Mapping[str, str] = {}
+# What the inputs of a fuzzer run with, but for the long run
+SETTINGS = {"run": {"FUZZ_ASKS_WASMTIME": "1"}}
 SANITIZERS = {
     "ASAN_OPTIONS": "allocator_may_return_null=1:detect_stack_use_after_return=1",
     "UBSAN_OPTIONS": "print_stacktrace=1",
@@ -264,15 +267,21 @@ def run_input(
     return finding_of(log) or Finding("an unknown failure", ""), log
 
 
-def make_small(program: Path, path: Path, finding: Finding, directory: Path) -> Path:
+def make_small(
+    program: Path,
+    path: Path,
+    finding: Finding,
+    directory: Path,
+    settings: Mapping[str, str],
+) -> Path:
     """A smaller input with the same finding, or the same input."""
     small = directory / "small"
     arguments = ["-minimize_crash=1", f"-max_total_time={SMALL_SECONDS}"]
     arguments += [f"-exact_artifact_path={small}", str(path)]
     with (directory / "small.log").open("wb") as output:
-        run_program(program, arguments, output)
+        run_program(program, arguments, output, settings)
     # It keeps any failure, which can be another finding
-    if small.exists() and run_input(program, small)[0] == finding:
+    if small.exists() and run_input(program, small, settings)[0] == finding:
         return small
     return path
 
@@ -282,13 +291,15 @@ def write_finding(
 ) -> None:
     directory.mkdir(parents=True)
     smallest = min(inputs, key=lambda path: path.stat().st_size)
-    data = make_small(program, smallest, finding, directory).read_bytes()
+    settings = SETTINGS.get(fuzzer, NO_SETTINGS)
+    small = make_small(program, smallest, finding, directory, settings)
+    data = small.read_bytes()
     (directory / "input").write_bytes(data)
     # wasm-tools reads this one
     module = directory / "module.wasm"
     if fuzzer != "run":
         module.write_bytes(data[1:])
-    settings = {"FUZZ_MODULE_PATH": str(module)}
+    settings = {**settings, "FUZZ_MODULE_PATH": str(module)}
     (directory / "log").write_text(run_input(program, directory / "input", settings)[1])
 
 
@@ -303,30 +314,44 @@ def corpus_of(fuzzer: str) -> Path:
     return OUT / fuzzer / f"corpus-{generator.hexdigest()[:8]}"
 
 
-def print_counts(program: Path, corpus: Path, jobs: int, directory: Path) -> None:
-    """Says what the modules that were kept do, to see if they are of use."""
-    paths = [str(path) for path in sorted(corpus.iterdir())]
+def run_kept(program: Path, corpus: Path, jobs: int, directory: Path) -> list[Path]:
+    """Compares the modules that were kept with wasmtime. Returns the inputs that
+    fail. It also says what they do, to see if they are of use, and how many each
+    allowed difference took out."""
+    paths = sorted(corpus.iterdir())
+    settings = {**SETTINGS["run"], "FUZZ_PRINTS_COUNTS": "1"}
+
+    def run_part(number: int) -> tuple[list[Path], str]:
+        part = paths[number::jobs]
+        failed = []
+        logs = ""
+        while part:
+            path = directory / f"kept-{number}.log"
+            with path.open("wb") as output:
+                status = run_program(program, list(map(str, part)), output, settings)
+            log = path.read_text(errors="replace")
+            logs += log
+            if status == 0:
+                break
+            # The process ends at the first one that fails
+            started = re.findall(r"^Running: (.*)", log, re.MULTILINE)
+            if not started:
+                raise SystemExit(f"the fuzzer did not run, see {path}")
+            failed.append(Path(started[-1]))
+            part = part[part.index(failed[-1]) + 1 :]
+        return failed, logs
+
     totals: Counter[str] = Counter()
-
-    def count(number: int) -> str:
-        log = directory / f"counts-{number}.log"
-        with log.open("wb") as output:
-            run_program(
-                program, paths[number::jobs], output, {"FUZZ_PRINTS_COUNTS": "1"}
-            )
-        return log.read_text(errors="replace")
-
+    failed = []
     with concurrent.futures.ThreadPoolExecutor(jobs) as pool:
-        for log in pool.map(count, range(min(jobs, len(paths)))):
-            line = re.search(r"^counts: (.*)", log, re.MULTILINE)
-            if not line:
-                raise SystemExit(f"a kept input fails, see {directory}")
-            for number, what in re.findall(r"(\d+) ([^,]+)", line[1]):
-                totals[what] += int(number)
-    print(
-        "run: of what was kept,",
-        ", ".join(f"{number} {what}" for what, number in totals.items()),
-    )
+        for part_failed, logs in pool.map(run_part, range(jobs)):
+            failed += part_failed
+            for line in re.findall(r"^counts: (.*)", logs, re.MULTILINE):
+                for number, what in re.findall(r"(\d+) ([^,]+)", line):
+                    totals[what] += int(number)
+    counts = ", ".join(f"{number} {what}" for what, number in totals.items())
+    print(f"run: kept and run in wasmtime: {counts}", flush=True)
+    return failed
 
 
 def fuzz(fuzzer: str, seconds: int, jobs: int) -> int:
@@ -357,15 +382,16 @@ def fuzz(fuzzer: str, seconds: int, jobs: int) -> int:
     if not progress:
         raise SystemExit(f"the fuzzer did not run, see {log}")
     print(f"{fuzzer}: {progress[-1]}", flush=True)
-    if fuzzer == "run":
-        print_counts(program, corpus, jobs, findings)
 
     groups: dict[Finding, list[Path]] = {}
     paths = sorted(inputs.iterdir())
+    settings = SETTINGS.get(fuzzer, NO_SETTINGS)
+    if fuzzer == "run":
+        paths += run_kept(program, corpus, jobs, findings)
     alone = 0
     with concurrent.futures.ThreadPoolExecutor(jobs) as pool:
         for path, (finding, _) in zip(
-            paths, pool.map(lambda path: run_input(program, path), paths)
+            paths, pool.map(lambda path: run_input(program, path, settings), paths)
         ):
             if finding:
                 groups.setdefault(finding, []).append(path)
@@ -389,7 +415,7 @@ def run_case(fuzzer: str, case: Path, jobs: int) -> bool:
     """Runs a module, or an input. Returns whether there is no finding."""
     program = build(fuzzer, jobs)
     data = case.read_bytes()
-    settings = {}
+    settings = dict(SETTINGS.get(fuzzer, NO_SETTINGS))
     if data.startswith(MAGIC):
         if fuzzer == "run":
             settings["FUZZ_TAKES_MODULES"] = "1"
