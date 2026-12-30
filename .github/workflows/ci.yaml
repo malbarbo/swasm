@@ -42,6 +42,14 @@ jobs:
           - os: macos-15
             target: aarch64-apple-darwin
 
+          # Its image has the clang-cl of LLVM in the PATH.
+          - os: windows-2022
+            target: x86_64-pc-windows-msvc
+
+    defaults:
+      run:
+        shell: bash
+
     steps:
       - uses: actions/checkout@v7
 
@@ -71,18 +79,3 @@ jobs:
       # To compare a system with another, and not with the run before.
       - name: Speed
         run: cargo run --locked --release --example speed --target ${{ matrix.target }}
-
-  # The compiler that the crate is going to need on Windows.
-  clang-cl:
-    name: clang-cl
-    runs-on: windows-2022
-    defaults:
-      run:
-        shell: bash
-
-    steps:
-      - name: Find
-        run: |
-          which -a clang-cl || true
-          find "/c/Program Files/Microsoft Visual Studio/2022" -name clang-cl.exe
-          clang-cl --version

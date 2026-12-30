@@ -350,6 +350,6 @@ The prefix is the part of the tree: `crate:` for `src/`, `fast:`, `classic:`, `l
 - The workflow of GitHub, `.github/workflows/ci.yaml`, does not use the flake, which is
   only for x86_64 Linux. It takes the version of Rust from `flake.nix`, and the C
   compiler from the machine that runs it. It runs `cargo test` on Linux with musl and
-  on macOS, on x86_64 and arm64.
+  on macOS, on x86_64 and arm64, and on Windows on x86_64.
 - `accept.py` and `run.py` take the compilers of the three languages from their
   own checkouts.
