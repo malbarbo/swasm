@@ -1,6 +1,8 @@
 # Run generated modules and compare the results
 
-Status: reviewed
+Status: in progress, from `0f9f6bd`
+
+The user approved it on 2026-12-29, with its two open decisions.
 
 A subagent checked it against the code, with a build of the whole design. Because of
 it the libraries have a version script of the linker, and a check that they are two;
@@ -276,6 +278,6 @@ the fourth hour of a build still finds something.
 
 ## Decisions of the user
 
-- `wasm-smith`, `arbitrary` and `wasmtime` enter the crate of the fuzzer, and
-  `tests/check.py` compiles them to check it.
-- The `unsafe` of its functions that C calls.
+`wasm-smith`, `arbitrary` and `wasmtime` enter the crate of the fuzzer, and
+`tests/check.py` compiles them to check it. The functions of that crate that C calls
+may be `unsafe`, each with its reason.
