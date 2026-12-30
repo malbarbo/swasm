@@ -115,10 +115,11 @@ class StopTest : public testing::TestWithParam<const char *>
     void TearDown() override
     {
         loaded.reset();
+        /* It releases the bytes of the modules that linked read */
+        wasm_runtime_destroy();
 #if WASM_ENABLE_MULTI_MODULE != 0
         linked.reset();
 #endif
-        wasm_runtime_destroy();
     }
 
     /* Calls the export name, and gives its exception, or an empty text */
