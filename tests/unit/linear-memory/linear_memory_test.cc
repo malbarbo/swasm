@@ -124,9 +124,9 @@ width_mask(uint32 width)
 }
 
 static bool
-load_module(Module &m)
+load_module(Module &m, const char *name = MODULE_BASE)
 {
-    std::string path = get_test_binary_dir() + "/" + MODULE_BASE;
+    std::string path = get_test_binary_dir() + "/" + name;
     path += ".wasm";
 
     uint32 size = 0;
@@ -456,6 +456,30 @@ TEST_F(linear_memory_test, bulk_copy)
 
     unload_module(m);
 }
+
+#if WASM_ENABLE_MEMORY64 == 0
+/* Without guard pages, such a memory has no address: UBSan sees one that is
+   used */
+TEST_F(linear_memory_test, bulk_without_pages)
+{
+    Module m;
+
+    ASSERT_TRUE(load_module(m, "no_pages"));
+    for (const char *name : { "fill", "copy", "init" }) {
+        SCOPED_TRACE(name);
+        for (uint32 length : { 0, 1 }) {
+            ArgBuf args;
+            std::string exception;
+
+            args.i32(length);
+            EXPECT_EQ(length == 0, call_export(m, name, args, exception));
+            if (length)
+                EXPECT_NE(std::string::npos, exception.find(OOB_MSG));
+        }
+    }
+    unload_module(m);
+}
+#endif
 
 TEST_F(linear_memory_test, scalar_load)
 {

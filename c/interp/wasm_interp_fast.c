@@ -5779,7 +5779,9 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
                         }
 #endif
 
-                        memset(mdst, fill_val, len);
+                        /* a memory without pages has no address */
+                        if (len)
+                            memset(mdst, fill_val, len);
                         break;
                     }
 #endif /* WASM_ENABLE_BULK_MEMORY_OPT */
