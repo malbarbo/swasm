@@ -723,7 +723,18 @@ fn a_rename_that_fails_keeps_the_directory_it_would_replace() {
     assert_eq!(guest.rename("d", "d/e"), Err(EINVAL));
     assert_eq!(guest.rename("d", "d/e/f"), Err(EINVAL));
     assert_eq!(guest.rename("d", "d/f"), Err(EINVAL));
-    assert_eq!(names(&dir.path().join("d")), ["e"]);
+    // What is there does not change the error.
+    fs::write(dir.path().join("d/e/x"), "").unwrap();
+    fs::write(dir.path().join("d/f"), "").unwrap();
+    assert_eq!(guest.rename("d", "d/e"), Err(EINVAL));
+    // macOS looks first at the kind of what is there.
+    let error = if cfg!(target_os = "macos") {
+        ENOTDIR
+    } else {
+        EINVAL
+    };
+    assert_eq!(guest.rename("d", "d/f"), Err(error));
+    assert_eq!(names(&dir.path().join("d")), ["e", "f"]);
 }
 
 /// What only Windows has. No other system says what the results are.

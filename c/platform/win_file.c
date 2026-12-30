@@ -1361,7 +1361,7 @@ os_renameat(os_file_handle old_handle, const char *old_path,
 {
     HANDLE opened, replaced = NULL;
     NTSTATUS status = 0;
-    __wasi_filetype_t kind;
+    __wasi_filetype_t kind = __WASI_FILETYPE_UNKNOWN;
     bool is_same;
     __wasi_errno_t error;
 
@@ -1388,11 +1388,12 @@ os_renameat(os_file_handle old_handle, const char *old_path,
                      new_handle, new_path, &status);
     if (NT_FAILED(status) && is_missing(status))
         error = rename_older(opened, new_handle, new_path, replaced);
-    /* The system says that the directory is in use or that it denies access */
+done:
+    /* A directory that goes into itself has this error on Linux whatever is
+       there. The system says that it is in use or that it denies access. */
     if (error != __WASI_ESUCCESS && kind == __WASI_FILETYPE_DIRECTORY
         && is_inside(new_handle->handle, opened))
         error = __WASI_EINVAL;
-done:
     if (replaced != NULL)
         CloseHandle(replaced);
     CloseHandle(opened);
