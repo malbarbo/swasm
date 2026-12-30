@@ -132,6 +132,14 @@ typedef struct WASMExecEnv {
 #endif
 #endif
 
+#if WASM_ENABLE_MULTI_MODULE != 0
+    /* The function of another instance that a tail call left for who called the
+       interpreter to call, and its instance, or NULL. Its arguments are above
+       the top of the wasm stack, where a call puts them. */
+    struct WASMFunctionInstance *tail_callee;
+    struct WASMModuleInstance *tail_callee_inst;
+#endif
+
     /* attachment for native function */
     void *attachment;
 

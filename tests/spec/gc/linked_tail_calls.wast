@@ -1,0 +1,67 @@
+;; A tail call to a function of another instance takes no stack, whatever the
+;; instruction and whoever made the first call.
+
+(module $first
+  (type $f (func (param i32 i64) (result i64)))
+  (type $g (func (param i64 i32 f64) (result i64)))
+  (table $t (export "t") 4 funcref)
+  ;; each $f calls a $g of the other instance, with n - 1 and sum + n
+  (func (export "indirect") (type $f)
+    (if (i32.eqz (local.get 0)) (then (return (local.get 1))))
+    (return_call_indirect $t (type $g)
+      (i64.add (local.get 1) (i64.extend_i32_u (local.get 0)))
+      (i32.sub (local.get 0) (i32.const 1)) (f64.const 0.5) (i32.const 0)))
+  (func (export "ref") (type $f)
+    (if (i32.eqz (local.get 0)) (then (return (local.get 1))))
+    (return_call_ref $g
+      (i64.add (local.get 1) (i64.extend_i32_u (local.get 0)))
+      (i32.sub (local.get 0) (i32.const 1)) (f64.const 0.5)
+      (ref.cast (ref $g) (table.get $t (i32.const 1)))))
+  (func (export "trap") (type $f)
+    (if (i32.eqz (local.get 0)) (then (unreachable)))
+    (return_call_indirect $t (type $g)
+      (local.get 1) (i32.sub (local.get 0) (i32.const 1)) (f64.const 0.5)
+      (i32.const 2))))
+(register "first" $first)
+
+(module $second
+  (type $f (func (param i32 i64) (result i64)))
+  (type $g (func (param i64 i32 f64) (result i64)))
+  (import "first" "t" (table $t 4 funcref))
+  (import "first" "indirect" (func $indirect (type $f)))
+  (import "first" "ref" (func $ref (type $f)))
+  (import "first" "trap" (func $trap (type $f)))
+  (elem (table $t) (i32.const 0) func $g0 $g1 $g2)
+  (elem declare func $ref)
+  (func $g0 (type $g)
+    (if (f64.ne (local.get 2) (f64.const 0.5)) (then (unreachable)))
+    (return_call $indirect (local.get 1) (local.get 0)))
+  (func $g1 (type $g)
+    (if (f64.ne (local.get 2) (f64.const 0.5)) (then (unreachable)))
+    (return_call_ref $f (local.get 1) (local.get 0) (ref.func $ref)))
+  (func $g2 (type $g) (return_call $trap (local.get 1) (local.get 0)))
+  ;; the first call is a tail call of the function that the host called
+  (func (export "tail") (param i32) (result i64)
+    (return_call $indirect (local.get 0) (i64.const 0)))
+  (func (export "tail_ref") (param i32) (result i64)
+    (return_call $ref (local.get 0) (i64.const 0)))
+  (func (export "tail_trap") (param i32) (result i64)
+    (return_call $trap (local.get 0) (i64.const 0)))
+  ;; the caller goes on after the call
+  (func $twice (export "twice") (param i32) (result i64) (local $kept i64)
+    (local.set $kept (i64.const 1000))
+    (i64.add (local.get $kept)
+      (i64.add (call $indirect (local.get 0) (i64.const 0))
+               (call $ref (local.get 0) (i64.const 0)))))
+  ;; and so does the caller of a function that tail calls
+  (func $tail_twice (param i32) (result i64) (return_call $twice (local.get 0)))
+  (func (export "nested") (param i32) (result i64)
+    (i64.sub (call $tail_twice (local.get 0)) (i64.const 1000))))
+
+(assert_return (invoke "tail" (i32.const 3)) (i64.const 6))
+(assert_return (invoke "tail" (i32.const 1000000)) (i64.const 500000500000))
+(assert_return (invoke "tail_ref" (i32.const 1000000)) (i64.const 500000500000))
+(assert_return (invoke "twice" (i32.const 1000000)) (i64.const 1000001001000))
+(assert_return (invoke "nested" (i32.const 1000000)) (i64.const 1000001000000))
+(assert_trap (invoke "tail_trap" (i32.const 1000000)) "unreachable")
+(assert_return (invoke "twice" (i32.const 3)) (i64.const 1012))

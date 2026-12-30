@@ -1451,20 +1451,18 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
                                WASMFunctionInstance *cur_func,
                                WASMInterpFrame *prev_frame);
 
+/* Calls a function of another instance, whose arguments are above the top of
+   the wasm stack, and then the ones that it tail calls in other instances, one
+   after the other, so that they take no native stack */
 static void
-wasm_interp_call_func_import(WASMModuleInstance *module_inst,
-                             WASMExecEnv *exec_env,
-                             WASMFunctionInstance *cur_func,
-                             WASMInterpFrame *prev_frame)
+call_func_of_other_inst(WASMModuleInstance *module_inst, WASMExecEnv *exec_env,
+                        WASMModuleInstance *callee_inst,
+                        WASMFunctionInstance *callee,
+                        WASMInterpFrame *prev_frame)
 {
-    WASMModuleInstance *sub_module_inst = cur_func->import_module_inst;
-    WASMFunctionInstance *sub_func_inst = cur_func->import_func_inst;
-    WASMFunctionImport *func_import = cur_func->u.func_import;
     uint8 *ip = prev_frame->ip;
-    char buf[128];
-    WASMExecEnv *sub_module_exec_env = NULL;
-    uintptr_t aux_stack_origin_boundary = 0;
-    uintptr_t aux_stack_origin_bottom = 0;
+    uintptr_t aux_stack_origin_boundary = exec_env->aux_stack_boundary;
+    uintptr_t aux_stack_origin_bottom = exec_env->aux_stack_bottom;
 
     /*
      * perform stack overflow check before calling
@@ -1474,63 +1472,103 @@ wasm_interp_call_func_import(WASMModuleInstance *module_inst,
         return;
     }
 
-    if (!sub_func_inst) {
+    /* set ip NULL to make call_func_bytecode return after executing
+       this function */
+    prev_frame->ip = NULL;
+#if WASM_ENABLE_GC != 0
+    /* the frame of wasm_interp_call_wasm has no ip */
+    if (ip)
+        prev_frame->import_call_ip = ip;
+#endif
+
+    while (true) {
+        /* Switch exec_env but keep using the same one by replacing necessary
+         * variables */
+        WASMExecEnv *callee_exec_env = wasm_runtime_get_exec_env_singleton(
+            (WASMModuleInstanceCommon *)callee_inst);
+
+        if (!callee_exec_env) {
+            wasm_set_exception(module_inst, "create singleton exec_env failed");
+            break;
+        }
+        wasm_exec_env_set_module_inst(exec_env,
+                                      (WASMModuleInstanceCommon *)callee_inst);
+        exec_env->aux_stack_boundary = callee_exec_env->aux_stack_boundary;
+        exec_env->aux_stack_bottom = callee_exec_env->aux_stack_bottom;
+
+        if (callee->is_import_func) {
+            /* a native function, called by a reference the callee's module
+               made */
+            wasm_interp_call_func_native(callee_inst, exec_env, callee,
+                                         prev_frame);
+            break;
+        }
+        wasm_interp_call_func_bytecode(callee_inst, exec_env, callee,
+                                       prev_frame);
+        if (!exec_env->tail_callee)
+            break;
+        callee = exec_env->tail_callee;
+        callee_inst = exec_env->tail_callee_inst;
+        exec_env->tail_callee = NULL;
+    }
+
+    /* restore ip and other replaced */
+    prev_frame->ip = ip;
+    exec_env->aux_stack_boundary = aux_stack_origin_boundary;
+    exec_env->aux_stack_bottom = aux_stack_origin_bottom;
+    callee_inst = (WASMModuleInstance *)exec_env->module_inst;
+    wasm_exec_env_restore_module_inst(exec_env,
+                                      (WASMModuleInstanceCommon *)module_inst);
+    /* that passed the callee's exception, if any, to this module; left in the
+       callee's module too, it would come back with the next call into it, even
+       one that returns normally */
+    if (callee_inst != module_inst && wasm_get_exception(callee_inst))
+        wasm_set_exception_local(callee_inst, NULL);
+}
+
+static void
+wasm_interp_call_func_import(WASMModuleInstance *module_inst,
+                             WASMExecEnv *exec_env,
+                             WASMFunctionInstance *cur_func,
+                             WASMInterpFrame *prev_frame)
+{
+    if (!cur_func->import_func_inst) {
+        const WASMFunctionImport *func_import = cur_func->u.func_import;
+        char buf[128];
+
         snprintf(buf, sizeof(buf),
                  "failed to call unlinked import function (%s, %s)",
                  func_import->module_name, func_import->field_name);
         wasm_set_exception(module_inst, buf);
         return;
     }
-
-    /* Switch exec_env but keep using the same one by replacing necessary
-     * variables */
-    sub_module_exec_env = wasm_runtime_get_exec_env_singleton(
-        (WASMModuleInstanceCommon *)sub_module_inst);
-    if (!sub_module_exec_env) {
-        wasm_set_exception(module_inst, "create singleton exec_env failed");
-        return;
-    }
-
-    /* - module_inst */
-    wasm_exec_env_set_module_inst(exec_env,
-                                  (WASMModuleInstanceCommon *)sub_module_inst);
-    /* - aux_stack_boundary */
-    aux_stack_origin_boundary = exec_env->aux_stack_boundary;
-    exec_env->aux_stack_boundary = sub_module_exec_env->aux_stack_boundary;
-    /* - aux_stack_bottom */
-    aux_stack_origin_bottom = exec_env->aux_stack_bottom;
-    exec_env->aux_stack_bottom = sub_module_exec_env->aux_stack_bottom;
-
-    /* set ip NULL to make call_func_bytecode return after executing
-       this function */
-    prev_frame->ip = NULL;
-#if WASM_ENABLE_GC != 0
-    /* a function of another module that tail calls one of a third has the
-       same prev_frame */
-    if (ip)
-        prev_frame->import_call_ip = ip;
-#endif
-
-    /* call function of sub-module*/
-    if (!sub_func_inst->is_import_func)
-        wasm_interp_call_func_bytecode(sub_module_inst, exec_env, sub_func_inst,
-                                       prev_frame);
-    else
-        /* a native function, called by a reference the sub module made */
-        wasm_interp_call_func_native(sub_module_inst, exec_env, sub_func_inst,
-                                     prev_frame);
-
-    /* restore ip and other replaced */
-    prev_frame->ip = ip;
-    exec_env->aux_stack_boundary = aux_stack_origin_boundary;
-    exec_env->aux_stack_bottom = aux_stack_origin_bottom;
-    wasm_exec_env_restore_module_inst(exec_env,
-                                      (WASMModuleInstanceCommon *)module_inst);
-    /* that passed the sub module's exception, if any, to this module; left
-       in the sub module too, it would come back with the next call into it,
-       even one that returns normally */
-    wasm_set_exception_local(sub_module_inst, NULL);
+    call_func_of_other_inst(module_inst, exec_env, cur_func->import_module_inst,
+                            cur_func->import_func_inst, prev_frame);
 }
+
+/* What the caller of wasm_interp_call_func_bytecode does after it, for a tail
+   call that left the interpreter */
+static void
+call_tail_callee(WASMModuleInstance *module_inst, WASMExecEnv *exec_env,
+                 WASMInterpFrame *prev_frame)
+{
+    WASMFunctionInstance *callee = exec_env->tail_callee;
+
+    if (callee) {
+        exec_env->tail_callee = NULL;
+        call_func_of_other_inst(module_inst, exec_env,
+                                exec_env->tail_callee_inst, callee, prev_frame);
+    }
+}
+
+/* Leaves the tail call of cur_func, of another instance, to who called the
+   interpreter */
+#define LEAVE_TAIL_CALL()                                          \
+    do {                                                           \
+        exec_env->tail_callee = cur_func->import_func_inst;        \
+        exec_env->tail_callee_inst = cur_func->import_module_inst; \
+        return;                                                    \
+    } while (0)
 #endif
 
 #if WASM_ENABLE_THREAD_MGR != 0
@@ -8194,8 +8232,11 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
         /* frame is the caller's, or with a tail call the one of the
            caller's caller */
 #if WASM_ENABLE_MULTI_MODULE != 0
-        if (cur_func->import_func_inst)
+        if (cur_func->import_func_inst) {
+            if (!frame->ip)
+                LEAVE_TAIL_CALL();
             wasm_interp_call_func_import(module, exec_env, cur_func, frame);
+        }
         else
 #endif
             wasm_interp_call_func_native(module, exec_env, cur_func, frame);
@@ -8469,6 +8510,9 @@ wasm_interp_call_wasm(WASMModuleInstance *module_inst, WASMExecEnv *exec_env,
     }
     else {
         wasm_interp_call_func_bytecode(module_inst, exec_env, function, frame);
+#if WASM_ENABLE_MULTI_MODULE != 0
+        call_tail_callee(module_inst, exec_env, frame);
+#endif
     }
 
 #if WASM_ENABLE_EXCE_HANDLING != 0

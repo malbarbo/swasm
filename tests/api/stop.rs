@@ -175,3 +175,23 @@ fn a_start_function_catches_an_overflow_after_a_call_that_a_stop_ended() {
         (start $start))"#;
     link(&mut session, start, &[]).unwrap();
 }
+
+/// Each one takes no stack, so only a stop ends them.
+#[test]
+fn the_stopper_ends_tail_calls_between_two_modules() {
+    let mut session = session();
+    let first = r#"(module
+        (table $t (export "t") 1 funcref)
+        (func (export "f") (return_call_indirect $t (i32.const 0))))"#;
+    let [t, f] = exports(&mut session, first, ["t", "f"]);
+    let second = r#"(module
+        (import "repl" "t" (table $t 1 funcref))
+        (import "repl" "f" (func $f))
+        (elem (i32.const 0) $run)
+        (func $run (export "run") (return_call $f)))"#;
+    for _ in 0..3 {
+        let trap = struck(&mut session, second, &[&t, &f]);
+        assert_eq!(trap.kind, TrapKind::Interrupt);
+    }
+    assert_eq!(run(&mut session, EMPTY), Ok(()));
+}

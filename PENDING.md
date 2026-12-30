@@ -85,8 +85,6 @@ closes an item deletes its line; the commit that opens an item adds it.
 
 ## Known limits
 
-- **A tail call to another instance takes native stack**, so two modules that tail
-  call each other end in a stack overflow.
 - **`exnref` without GC is refused at load.**
 - **SIMD accesses only memory 0**: the loader refuses a memory index in the
   `memarg` of a v128.

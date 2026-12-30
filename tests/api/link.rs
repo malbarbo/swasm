@@ -318,3 +318,28 @@ fn a_function_of_the_host_imported_under_a_super_type_keeps_its_type() {
             (export "f" (func $f)))"#,
     );
 }
+
+#[test]
+fn a_tail_call_to_another_module_takes_no_stack() {
+    let mut session = session();
+    let first = r#"(module
+        (type $f (func (param i32) (result i32)))
+        (table $t (export "t") 1 funcref)
+        (func $even (export "even") (type $f)
+            (if (i32.eqz (local.get 0)) (then (return (i32.const 1))))
+            (return_call_indirect $t (type $f)
+                (i32.sub (local.get 0) (i32.const 1)) (i32.const 0))))"#;
+    let [t, even] = exports(&mut session, first, ["t", "even"]);
+    let second = r#"(module
+        (type $f (func (param i32) (result i32)))
+        (import "repl" "t" (table $t 1 funcref))
+        (import "repl" "even" (func $even (type $f)))
+        (elem (i32.const 0) $odd)
+        (func $odd (type $f)
+            (if (i32.eqz (local.get 0)) (then (return (i32.const 0))))
+            (return_call $even (i32.sub (local.get 0) (i32.const 1))))
+        (func (export "run")
+            (if (i32.ne (call $even (i32.const 1000000)) (i32.const 1)) (then unreachable))
+            (if (i32.ne (call $odd (i32.const 1000000)) (i32.const 0)) (then unreachable))))"#;
+    assert_eq!(run_with(&mut session, second, &[&t, &even]), Ok(()));
+}
