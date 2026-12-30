@@ -5,8 +5,6 @@ closes an item deletes its line; the commit that opens an item adds it.
 
 ## Next
 
-- **Run the modules that a generator makes**, and compare the results with
-  wasmtime: the fuzzer of the loader (`tests/fuzz`) runs none.
 - **The fuzzer has only the features of `c/crate.txt`**: the branch hints, the
   custom name section, SIMD, threads, memory64, multi-memory and stringref are not
   fuzzed.

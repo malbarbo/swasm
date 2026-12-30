@@ -1,6 +1,6 @@
 # Run generated modules and compare the results
 
-Status: in progress, from `0f9f6bd`
+Status: done, on 2026-12-30, from `0f9f6bd` to `96de102`
 
 The user approved it on 2026-12-29, with its two open decisions.
 
@@ -330,6 +330,10 @@ crate. libFuzzer learned the name `__post_instantiate` from a comparison, and th
 calls an export with that name by itself. The crate gives the C no such name
 (`src/relink.rs`), so the generator now makes no module with one.
 
+The third hour, over the final runtime, ran 3,348,725 modules in `run`, which found
+nothing, and 3,918,408 in `run-gc`, which found only that name again, as its generator
+was still the old one. With the new one, a minute of each found nothing.
+
 The modules that the two hours kept run 79% of the lines of `wasm_interp_fast.c`, 84%
 of `wasm_interp_classic.c`, 76% of `gc_object.c` and 68% of `ems_gc.c`. The
 instructions that none of them reaches in an interpreter are those that the loader
@@ -348,3 +352,34 @@ reach:
 `wasm-smith`, `arbitrary` and `wasmtime` enter the crate of the fuzzer, and
 `tests/check.py` compiles them to check it. The functions of that crate that C calls
 may be `unsafe`, each with its reason.
+
+## What landed
+
+The fuzzers `run` and `run-gc`, in `tests/fuzz`: wasm-smith makes a module, the fast
+and the classic interpreter run it with the sanitizers, and wasmtime runs one in 8 of
+them and all that are kept. Each kind of check was seen finding an instruction, a
+free or a root that was changed on purpose. The branch of a rare joined pair is not
+found in a minute, so `tests/spec/gc/joined_pairs.wast` has those pairs.
+
+Fixed because of it, each with a test:
+
+- a table whose initializer makes a struct or an array was refused;
+- a global that copies a global with a `ref.func` got the index of the function in the
+  place of a reference. The initializer of each global is now evaluated in one way;
+- a `memory.fill` of 0 bytes in a memory without pages gave a null pointer to `memset`;
+- the import of a table whose elements can not be null was refused with the message of
+  a module that is not valid. The fuzzer of the loader found it, in the run below.
+
+One defect is of wasmtime, the order of the traps of `array.copy`
+(`bugs/wasmtime-array-copy-trap`), and is not reported yet.
+
+The long runs, with 8 processes for each build, are in "What the steps showed": in
+three hours, 10.3 million modules in `run` and, in the two hours counted there, 7.3
+million in `run-gc`. The last hour found no defect. As the plan changed the loader,
+its fuzzer ran for an hour too, with 6 processes for each build: 311.6 million modules
+in the classic interpreter, with no finding, and 146.1 million in the fast one, which
+found the message above. After that fix only runs of a minute were made, with no
+finding.
+
+Not done, and in `PENDING.md`: the features that are not in `c/crate.txt`, and the
+report to wasmtime.
