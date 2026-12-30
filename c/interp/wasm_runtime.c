@@ -5215,6 +5215,16 @@ wasm_interp_report_failed_call(struct WASMExecEnv *exec_env)
 }
 #endif /* end of WASM_ENABLE_DUMP_CALL_STACK */
 
+void
+wasm_interp_report_stop(WASMModuleInstance *module_inst,
+                        struct WASMExecEnv *exec_env)
+{
+#if WASM_ENABLE_STOP != 0 && WASM_ENABLE_THREAD_MGR == 0
+    if (wasm_exec_env_is_stopped(exec_env) && !wasm_get_exception(module_inst))
+        wasm_set_exception(module_inst, "stopped");
+#endif
+}
+
 #if WASM_ENABLE_GC != 0
 bool
 wasm_array_init_data(WASMModuleInstance *module_inst, uint32 seg_index,

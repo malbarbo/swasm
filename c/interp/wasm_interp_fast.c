@@ -8500,12 +8500,7 @@ wasm_interp_call_wasm(WASMModuleInstance *module_inst, WASMExecEnv *exec_env,
 #endif
 
 output:
-#if WASM_ENABLE_STOP != 0 && WASM_ENABLE_THREAD_MGR == 0
-    /* The code that a stop ended left no result */
-    if (wasm_exec_env_is_stopped(exec_env)
-        && !wasm_copy_exception(module_inst, NULL))
-        wasm_set_exception(module_inst, "stopped");
-#endif
+    wasm_interp_report_stop(module_inst, exec_env);
     /* Output the return value to the caller */
     if (!wasm_copy_exception(module_inst, NULL)) {
         for (i = 0; i < function->ret_cell_num; i++)

@@ -349,3 +349,16 @@ wasm_exec_env_stop(WASMExecEnv *exec_env)
                                 WASM_SUSPEND_FLAG_TERMINATE);
 }
 #endif
+
+#if WASM_ENABLE_STOP != 0
+bool
+wasm_exec_env_is_stopped(WASMExecEnv *exec_env)
+{
+    uint32 flags;
+
+    WASM_SUSPEND_FLAGS_LOCK(exec_env->wait_lock);
+    flags = WASM_SUSPEND_FLAGS_GET(exec_env->suspend_flags);
+    WASM_SUSPEND_FLAGS_UNLOCK(exec_env->wait_lock);
+    return (flags & WASM_SUSPEND_FLAG_TERMINATE) != 0;
+}
+#endif

@@ -16,9 +16,6 @@
 #include "util/bh_platform.h"
 #include "wasi/src/blocking_op.h"
 #include "runtime/wasm_exec_env.h"
-#if WASM_ENABLE_THREAD_MGR != 0
-#include "threads/thread_manager.h"
-#endif
 #include "wasi/include/wasmtime_ssp.h"
 #include "platform/libc_errno.h"
 #include "wasi/src/locking.h"
@@ -2253,12 +2250,7 @@ wasmtime_ssp_poll_oneoff(wasm_exec_env_t exec_env, struct fd_table *curfds,
         else if (*nevents == 0)
             error = blocking_op_sleep(exec_env, wait);
 
-#if WASM_ENABLE_THREAD_MGR != 0
-        if (wasm_cluster_is_thread_terminated(exec_env)) {
-            error = __WASI_EINTR;
-            break;
-        }
-#elif WASM_ENABLE_STOP != 0
+#if WASM_ENABLE_STOP != 0
         if (wasm_exec_env_is_stopped(exec_env)) {
             error = __WASI_EINTR;
             break;

@@ -1059,6 +1059,12 @@ wasm_get_table_inst(const WASMModuleInstance *module_inst, uint32 tbl_idx)
     return tbl_inst;
 }
 
+/* The code that a stop ended left no result: gives its call an exception. With
+   the thread manager, who ends the code does it. */
+void
+wasm_interp_report_stop(WASMModuleInstance *module_inst,
+                        struct WASMExecEnv *exec_env);
+
 #if WASM_ENABLE_DUMP_CALL_STACK != 0
 
 #if WASM_ENABLE_COPY_CALL_STACK != 0

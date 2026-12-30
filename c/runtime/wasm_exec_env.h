@@ -314,14 +314,12 @@ wasm_exec_env_restore_module_inst(
    "stopped". It is for good: exec_env runs no more code of wasm. */
 void
 wasm_exec_env_stop(WASMExecEnv *exec_env);
+#endif
 
-static inline bool
-wasm_exec_env_is_stopped(WASMExecEnv *exec_env)
-{
-    return (WASM_SUSPEND_FLAGS_GET(exec_env->suspend_flags)
-            & WASM_SUSPEND_FLAG_TERMINATE)
-           != 0;
-}
+#if WASM_ENABLE_STOP != 0
+/* Whether the code of exec_env has to end */
+bool
+wasm_exec_env_is_stopped(WASMExecEnv *exec_env);
 #endif
 
 void

@@ -1467,10 +1467,11 @@ call_tail_callee(WASMModuleInstance *module_inst, WASMExecEnv *exec_env,
         WASM_SUSPEND_FLAGS_UNLOCK(exec_env->wait_lock);               \
     } while (0)
 #elif WASM_ENABLE_STOP != 0
-#define CHECK_SUSPEND_FLAGS()                   \
-    do {                                        \
-        if (wasm_exec_env_is_stopped(exec_env)) \
-            return;                             \
+#define CHECK_SUSPEND_FLAGS()                               \
+    do {                                                    \
+        if (WASM_SUSPEND_FLAGS_GET(exec_env->suspend_flags) \
+            & WASM_SUSPEND_FLAG_TERMINATE)                  \
+            return;                                         \
     } while (0)
 #else
 #define CHECK_SUSPEND_FLAGS() (void)0
@@ -6866,12 +6867,7 @@ wasm_interp_call_wasm(WASMModuleInstance *module_inst, WASMExecEnv *exec_env,
 #endif
 
 output:
-#if WASM_ENABLE_STOP != 0 && WASM_ENABLE_THREAD_MGR == 0
-    /* The code that a stop ended left no result */
-    if (wasm_exec_env_is_stopped(exec_env)
-        && !wasm_copy_exception(module_inst, NULL))
-        wasm_set_exception(module_inst, "stopped");
-#endif
+    wasm_interp_report_stop(module_inst, exec_env);
     /* Output the return value to the caller */
     if (!wasm_copy_exception(module_inst, NULL)) {
         if (alloc_frame) {
