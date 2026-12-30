@@ -5,11 +5,12 @@
 #include <atomic>
 #include <chrono>
 #include <cstring>
+#include <memory>
 #include <string>
 #include <thread>
 
-#include "bh_read_file.h"
-#include "test_helper.h"
+#include "linked_modules.h"
+#include "loaded_module.h"
 #include "wasm_exec_env.h"
 #include "wasm_export.h"
 
@@ -86,22 +87,6 @@ nested(wasm_exec_env_t exec_env, int32_t throws)
     return 0;
 }
 
-static bool
-read_module(package_type_t module_type, const char *module_name,
-            uint8_t **p_buffer, uint32_t *p_size)
-{
-    std::string file = get_test_binary_dir() + "/" + module_name + ".wasm";
-
-    *p_buffer = (uint8_t *)bh_read_file_to_buffer(file.c_str(), p_size);
-    return *p_buffer != nullptr;
-}
-
-static void
-free_module(uint8_t *buffer, uint32_t size)
-{
-    wasm_runtime_free(buffer);
-}
-
 class StopTest : public testing::TestWithParam<const char *>
 {
   protected:
@@ -112,32 +97,27 @@ class StopTest : public testing::TestWithParam<const char *>
             { "nested", (void *)nested, "(i)i", nullptr },
         };
         RuntimeInitArgs init_args;
-        char error_buf[128] = "";
-        uint32_t size;
 
         memset(&init_args, 0, sizeof(init_args));
         init_args.mem_alloc_type = Alloc_With_System_Allocator;
         ASSERT_TRUE(wasm_runtime_full_init(&init_args));
         ASSERT_TRUE(wasm_runtime_register_natives("env", symbols, 2));
 #if WASM_ENABLE_MULTI_MODULE != 0
-        wasm_runtime_set_module_reader(read_module, free_module);
+        linked.reset(new LinkedModules(
+            { { "other",
+                LoadedModule::read("other") } }));
 #endif
-        ASSERT_TRUE(read_module(Wasm_Module_Bytecode, MODULE, &buf, &size));
-        module = wasm_runtime_load(buf, size, error_buf, sizeof(error_buf));
-        ASSERT_NE(nullptr, module) << error_buf;
-        inst = wasm_runtime_instantiate(module, STACK_SIZE, 0, error_buf,
-                                        sizeof(error_buf));
-        ASSERT_NE(nullptr, inst) << error_buf;
+        loaded.reset(new LoadedModule(MODULE));
+        ASSERT_TRUE(loaded->instantiate(STACK_SIZE));
+        inst = loaded->inst;
     }
 
     void TearDown() override
     {
-        if (inst)
-            wasm_runtime_deinstantiate(inst);
-        if (module)
-            wasm_runtime_unload(module);
-        if (buf)
-            free_module(buf, 0);
+        loaded.reset();
+#if WASM_ENABLE_MULTI_MODULE != 0
+        linked.reset();
+#endif
         wasm_runtime_destroy();
     }
 
@@ -168,8 +148,10 @@ class StopTest : public testing::TestWithParam<const char *>
         wasm_runtime_destroy_exec_env(exec_env);
     }
 
-    uint8_t *buf = nullptr;
-    wasm_module_t module = nullptr;
+#if WASM_ENABLE_MULTI_MODULE != 0
+    std::unique_ptr<LinkedModules> linked;
+#endif
+    std::unique_ptr<LoadedModule> loaded;
     wasm_module_inst_t inst = nullptr;
     uint32_t result = 0;
 };

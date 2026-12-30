@@ -186,59 +186,51 @@ TEST_F(WasiPollTest, ASignalDoesNotEndTheWait)
     EXPECT_EQ(0, sigaction(SIGUSR2, &old, nullptr));
 }
 
-#if WASM_ENABLE_THREAD_MGR != 0
-TEST_F(WasiPollTest, ATerminatedInstanceDoesNotWait)
+#if WASM_ENABLE_STOP != 0
+TEST_F(WasiPollTest, ACallThatHasToEndDoesNotWait)
 {
+    struct sigaction action, old;
+    memset(&action, 0, sizeof(action));
+    action.sa_handler = [](int) {};
+    ASSERT_EQ(0, sigaction(SIGUSR2, &action, &old));
+
     for (bool descriptor : { false, true }) {
         put(DATA, clock(1, LONG));
         put(DATA + (uint32_t)sizeof(__wasi_subscription_t),
             ready(2, __WASI_EVENTTYPE_FD_READ, 0));
         uint64_t before = host_clock(CLOCK_MONOTONIC);
+#if WASM_ENABLE_THREAD_MGR != 0
+        const char *exception = "terminated by user";
         wasm_module_inst_t terminated = inst;
         std::thread other([terminated] {
             usleep(50000);
             wasm_runtime_terminate(terminated);
         });
-        EXPECT_EQ(TRAPPED,
-                  call("poll_oneoff", DATA, EVENTS, descriptor ? 2u : 1u, OUT));
-        EXPECT_GT(before + LONG, host_clock(CLOCK_MONOTONIC));
-        other.join();
-        EXPECT_NE(std::string::npos, trap.find("terminated by user")) << trap;
-
-        /* the instance stays terminated */
-        unload();
-        InstanceOptions options;
-        options.stdio[0] = pipe_fds[0];
-        options.stdio[1] = pipe_fds[1];
-        ASSERT_NO_FATAL_FAILURE(start(options));
-    }
-}
-#elif WASM_ENABLE_STOP != 0
-TEST_F(WasiPollTest, AStoppedCallWaitsForLessThanItAsked)
-{
-    for (bool descriptor : { false, true }) {
-        put(DATA, clock(1, LONG));
-        put(DATA + (uint32_t)sizeof(__wasi_subscription_t),
-            ready(2, __WASI_EVENTTYPE_FD_READ, 0));
-        uint64_t before = host_clock(CLOCK_MONOTONIC);
+#else
+        const char *exception = "stopped";
         wasm_exec_env_t stopped = exec_env;
-        std::thread other([stopped] {
+        pthread_t self = pthread_self();
+        std::thread other([stopped, self] {
             usleep(50000);
             wasm_exec_env_stop(stopped);
+            /* or the call sees the stop only at the end of its slice */
+            pthread_kill(self, SIGUSR2);
         });
+#endif
         EXPECT_EQ(TRAPPED,
                   call("poll_oneoff", DATA, EVENTS, descriptor ? 2u : 1u, OUT));
         EXPECT_GT(before + LONG, host_clock(CLOCK_MONOTONIC));
         other.join();
-        EXPECT_NE(std::string::npos, trap.find("stopped")) << trap;
+        EXPECT_NE(std::string::npos, trap.find(exception)) << trap;
 
-        /* the exec_env stays stopped */
+        /* the instance, or its exec_env, runs no more */
         unload();
         InstanceOptions options;
         options.stdio[0] = pipe_fds[0];
         options.stdio[1] = pipe_fds[1];
         ASSERT_NO_FATAL_FAILURE(start(options));
     }
+    EXPECT_EQ(0, sigaction(SIGUSR2, &old, nullptr));
 }
 #endif
 

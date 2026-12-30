@@ -99,8 +99,7 @@ class LoadedModule
 
     /* The fixture that the build makes from the .wat of this name */
     explicit LoadedModule(const char *fixture, bool freeable = false)
-      : LoadedModule(read(get_test_binary_dir() + "/" + fixture + ".wasm"),
-                     freeable)
+      : LoadedModule(read(fixture), freeable)
     {
     }
 
@@ -186,15 +185,17 @@ class LoadedModule
     /* the loader may write into the bytes, and the module points into them */
     Bytes bytes;
 
-  private:
-    static Bytes read(const std::string &path)
+    /* The bytes of a fixture */
+    static Bytes read(const char *fixture)
     {
+        std::string path = get_test_binary_dir() + "/" + fixture + ".wasm";
         std::ifstream file(path, std::ios::binary);
 
         EXPECT_TRUE(file) << path;
         return Bytes(std::istreambuf_iterator<char>(file), {});
     }
 
+  private:
     static wasm_valkind_t kind_of(uint8_t type)
     {
         switch (type) {
