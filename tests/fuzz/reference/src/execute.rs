@@ -9,8 +9,7 @@ use wasmtime::{
     ValType,
 };
 
-/// As in `engine.h` and `engine.c`.
-const FUEL: i32 = 1000;
+/// As in `engine.c`.
 const MAX_ELEMENTS: usize = 16;
 
 /// Half of what the main thread of a process has.
@@ -205,11 +204,12 @@ impl Recorder {
         self.text.push('\n');
     }
 
-    fn write_instance(&mut self, exports: &[Extern], fuel: Option<Global>) {
+    fn write_instance(&mut self, exports: &[Extern], fuel: Option<(Global, i32)>) {
         for (index, export) in exports.iter().enumerate() {
             if let Extern::Func(function) = export {
-                if let Some(fuel) = fuel {
-                    fuel.set(&mut self.store, Val::I32(FUEL))
+                if let Some((global, fuel)) = fuel {
+                    global
+                        .set(&mut self.store, Val::I32(fuel))
                         .expect("the fuel is an i32 that changes");
                 }
                 self.write_event("function", index, |this| this.write_call(*function));
@@ -246,8 +246,9 @@ fn argument(position: i32, ty: &ValType) -> Option<Val> {
     })
 }
 
-/// The record of a module. If its last export is a global, that is the fuel.
-pub fn execute(module: &[u8]) -> String {
+/// The record of a module. If its last export is a global, that is the fuel, which
+/// each call starts with.
+pub fn execute(module: &[u8], fuel: i32) -> String {
     let module = match Module::new(&ENGINE, module) {
         Ok(module) => module,
         Err(error) => return format!("load: {error:#}\n"),
@@ -263,7 +264,7 @@ pub fn execute(module: &[u8]) -> String {
         .map(|name| (instance.get_export(&mut store, name)).expect("the module has it"))
         .collect();
     let fuel = match exports.last() {
-        Some(Extern::Global(fuel)) => Some(*fuel),
+        Some(Extern::Global(global)) => Some((*global, fuel)),
         _ => None,
     };
     if fuel.is_some() {
@@ -309,7 +310,7 @@ mod tests {
         // The hash of one word with 1 at 8
         let hash = (0xcbf2_9ce4_8422_2325_u64 ^ 1 ^ 8).wrapping_mul(0x100_0000_01b3);
         assert_eq!(
-            execute(&module),
+            execute(&module, 1000),
             format!(
                 "function 2: -3 1000000002 1000 null\n\
                  function 3: struct( -1 struct nan ) array:2( -32768 -32768 ) \

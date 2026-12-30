@@ -102,18 +102,15 @@ fn export_global(module: &[u8], index: u32) -> Option<Vec<u8>> {
 
 /// The module of these choices. Each call ends, as it spends the fuel, a global that
 /// is its last export.
-pub fn generate(choices: &[u8]) -> Option<Vec<u8>> {
+pub fn generate(choices: &[u8], fuel: u32) -> Option<Vec<u8>> {
     let (&[options, kinds], choices) = choices.split_first_chunk()?;
     let mut module = Module::new(config(options, kinds), &mut Unstructured::new(choices)).ok()?;
     // Whoever runs it sets the fuel before each call. The start function has this one.
-    let fuel = module
-        .ensure_termination(START_FUEL)
+    let fuel_global = module
+        .ensure_termination(fuel)
         .expect("all the functions are valid");
-    export_global(&module.to_bytes(), fuel)
+    export_global(&module.to_bytes(), fuel_global)
 }
-
-/// The fuel of the start function.
-const START_FUEL: u32 = 1000;
 
 #[cfg(test)]
 mod tests {
@@ -138,7 +135,7 @@ mod tests {
     fn the_last_export_is_the_fuel() {
         // Some choices make no type, and so no function.
         let modules: Vec<_> = (0..50)
-            .filter_map(|seed| generate(&choices(seed)))
+            .filter_map(|seed| generate(&choices(seed), 1000))
             .collect();
         assert!(modules.len() > 25);
         for module in modules {
@@ -177,7 +174,7 @@ mod tests {
 
     #[test]
     fn too_few_choices_make_no_module() {
-        assert_eq!(generate(&[]), None);
-        assert_eq!(generate(&[0]), None);
+        assert_eq!(generate(&[], 1000), None);
+        assert_eq!(generate(&[0], 1000), None);
     }
 }

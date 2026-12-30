@@ -239,6 +239,7 @@ pub unsafe extern "C" fn reference_answer(module: *const u8, size: usize, classi
 pub unsafe extern "C" fn generate_module(
     choices: *const u8,
     size: usize,
+    fuel: u32,
     module: *mut u8,
     capacity: usize,
 ) -> usize {
@@ -253,7 +254,7 @@ pub unsafe extern "C" fn generate_module(
             std::slice::from_raw_parts_mut(module, capacity),
         )
     };
-    let Some(bytes) = generate::generate(choices) else {
+    let Some(bytes) = generate::generate(choices, fuel) else {
         return 0;
     };
     let Some(to) = module.get_mut(..bytes.len()) else {
@@ -274,6 +275,7 @@ pub unsafe extern "C" fn generate_module(
 pub unsafe extern "C" fn run_wasmtime(
     module: *const u8,
     size: usize,
+    fuel: i32,
     record: *mut u8,
     capacity: usize,
 ) {
@@ -284,7 +286,7 @@ pub unsafe extern "C" fn run_wasmtime(
             std::slice::from_raw_parts_mut(record, capacity),
         )
     };
-    let text = execute::execute(module);
+    let text = execute::execute(module, fuel);
     let length = text.len().min(capacity - 1);
     record[..length].copy_from_slice(&text.as_bytes()[..length]);
     record[length] = 0;

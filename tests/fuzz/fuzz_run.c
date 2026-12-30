@@ -136,7 +136,7 @@ compare_with_wasmtime(const uint8_t *bytes, size_t size)
 {
     static const char load[] = "load: ";
 
-    run_wasmtime(bytes, size, wasmtime_record, sizeof(wasmtime_record));
+    run_wasmtime(bytes, size, FUEL, wasmtime_record, sizeof(wasmtime_record));
     if (strncmp(fast_record, load, sizeof(load) - 1) == 0) {
         struct Answer answer = reference_answer(bytes, size, false);
 
@@ -248,7 +248,7 @@ LLVMFuzzerTestOneInput(const uint8_t *input, size_t size)
             run(input, size);
         return 0;
     }
-    module_size = generate_module(input, size, module, sizeof(module));
+    module_size = generate_module(input, size, FUEL, module, sizeof(module));
     if (module_size == 0)
         return -1;
     if (module_path)

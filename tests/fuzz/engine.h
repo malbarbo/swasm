@@ -14,7 +14,12 @@
 
 /* The fuel that each call starts with. The generator counts a call and an
    iteration of a loop as one. */
+#if GC_IN_EVERY_ALLOCATION != 0
+/* Each collection looks at the frames of all the calls */
+#define FUEL 100
+#else
 #define FUEL 1000
+#endif
 
 #define RECORD_SIZE ((size_t)1 << 20)
 
