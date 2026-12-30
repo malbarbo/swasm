@@ -79,16 +79,15 @@ fn the_memory_of_a_session_goes_with_it() {
     }
     // A leak grows in every measure. Windows also adds some MiB, once, to the first
     // run of a new program.
-    let grown = (0..5).map(|_| {
+    let is_flat = (0..5).any(|_| {
         let before = resident();
         for _ in 0..400 {
             session();
         }
         let grown = resident().saturating_sub(before);
         println!("{grown} KiB more, of {before}");
-        grown
+        // Less than a KiB for each.
+        grown < 400
     });
-    let least = grown.min().unwrap();
-    // Less than a KiB for each.
-    assert!(least < 400, "{least} KiB more");
+    assert!(is_flat);
 }
