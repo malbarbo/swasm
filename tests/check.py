@@ -115,23 +115,30 @@ def unit_musl(out: Path, jobs: int) -> Step:
 
 
 def crate(out: Path, jobs: int) -> Step:
-    """The checks and the tests of the crate, with glibc and with musl, and of the
-    crate of the fuzzers."""
+    """The checks and the tests of the crate, with glibc and with musl."""
     cargo = ["cargo", "--locked"]
-    manifest = ["--manifest-path", str(ROOT / "tests/fuzz/reference/Cargo.toml")]
-    reference = [*manifest, "--target-dir", str(out / "reference")]
-    lint = [*cargo, "clippy", "--all-targets"]
-    warnings = ["--", "-D", "warnings"]
     return Step(
         "crate",
         [
             ["cargo", "fmt", "--check"],
-            ["cargo", "fmt", "--check", *manifest],
-            [*lint, *warnings],
-            [*lint, *reference, *warnings],
+            [*cargo, "clippy", "--all-targets", "--", "-D", "warnings"],
             [*cargo, "test"],
-            [*cargo, "test", *reference],
             [*cargo, "test", "--target", "x86_64-unknown-linux-musl"],
+        ],
+        {"CARGO_BUILD_JOBS": str(jobs)},
+    )
+
+
+def reference(out: Path, jobs: int) -> Step:
+    """The checks and the tests of the crate of the fuzzers."""
+    manifest = ["--manifest-path", str(ROOT / "tests/fuzz/reference/Cargo.toml")]
+    options = ["--locked", *manifest, "--target-dir", str(out / "reference")]
+    return Step(
+        "reference",
+        [
+            ["cargo", "fmt", "--check", *manifest],
+            ["cargo", "clippy", "--all-targets", *options, "--", "-D", "warnings"],
+            ["cargo", "test", *options],
         ],
         {"CARGO_BUILD_JOBS": str(jobs)},
     )
@@ -255,7 +262,7 @@ def main() -> int:
     ]
     # ASan has no musl, and what is only for musl is not in the report
     if not args.coverage and not args.sanitize:
-        steps += [crate(out, jobs), unit_musl(out, jobs)]
+        steps += [crate(out, jobs), reference(out, jobs), unit_musl(out, jobs)]
     with concurrent.futures.ThreadPoolExecutor(at_once) as pool:
         results = [pool.submit(step.passes, logs) for step in steps]
         if args.coverage:
