@@ -57,6 +57,7 @@ unsigned
 os_getpagesize(void);
 
 #define strtok_r strtok_s
+#define strncasecmp _strnicmp
 #define sched_yield() (SwitchToThread(), 0)
 #define htonl(x) __builtin_bswap32(x)
 #define htons(x) __builtin_bswap16(x)
