@@ -718,10 +718,9 @@ fn a_rename_to_the_same_file_changes_nothing() {
 fn a_rename_that_fails_keeps_the_directory_it_would_replace() {
     let (dir, mut guest) = guest();
     fs::create_dir_all(dir.path().join("d/e")).unwrap();
-    let error = guest.rename("d", "d/e").unwrap_err();
-    if !is_wine("the error of a directory that goes into itself") {
-        assert_eq!(error, EINVAL);
-    }
+    assert_eq!(guest.rename("d", "d/e"), Err(EINVAL));
+    assert_eq!(guest.rename("d", "d/e/f"), Err(EINVAL));
+    assert_eq!(guest.rename("d", "d/f"), Err(EINVAL));
     assert_eq!(names(&dir.path().join("d")), ["e"]);
 }
 

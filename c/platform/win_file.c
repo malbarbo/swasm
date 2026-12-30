@@ -1261,6 +1261,44 @@ is_same_name(os_file_handle dir1, const char *path1, os_file_handle dir2,
            == CSTR_EQUAL;
 }
 
+/* The whole name of the file of `handle`, or NULL. BH_FREE frees it. */
+static WCHAR *
+get_whole_name(HANDLE handle, DWORD *count)
+{
+    const DWORD how = FILE_NAME_NORMALIZED | VOLUME_NAME_NT;
+    DWORD size = GetFinalPathNameByHandleW(handle, NULL, 0, how);
+    WCHAR *name = size == 0 ? NULL : BH_MALLOC(size * sizeof(WCHAR));
+
+    if (name == NULL)
+        return NULL;
+    *count = GetFinalPathNameByHandleW(handle, name, size, how);
+    /* it is longer now if a directory above it has a new name */
+    if (*count == 0 || *count >= size) {
+        BH_FREE(name);
+        return NULL;
+    }
+    return name;
+}
+
+/* Whether the directory `inner` is `outer` or is inside it */
+static bool
+is_inside(HANDLE inner, HANDLE outer)
+{
+    DWORD inner_count = 0, outer_count = 0;
+    WCHAR *inner_name = get_whole_name(inner, &inner_count);
+    WCHAR *outer_name = get_whole_name(outer, &outer_count);
+    bool is =
+        inner_name != NULL && outer_name != NULL && inner_count >= outer_count
+        && wcsncmp(inner_name, outer_name, outer_count) == 0
+        && (inner_count == outer_count || inner_name[outer_count] == L'\\');
+
+    if (inner_name != NULL)
+        BH_FREE(inner_name);
+    if (outer_name != NULL)
+        BH_FREE(outer_name);
+    return is;
+}
+
 /* Whether the file of `handle`, of kind `kind`, can take the place of what
    `path` names, as the rename of Linux says. `*replaced` is open if it is an
    empty directory, and `*is_same` says if it is the file itself. */
@@ -1350,6 +1388,10 @@ os_renameat(os_file_handle old_handle, const char *old_path,
                      new_handle, new_path, &status);
     if (NT_FAILED(status) && is_missing(status))
         error = rename_older(opened, new_handle, new_path, replaced);
+    /* The system says that the directory is in use or that it denies access */
+    if (error != __WASI_ESUCCESS && kind == __WASI_FILETYPE_DIRECTORY
+        && is_inside(new_handle->handle, opened))
+        error = __WASI_EINVAL;
 done:
     if (replaced != NULL)
         CloseHandle(replaced);
