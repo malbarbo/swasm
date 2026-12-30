@@ -2,6 +2,11 @@
 
 Status: reviewed
 
+On 2026-12-30 the user put it off until a program needs the depth: a recursion that deep
+between instances is rare and ends today with a clean `StackOverflow`, and the plan makes
+these calls slower in the crate and changes the center of both interpreters. Decisions 3
+and 4 are to be asked then.
+
 The user decided on 2026-12-30 the first two decisions of the last section. The third led
 to plan 005, which takes the thread manager out of the crate. What it changes here was
 then written into this plan, and a second subagent checked those parts against the code
