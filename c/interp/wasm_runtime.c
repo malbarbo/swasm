@@ -2408,10 +2408,8 @@ globals_instantiate(WASMModule *module, WASMModuleInstance *module_inst,
             case INIT_EXPR_TYPE_I31_NEW_EXPR:
             case INIT_EXPR_TYPE_ANY_CONVERT_EXTERN:
             case INIT_EXPR_TYPE_EXTERN_CONVERT_ANY:
+            case INIT_EXPR_TYPE_FUNCREF_CONST:
             {
-                /* INIT_EXPR_TYPE_FUNCREF_CONST is deliberately not here: a
-                   funcref global is filled in after the functions are
-                   instantiated, further down in wasm_instantiate() */
                 if (!eval_const_expr(module, module_inst, globals, init_expr,
                                      &global->initial_value, error_buf,
                                      error_buf_size)) {
@@ -3627,55 +3625,11 @@ wasm_instantiate(WASMModule *module, WASMModuleInstance *parent,
                 default:
                 {
 #if WASM_ENABLE_GC != 0
-                    InitializerExpression *global_init = NULL;
                     bh_assert(wasm_is_type_reftype(global->type));
-
-                    if (i >= module->import_global_count) {
-                        global_init =
-                            &module->globals[i - module->import_global_count]
-                                 .init_expr;
-                    }
-
-                    if (global->type == REF_TYPE_NULLFUNCREF
-                        || global->type == REF_TYPE_NULLEXTERNREF
-                        || global->type == REF_TYPE_NULLEXNREF
-                        || global->type == REF_TYPE_NULLREF) {
-                        STORE_PTR((void **)global_data, NULL_REF);
-                        global_data += sizeof(void *);
-                        break;
-                    }
-
-                    /* We can't create funcref obj during global instantiation
-                     * since the functions are not instantiated yet, so we need
-                     * to defer the initialization here */
-                    if (global_init
-                        && (global_init->init_expr_type
-                            == INIT_EXPR_TYPE_FUNCREF_CONST)
-                        && wasm_reftype_is_subtype_of(
-                            global->type, global->ref_type, REF_TYPE_FUNCREF,
-                            NULL, module_inst->module->types,
-                            module_inst->module->type_count)) {
-                        WASMFuncObjectRef func_obj = NULL;
-                        /* UINT32_MAX indicates that it is a null reference */
-                        if ((uint32)global->initial_value.i32 != UINT32_MAX) {
-                            if (!(func_obj = wasm_create_func_obj(
-                                      module_inst, global->initial_value.i32,
-                                      false, error_buf, error_buf_size)))
-                                goto fail;
-                        }
-                        STORE_PTR((void **)global_data, func_obj);
-                        global_data += sizeof(void *);
-                        /* Also update the initial_value since other globals may
-                         * refer to this */
-                        global->initial_value.gc_obj = (wasm_obj_t)func_obj;
-                        break;
-                    }
-                    else {
-                        STORE_PTR((void **)global_data,
-                                  global->initial_value.gc_obj);
-                        global_data += sizeof(void *);
-                        break;
-                    }
+                    STORE_PTR((void **)global_data,
+                              global->initial_value.gc_obj);
+                    global_data += sizeof(void *);
+                    break;
 #endif
                     bh_assert(0);
                     break;
