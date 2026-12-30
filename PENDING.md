@@ -80,6 +80,12 @@ closes an item deletes its line; the commit that opens an item adds it.
 - **SIMD accesses only memory 0**: the loader refuses a memory index in the
   `memarg` of a v128.
 - **On Windows `path_symlink` gives `ENOTSUP`**, as a symbolic link needs a privilege.
+- **On Windows, a disk in FAT does less than NTFS**: `path_link` gives `ENOTSUP`, a time
+  before 1980 gives `EINVAL` and the others are rounded, and the name of a removed file is
+  free only when the file is closed. FAT has nothing for these.
+- **On Windows, a rename that only changes the case of a directory does nothing on a disk
+  in FAT32, and says that it worked**: `docs` to `Docs` keeps `docs`. The case of a file
+  was not tried there.
 - **On Windows `poll_oneoff` does not wait for a pipe or a console**: the event has the
   error `ENOTSUP`.
 - **On Windows a pipe or a console cannot be set to not wait**: `fd_fdstat_set_flags`

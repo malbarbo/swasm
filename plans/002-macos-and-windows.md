@@ -352,6 +352,16 @@ Each step updates `AGENTS.md`, the README and the messages that it makes untrue.
    file of OneDrive and a program with no console have no test in Wine either. What
    the tests skip in Wine, with a message, runs there: a rename over an empty
    directory, the new case of a name and the kind of a link.
+   On 2026-12-29 a real Windows 10 (19045) ran it, with clang-cl 22.1.8, MSVC 14.44 and
+   the SDK 10.0.22621. All the tests pass there, with nothing skipped. It showed what
+   Wine did not: `is_same_name` freed two arrays of the stack, a directory renamed into
+   itself gave `EBUSY`, the headers of MSVC have no `strncasecmp`, and the first run of a
+   new program gets some 13 MiB once. `speed` gave 37 ms for `fib(32)`, 61 ms for the
+   loop, 77 ms for the objects, 77 ms for 1024 `memory.grow`, 6.0 µs for a call and 4.5 µs
+   for an instantiation. A program of the Windows subsystem, with no console, runs a
+   module that writes to its stdout. On a disk in FAT32 the tests of files show only what
+   `PENDING.md` lists. Still open: the workflow, a file of OneDrive, and the console by
+   hand.
 7. The end of a plan of `AGENTS.md`: `/code-review`, `/simplify`, `check.py --slow`,
    `--coverage` and `--sanitize`, and `accept.py run`.
 
