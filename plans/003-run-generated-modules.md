@@ -330,6 +330,19 @@ crate. libFuzzer learned the name `__post_instantiate` from a comparison, and th
 calls an export with that name by itself. The crate gives the C no such name
 (`src/relink.rs`), so the generator now makes no module with one.
 
+The modules that the two hours kept run 79% of the lines of `wasm_interp_fast.c`, 84%
+of `wasm_interp_classic.c`, 76% of `gc_object.c` and 68% of `ems_gc.c`. The
+instructions that none of them reaches in an interpreter are those that the loader
+does not emit, and those of what is off or left out: the auxiliary stack, v128, the
+atomics, and the legacy exceptions, which only classic has. In `c/gc/`, they do not
+reach:
+
+- `wasm_array_obj_copy`, as no `array.copy` had two arrays and a length over 0. The
+  suite has it, in `array_copy.wast`;
+- the objects of the host, `externref` and `anyref`, the finalizers, and what only the
+  C API calls;
+- `rollback_mark`, when the collector has no memory for its list.
+
 ## Decisions of the user
 
 `wasm-smith`, `arbitrary` and `wasmtime` enter the crate of the fuzzer, and
