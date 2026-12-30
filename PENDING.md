@@ -82,6 +82,8 @@ closes an item deletes its line; the commit that opens an item adds it.
   items of this file in `interpreter_test.cc`, `doc/xip.md` in `wasm_export.h`, a
   workflow in `tests/unit/running-modes`, and a report in `posix_signal_test.c`.
 
+- **`a_call_with_no_buffer_checks_its_other_arguments` fails in the shell `.#aarch64`**:
+  qemu takes a negative offset (`bugs/qemu-empty-vector-offset`). Report it.
 - **`tests/fuzz/fuzz_run.c` allows the order of the traps of `array.copy` in
   wasmtime** (`bugs/wasmtime-array-copy-trap`): report it, and take
   `allow_order_of_traps` out after an update that has it right.
