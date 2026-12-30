@@ -268,6 +268,7 @@ wasmtime or V8.
 - `tests/spec/`: `run.py`, which runs the suites of the specification and ours.
 - `tests/programs/`: the programs of three compilers, with `accept.py` (they all
   pass) and `run.py` (their speed).
+- `bugs/`: the defects found in other projects, listed in `bugs/README.md`.
 - `tests/fuzz/`: the fuzzers, which `run.py` builds and runs. `fuzz_loader.c` loads
   modules, and `fuzz_run.c` compares what the two interpreters and wasmtime do with
   modules that are generated. `reference/` is what they ask of Rust: the answer of
