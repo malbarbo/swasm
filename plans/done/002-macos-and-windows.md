@@ -1,6 +1,6 @@
 # The crate on macOS and Windows
 
-Status: in progress, from `6dd530a`
+Status: done, on 2026-12-30, from `6dd530a` to `a3c6eaf`
 
 The user approved it on 2026-12-29, with its two decisions.
 
@@ -360,8 +360,10 @@ Each step updates `AGENTS.md`, the README and the messages that it makes untrue.
    loop, 77 ms for the objects, 77 ms for 1024 `memory.grow`, 6.0 µs for a call and 4.5 µs
    for an instantiation. A program of the Windows subsystem, with no console, runs a
    module that writes to its stdout. On a disk in FAT32 the tests of files show only what
-   `PENDING.md` lists. Still open: the workflow, a file of OneDrive, and the console by
-   hand.
+   `PENDING.md` lists. The workflow passed on the five targets, with clang-cl 20.1.8 on
+   Windows. On 2026-12-30 the user tried the console by hand: the accents, a line
+   changed with Backspace and Ctrl-Z, which ends the input without Enter, are right. The
+   font of the console has no emoji. A file of OneDrive was not tried.
 7. The end of a plan of `AGENTS.md`: `/code-review`, `/simplify`, `check.py --slow`,
    `--coverage` and `--sanitize`, and `accept.py run`.
 
@@ -380,3 +382,22 @@ this plan.
 - Wine is not Windows. What only a real one shows comes at step 6: the stack of the
   main thread, 1 MiB, the consoles, and the time to map 64 MiB, which Windows counts
   as memory in use.
+
+## What landed
+
+The crate builds and passes its tests on the five targets, and the workflow of GitHub
+runs them at each push of `main`. The code of Windows is in `c/platform/win_*.c`, and is
+compiled by clang-cl alone. `cargo test` in Wine, in the shell `.#windows`, checks it on
+the machine of the developer.
+
+The reviews of the end found one defect more, seen failing on a real Windows before its
+fix: a directory renamed onto a file or a full directory inside itself gave `ENOTDIR` or
+`ENOTEMPTY`, and Linux gives `EINVAL`. The rename now looks for this first.
+
+After the merge with `main`, `check.py --slow`, `--coverage` and `--sanitize` pass, and
+so does `accept.py run` on its three interpreters. The tests of the crate pass on Linux,
+on macOS x86_64, in Wine and on Windows 10.
+
+Not done, and in `PENDING.md`: what Windows and FAT do not give, the case of the name of
+a directory on FAT32, and the file of OneDrive. `F_FULLFSYNC` on a disk of the network was
+not tried on macOS either.

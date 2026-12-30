@@ -2,8 +2,7 @@ name: ci
 
 on:
   push:
-    # The second ends with plans/002-macos-and-windows.md.
-    branches: [ main, macos-windows ]
+    branches: [ main ]
     paths-ignore: [ plans/** ]
   pull_request:
     branches: [ main ]

@@ -9,7 +9,6 @@ closes an item deletes its line; the commit that opens an item adds it.
   custom name section, SIMD, threads, memory64, multi-memory and stringref are not
   fuzzed.
 - **AOT**: a compiler apart from the runtime.
-- **Windows**: `plans/002-macos-and-windows.md`.
 - **`check.py --coverage` fails after a file of `c/` is deleted**: `gcovr` reads the
   `.gcno` that an older build left in `build/check-coverage`. `check.py` could
   delete those of no source.
@@ -98,6 +97,9 @@ closes an item deletes its line; the commit that opens an item adds it.
 - **On Windows, a rename that only changes the case of a directory does nothing on a disk
   in FAT32, and says that it worked**: `docs` to `Docs` keeps `docs`. The case of a file
   was not tried there.
+- **A file of OneDrive that is only in the cloud was not tried**: the design in
+  `plans/done/002-macos-and-windows.md` says that it is a file, and no test has one.
+- **`F_FULLFSYNC` was not tried on a disk of the network** on macOS.
 - **On Windows `poll_oneoff` does not wait for a pipe or a console**: the event has the
   error `ENOTSUP`.
 - **On Windows a pipe or a console cannot be set to not wait**: `fd_fdstat_set_flags`
