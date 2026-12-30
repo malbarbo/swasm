@@ -18,7 +18,7 @@ static const struct {
     { "incompatible import type", SPECTEST },
     { "incompatible import type or unknown import", SPECTEST },
     /* Nothing gives such a table its elements */
-    { "type mismatch: non-nullable table without init expr", NON_NULL_TABLE },
+    { "unsupported import of a non-nullable table", NON_NULL_TABLE },
     /* What a program of WASI has to export */
     { "a module with WASI apis must export memory by default",
       WASI_WITHOUT_MEMORY },

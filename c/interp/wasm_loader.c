@@ -3613,7 +3613,8 @@ load_table_import(const uint8 **p_buf, const uint8 *buf_end,
         && !table->import_module
 #endif
     ) {
-        set_error_buf(error_buf, error_buf_size, "type mismatch");
+        set_error_buf(error_buf, error_buf_size,
+                      "unsupported import of a non-nullable table");
         return false;
     }
 #endif

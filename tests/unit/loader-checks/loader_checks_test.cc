@@ -619,6 +619,16 @@ INSTANTIATE_TEST_SUITE_P(
                   nullptr }),
     case_name);
 
+/* (import "env" "t" (table 0 (ref i31))), with no module that gives it */
+INSTANTIATE_TEST_SUITE_P(ImportedTable, LoaderChecksTest,
+                         testing::Values(LoadCase{
+                             "of_no_nulls",
+                             module_of_sections({ { 0x02, 0x01, 0x03, 'e', 'n',
+                                                    'v', 0x01, 't', 0x01, 0x64,
+                                                    0x6c, 0x00, 0x00 } }),
+                             "unsupported import of a non-nullable table" }),
+                         case_name);
+
 /* A function with the body after an unreachable */
 static LoadCase
 in_dead_code(const char *name, const Bytes &body, const char *error)
