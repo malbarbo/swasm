@@ -2,8 +2,8 @@
 
 use std::hint;
 use std::io::Read;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, mpsc};
+use std::sync::atomic::Ordering;
+use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -25,26 +25,26 @@ fn stopped(wat: &str) -> (Session, Trap) {
     (session, trap)
 }
 
-/// Calls `run` of `wat`, linked to `imports`, with a thread that
-/// stops the code until it ends.
+/// Calls `run` of `wat`, linked to `imports`, with one stop.
 fn struck(session: &mut Session, wat: &str, imports: &[&Export]) -> Trap {
     let instance = link(session, wat, imports).unwrap();
     let run = session.export(instance, "run").unwrap();
+    // The code runs by then, or does not start at all.
+    stopped_after(session, &run, Duration::from_millis(5))
+}
+
+/// Calls `run` with one stop, that comes `wait` after the call begins.
+fn stopped_after(session: &mut Session, run: &Export, wait: Duration) -> Trap {
     let stop = session.stopper();
-    let ended = Arc::new(AtomicBool::new(false));
-    let thread = thread::spawn({
-        let ended = ended.clone();
-        move || {
-            // The code runs by then, or does not start at all.
-            thread::sleep(Duration::from_millis(5));
-            while !ended.load(Ordering::Relaxed) {
-                stop();
-                thread::sleep(Duration::from_millis(1));
-            }
+    let thread = thread::spawn(move || {
+        // A sleep would be longer than the shortest waits.
+        let start = Instant::now();
+        while start.elapsed() < wait {
+            hint::spin_loop();
         }
+        stop();
     });
-    let result = session.call(&run);
-    ended.store(true, Ordering::Relaxed);
+    let result = session.call(run);
     thread.join().unwrap();
     session.start();
     trap(result)
@@ -196,22 +196,6 @@ fn the_stopper_ends_tail_calls_between_two_modules() {
     assert_eq!(run(&mut session, EMPTY), Ok(()));
 }
 
-/// Calls `run` with one stop, that comes `spins` turns of a short wait after the
-/// call begins.
-fn stopped_once(session: &mut Session, run: &Export, spins: u32) -> Trap {
-    let stop = session.stopper();
-    let thread = thread::spawn(move || {
-        for _ in 0..spins {
-            hint::spin_loop();
-        }
-        stop();
-    });
-    let result = session.call(run);
-    thread.join().unwrap();
-    session.start();
-    trap(result)
-}
-
 #[test]
 fn one_stop_ends_a_loop_that_catches_overflows() {
     let wat = r#"(module
@@ -232,7 +216,7 @@ fn one_stop_ends_a_loop_that_catches_overflows() {
     });
     let [run, check] = exports(&mut session, wat, ["run", "check"]);
     for round in 0..1000 {
-        let trap = stopped_once(&mut session, &run, round * 7 % 3000);
+        let trap = stopped_after(&mut session, &run, Duration::from_micros(round % 40));
         assert_eq!(trap.kind, TrapKind::Interrupt);
         assert_eq!(
             session.call(&check),
@@ -254,7 +238,7 @@ fn one_stop_ends_calls_between_two_instances() {
     let instance = link(&mut session, second, &[&f]).unwrap();
     let [run, nothing] = ["run", "nothing"].map(|name| session.export(instance, name).unwrap());
     for round in 0..1000 {
-        let trap = stopped_once(&mut session, &run, round * 7 % 3000);
+        let trap = stopped_after(&mut session, &run, Duration::from_micros(round % 40));
         assert_eq!(trap.kind, TrapKind::Interrupt);
         assert_eq!(session.call(&f), Ok(()));
         assert_eq!(session.call(&nothing), Ok(()));
@@ -275,7 +259,7 @@ fn one_stop_ends_a_sleep() {
     let mut session = session();
     let [run] = exports(&mut session, wat, ["run"]);
     let start = Instant::now();
-    let trap = stopped_once(&mut session, &run, 100_000);
+    let trap = stopped_after(&mut session, &run, Duration::from_millis(5));
     assert_eq!(trap.kind, TrapKind::Interrupt);
     assert!(start.elapsed() < Duration::from_secs(20));
 }

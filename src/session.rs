@@ -295,7 +295,7 @@ impl<T: 'static> Session<T> {
         let (returned, state) = self.run_state().during(|| unsafe {
             !stopped && ffi::wasm_runtime_call_wasm(env.as_ptr(), function, 0, null_mut())
         });
-        let struck = self.running.end();
+        let stopped = self.running.end() || stopped;
         // SAFETY: the instance is alive.
         let exception = unsafe {
             let exception = exception(instance);
@@ -303,8 +303,8 @@ impl<T: 'static> Session<T> {
             ffi::wasm_runtime_clear_exception(instance);
             exception
         };
-        // The code that a stop ended can return as if it had not failed.
-        if (stopped || struck) && state.exit().is_none() {
+        // Also if the code ended by itself before it saw the stop.
+        if stopped && state.exit().is_none() {
             return Err(Error::Trap(Trap::interrupt()));
         }
         if returned {
@@ -327,11 +327,7 @@ impl<T: 'static> Session<T> {
 
     /// The state of code that is going to run.
     fn run_state(&self) -> State {
-        State::new(
-            self.stop.clone(),
-            self.running.clone(),
-            self.name_sections.clone(),
-        )
+        State::new(self.stop.clone(), self.name_sections.clone())
     }
 
     /// A stop that came before the code starts.

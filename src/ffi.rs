@@ -208,6 +208,8 @@ unsafe extern "C" {
     /// Not in `wasm_export.h`, whose `wasm_runtime_terminate` needs the thread
     /// manager.
     pub(crate) fn wasm_exec_env_stop(env: *mut ExecEnv);
+    /// Not in `wasm_export.h` either.
+    pub(crate) fn wasm_exec_env_is_stopped(env: *mut ExecEnv) -> bool;
     /// Not in `wasm_export.h`, whose `wasm_runtime_get_exception` gives a
     /// pointer into the instance.
     pub(crate) fn wasm_runtime_copy_exception(

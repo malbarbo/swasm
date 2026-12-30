@@ -18,7 +18,6 @@ use crate::process::{Attachment, ErrorText};
 /// What the functions of the host know of the code that runs.
 pub(crate) struct State {
     stop: Arc<AtomicBool>,
-    running: Arc<Running>,
     name_sections: Rc<NameSections>,
     /// The code was told of a stop.
     interrupted: bool,
@@ -44,14 +43,9 @@ fn with_state<T>(f: impl FnOnce(&mut State) -> T) -> T {
 }
 
 impl State {
-    pub fn new(
-        stop: Arc<AtomicBool>,
-        running: Arc<Running>,
-        name_sections: Rc<NameSections>,
-    ) -> State {
+    pub fn new(stop: Arc<AtomicBool>, name_sections: Rc<NameSections>) -> State {
         State {
             stop,
-            running,
             name_sections,
             interrupted: false,
             exit: None,
@@ -106,11 +100,7 @@ impl State {
 /// The call that runs, for the thread that stops it. The thread of the code takes
 /// the lock before and after a call, so the `ExecEnv` lives while it is stopped.
 #[derive(Default)]
-pub(crate) struct Running {
-    env: Mutex<Option<RunningEnv>>,
-    /// A stop came to this call. The code ends at its next jump or call.
-    struck: AtomicBool,
-}
+pub(crate) struct Running(Mutex<Option<RunningEnv>>);
 
 /// The `ExecEnv` of a call.
 struct RunningEnv(*mut ExecEnv);
@@ -121,27 +111,26 @@ unsafe impl Send for RunningEnv {}
 
 impl Running {
     pub fn begin(&self, env: &Env) {
-        *self.env.lock().unwrap_or_else(PoisonError::into_inner) = Some(RunningEnv(env.as_ptr()));
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(RunningEnv(env.as_ptr()));
     }
 
     /// Ends what [`Running::begin`] began, before its `Env` goes, and says if a
     /// stop came.
     pub fn end(&self) -> bool {
-        *self.env.lock().unwrap_or_else(PoisonError::into_inner) = None;
-        // A start function that runs later has no call, and looks at it too.
-        self.struck.swap(false, Ordering::Relaxed)
+        let mut running = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        running.take().is_some_and(|env| {
+            // SAFETY: the `Env` is alive.
+            unsafe { ffi::wasm_exec_env_is_stopped(env.0) }
+        })
     }
 
     /// Stops the call, if there is one.
     pub fn strike(&self) {
-        let env = self.env.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(env) = &*env {
+        let running = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(env) = &*running {
             // SAFETY: the `ExecEnv` is alive until `end`, which waits for the
             // lock.
             unsafe { ffi::wasm_exec_env_stop(env.0) };
-            // Last: `overflow_of` hides an overflow when it sees this, and then the
-            // code has to end before it uses the answer.
-            self.struck.store(true, Ordering::SeqCst);
         }
     }
 }
@@ -261,7 +250,7 @@ unsafe fn overflow_of(env: *mut ExecEnv, f: *mut c_void, x: *mut c_void) -> Opti
             return None;
         }
         ffi::wasm_runtime_clear_exception(instance);
-        if with_state(|state| state.running.struck.load(Ordering::SeqCst)) {
+        if ffi::wasm_exec_env_is_stopped(env) {
             // The code ends when this function returns.
             return None;
         }
@@ -321,7 +310,7 @@ mod tests {
             other => panic!("not a trap: {other:?}"),
         };
         let stop = Arc::new(AtomicBool::new(true));
-        let mut state = State::new(stop, Arc::default(), Rc::default());
+        let mut state = State::new(stop, Rc::default());
         assert_eq!(kind(&state), TrapKind::Unreachable);
         assert!(state.stop_asked());
         assert_eq!(kind(&state), TrapKind::Interrupt);

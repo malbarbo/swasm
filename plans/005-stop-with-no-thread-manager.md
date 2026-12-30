@@ -170,12 +170,12 @@ fail. The crate gives the same answer today, as `Running::end` says that a stop 
 
 ### The crate
 
-- `Running::strike` calls `wasm_exec_env_stop`, and only then sets `struck`, the opposite
-  of the order of today. `overflow_of` answers "no overflow" when it sees `struck`, which
-  is right only if the code ends before it uses the answer. With `struck` first and the
-  flag not there yet, the code went on as if the function had returned: in two of three
-  runs of 60,000 stops, a recursion with no end gave a normal return to the module. With
-  the flag first, three runs had none.
+- `Running::strike` calls `wasm_exec_env_stop`, and that flag is all that says that a stop
+  came: `overflow_of` and `Running::end` ask it with `wasm_exec_env_is_stopped`. The plan
+  had kept `struck`, a second flag of the crate. The two could be seen in the wrong order:
+  with `struck` first, `overflow_of` answered "no overflow" and the code went on as if the
+  function had returned, in two of three runs of 60,000 stops. `/simplify` took `struck`
+  out, so there is no order to get wrong.
 - The lock of `Running` stays: it keeps the `ExecEnv` alive. The comments of `Running` and
   `RunningEnv`, which speak of the locks of the C, change.
 - `overflow_of` clears the exception with `wasm_runtime_clear_exception`, which now does
@@ -236,8 +236,7 @@ Each one ends with `check.py` passing.
    - one stop ends a loop that catches overflows, and `try` never answers 0 for a
      recursion with no end. It has a stack of 64 KiB and hundreds of stops: with the
      default stack, eight stops passed on code that loses one, and with 64 KiB fewer than
-     a hundred found it. The wrong order in `strike` takes tens of thousands of stops to
-     show, so it is seen failing with a pause between the two stores;
+     a hundred found it;
    - one stop ends a loop of calls between two instances, with a call into each instance
      after it;
    - one stop ends a sleep of a minute in a few seconds.
@@ -269,9 +268,8 @@ Then plan 004 is written again where this one changes it:
   has a case for each instruction that can go back, and for each form that the loader
   gives it. An instruction that works on much memory, such as `memory.fill`, does not
   look at the flag, as today: it ends by itself.
-- **A flag that is read out of order.** In the C the flag says only that the code has to
-  end, and no other data goes with it. In the crate `struck` goes with it, and the order
-  in `strike` is what keeps the two together.
+- **A flag that is read out of order.** The flag says only that the code has to end, and
+  no other data goes with it.
 - **An `ExecEnv` that is used again.** `PENDING.md` has the idea of one stack for all the
   calls of a session. With this plan that needs a way to clear the flag that does not
   lose a stop of the next call.
