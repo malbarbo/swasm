@@ -1,6 +1,12 @@
 # Run generated modules and compare the results
 
-Status: draft
+Status: reviewed
+
+A subagent checked it against the code, with a build of the whole design. Because of
+it the libraries have a version script of the linker, and a check that they are two;
+the fuel is filled for each call, and the input chooses the kinds of instructions;
+the exceptions are tighter, with a refused allocation allowed only against wasmtime;
+and the tests of each step ask only for what the generator makes.
 
 The number 002 is taken by a plan of another branch.
 
@@ -33,7 +39,7 @@ of each export and the end:
 
 | | load | instantiate | run | total |
 |---|---|---|---|---|
-| to generate it | | | | 119 to 162 |
+| to generate it | | | | 118 to 162 |
 | fast | 16 | 5 | 49 | 70 |
 | classic | 15 | 6 | 40 | 60 |
 | fast, with a collection at each allocation | 16 | 18 | 168 | 202 |
@@ -42,21 +48,67 @@ of each export and the end:
 | V8, only Liftoff | 24 | 2,286 | 31 | 2,341 |
 
 The V8 line is of 200 modules, and the others of 2,000. The wasmtime lines are with
-its null collector and a small heap: with the default collector a module took
-14,400 us, almost all in the instantiation. V8 took 3,900 us before its guard
-regions were turned off. Neither was studied further.
+its null collector and a small heap: with the default ones a module took 14,500 us,
+almost all in the instantiation. In two runs before it V8 took 3,900 us, and it was
+not studied further.
 
-- Two shared libraries, one of each interpreter, run in one process.
-- In 4,000 modules, the only two differences between the interpreters were a stack
-  overflow that one had and the other did not. So the comparison is usable.
-- Of the differences from wasmtime in the same modules, all those listed were
-  refusals of the loader: a 0 in a name, which is known, and an initializer of a
-  table that makes a struct or an array, which is a defect (`PENDING.md`).
-- **Most calls say little**: 1,669 of 2,172 trapped, and 131 gave a result to
-  compare. With `disallow_traps` and more functions, 6,626 of 7,959 trapped and 497
-  gave a result. The fuel of `ensure_termination` is one global for the whole
-  module, which no call fills again; how many of the traps are of it was not
-  counted.
+A second prototype ran the design below in libFuzzer, with ASan, UBSan and the
+assertions, on a busier machine. Microseconds for a module, over 1,871 of them:
+
+| | in all |
+|---|---|
+| to generate it | 370 |
+| fast | 1,550 |
+| classic | 1,240 |
+| wasmtime 49, with no optimization, in the same process | 4,320 |
+| fast, with a collection at each allocation | 3,030 |
+| classic, with a collection at each allocation | 2,790 |
+
+- **Two shared libraries, one of each interpreter, run in one process**, with the
+  coverage of both and the sanitizers. But they need a version script of the linker.
+  Without it, and also with only `-fvisibility=hidden`, as the C API asks for the
+  default visibility, the second library calls the functions of the first: the same
+  300 modules reached 5,680 edges and not 9,868, and nothing says that one
+  interpreter was compared with itself.
+- The two interpreters gave the same answer to about 37,000 modules, and wasmtime the
+  same as they to about 29,000, with the exceptions of "What may differ". So the
+  comparison is usable.
+- In the first prototype, with 4,000 modules and a stack of 1 MB, two calls had a
+  stack overflow in the classic interpreter and not in the fast one. With 8 MB there
+  was none in 1,871 modules.
+
+### Why most calls trap
+
+In the first prototype 1,669 of 2,172 calls trapped. Of the 1,949 calls that swasm
+made, 1,016 ran out of fuel, 24 reached an `unreachable` of the generator, and 463 had
+another trap. The fuel of `ensure_termination` is one global for the whole module,
+which no call fills again, so one endless loop takes it from all the calls after it.
+The calls that end, in the fast interpreter, over 2,000 modules each:
+
+| | calls | that end |
+|---|---|---|
+| as in the first prototype | 1,949 | 23% |
+| with the fuel filled for each call | 1,949 | 33% |
+| with `disallow_traps` and 8 to 20 functions | 7,256 | 16% |
+| the same, with the fuel filled for each call | 7,256 | 51% |
+| the same, with 100,000 of fuel and not 1,000 | 7,256 | 51% |
+
+More fuel does not help: what is left are loops and recursions with no end. A call
+that runs out of fuel is not lost, as what it left in the memory and the globals is
+compared.
+
+### What the generator seldom makes
+
+The number of calls that end is not enough to say that a run is good: inputs of 1,000
+bytes give 95%, as most functions are then empty. In 20,000 modules of about 570
+instructions there were 7 `array.set`, 116 `array.get` of any kind, 76
+`call_indirect`, no `array.copy`, and an `i32.shr_u` before an `i32.and`, which the
+fast interpreter joins, twice.
+
+When the input also says which kinds of instructions a module may have, there are
+over three times as many gets of structs and arrays, and 61% of the calls end. With
+a root of each stack map taken out, 40 to 45 s in 6 processes found it with this, and
+35 s did not without it.
 
 ## Options
 
@@ -67,10 +119,13 @@ references and exceptions behind JavaScript. The interpreter of the specificatio
 in OCaml, is another process for each module, and serves to say who is right when
 there is a difference.
 
-**When to ask the reference.** It costs about six times the two interpreters
-together, without sanitizers. So the fuzzer compares only the interpreters, and
-`run.py` gives to wasmtime, at the end of the run, the modules that libFuzzer kept,
-which are those that reached something new.
+**When to ask the reference.** At the end of the run, about the modules that
+libFuzzer kept, which are those that reached something new. With the sanitizers it
+costs more than all the rest together: in 40 s, 6 processes ran 30,300 modules
+without it and 13,700 with it. With an `i32.rotl` changed in both interpreters, 2 of
+the 1,810 modules kept in 30 s showed it, and 1 of 7,083 when each one was compared.
+What this loses is a wrong value that reaches no new code, in a module that is not
+kept.
 
 **The generator.** The crate `wasm-smith` in the process, so that the coverage
 guides it: the input of libFuzzer is the choices of the generator. `wasm-tools
@@ -81,15 +136,24 @@ fuzzer of the loader does, gives few valid ones, and none that surely ends.
 shared library with only its entry visible. One process for each interpreter would
 need to pass the answers between them.
 
+**The fuel of each call.** The generator exports the global of the fuel, and each
+engine fills it before a call. A new instance for each call would need no export, but
+no call would see what another one left.
+
 ## Design
 
     tests/fuzz/fuzz_run.c      what libFuzzer runs for each input
     tests/fuzz/engine.c        one interpreter: runs a module, returns what it did
-    tests/fuzz/reference/      gets the generator, and wasmtime for run.py
+    tests/fuzz/reference/      gets the generator, and wasmtime
     tests/fuzz/run.py          gets the mode: loader, which it has, or run
 
 For each input, `fuzz_run.c` makes the module, runs it in the two libraries and
-compares the two records. A record is a text with a line for each event:
+compares the two records. With an option of ours it also compares them with
+wasmtime: `run.py` runs the same program again over the modules that were kept, so a
+difference is reported, made small and run alone in one way. wasmtime is told not to
+use signals, which the sanitizers and libFuzzer take.
+
+A record is a text with a line for each event:
 
 - how the load and the instantiation ended;
 - for each exported function, in order, its results or its trap. The arguments
@@ -97,10 +161,19 @@ compares the two records. A record is a text with a line for each event:
   with a parameter that can not be null, or with an `exnref`, is not called;
 - the exported globals, and the size and a hash of the memory.
 
-A number is written by its bits, and any NaN as `nan`; `canonicalize_nans` keeps
-their bits out of the memory. A reference is written as null, the value of an i31,
-or its kind, with the length of an array and the fields that are numbers. A trap is
-written as one of a fixed list of kinds, as each engine has its own messages.
+As in the fuzzer of the loader, the runtime starts and ends for each module, with an
+allocator that counts, so that a finding happens again alone and a leak is seen. At
+its start, `fuzz_run.c` loads a module with a legacy `try`, which only the classic
+interpreter takes, and fails if the two libraries give the same answer.
+
+A number is written by its bits, and any NaN as `nan`; `canonicalize_nans` keeps most
+of their bits out of the memory, but not those of `f32.demote_f64` and
+`f64.promote_f32`, which the specification leaves open. A reference is written as
+null, the value of an i31, or its kind, with the length of an array and the fields
+that are numbers. A trap is written as one of a fixed list of kinds, as each engine
+has its own messages, and so have the two interpreters: "null array reference" in one
+is "null reference" in the other. An access out of a table and an undefined element
+are one kind, as in wasmtime.
 
 ### What may differ
 
@@ -108,35 +181,53 @@ As in the fuzzer of the loader, a difference is allowed only in a function that
 says so, with its reason:
 
 - the stack: when an engine has an overflow, the comparison of that module ends
-  there, as their frames have different sizes;
-- the memory: an allocation that is refused, the same way. The limits of memories,
-  tables and arrays are small in the generator, to make it rare;
-- the refusals of the loader that `fuzz_loader.c` lists.
+  there, as their frames have different sizes. The stack has 8 MB, which 1,000 of
+  fuel seldom fill;
+- the memory, only against wasmtime: when an engine refuses an allocation, the
+  comparison ends there. The interpreters have the same heap, and between them it is
+  a finding. It was 1.4% of the modules, most of them an array of a constant
+  expression, whose size `wasm-smith` has no option to limit;
+- the refusals of the loader that `fuzz_loader.c` lists, by the message and the
+  cause, with the same function. Only the fast interpreter has those of the offsets.
+
+A `memory.grow` or a `table.grow` that an engine refuses gives -1, and not a trap.
+The generator limits memories to 16 pages and tables to 1,000 elements, which all
+the engines can give.
 
 `run.py` prints how many modules each reason took out, so that a rule that hides
 too much is seen.
 
-### Calls that say something
+### The modules
 
-The first step measures why the calls trap, and changes the configuration of the
-generator until at least half of the calls end with no trap. Fuel for each call, and
-not for the module, is the first thing to try. If half is not reached, the work stops
-and the user decides.
+- From 8 to 20 functions, and 1,000 of fuel for each call.
+- The first bytes of the input choose the options: `disallow_traps` in three of four
+  modules, as without the fourth no load, division or cast would trap; a start
+  function in half of them; and the kinds of instructions.
+- The name of the exported fuel is one that the module does not have. libFuzzer
+  learns a fixed name from the comparisons, and makes a second export with it.
+- `run.py` starts from inputs of 3,000 bytes by chance, with `-len_control=0`. From
+  nothing, libFuzzer was still at inputs of 8 bytes after 10 s.
+
+At least half of the calls end with no trap, which `run.py` prints. The prototype has
+61%.
 
 ### The collector
 
 A second build of the two libraries collects at each allocation
-(`GC_IN_EVERY_ALLOCATION`). `--test-gc` uses it, against the same comparisons. An
-object that is lost shows in a result, or in an error of the sanitizers where the
-heap is not a pool.
+(`GC_IN_EVERY_ALLOCATION`). `--test-gc` uses it, with the same comparisons. An object
+that is lost shows in a result, an assertion or a bad pointer: ASan does not see it,
+as the heap of the GC is one block. What the two interpreters share, such as the
+roots, may fail in the same way in both, so its kept modules go to wasmtime too.
 
 ### Dependencies
 
 All only for the fuzzer, in `tests/fuzz/reference/Cargo.toml`, with no default
 features: `wasm-smith`, `arbitrary`, which it takes its choices from, and
 `wasmtime`, with `cranelift`, `runtime`, `gc`, `gc-null` and `std`. The crate of the
-root gets none. The functions that C calls need `unsafe`, as the one there now, and
-"Exceptions" of `AGENTS.md` gets to say so in the plural.
+root gets none. `tests/check.py` runs `clippy` on this crate, so it compiles wasmtime
+too, once for each `target`: a release build took 48 s with 6 jobs. The functions
+that C calls need `unsafe`, as the one there now, and "Exceptions" of `AGENTS.md`
+gets to say so in the plural.
 
 ## Findings
 
@@ -145,6 +236,11 @@ a test seen failing before its fix, and one commit. The test is a `.wast` in
 `tests/spec` or a unit test. When the engines differ, the specification says who is
 right, read or run in its interpreter. A defect that crashes the runtime or goes out
 of its memory follows `SECURITY.md`: it is in no public text before its fix is.
+
+An input is a list of choices, which means another module after an update of
+`wasm-smith` or a change of the options. So each finding keeps its module, and `run.py
+run --case` takes a module, by an option of the program and not by its first bytes,
+which libFuzzer would learn. A new version of either starts with an empty corpus.
 
 `-minimize_crash` works on the choices of the generator. `wasm-tools shrink` works on
 the module, with `run.py run --case` as its test.
@@ -155,12 +251,18 @@ the module, with `run.py run --case` as its test.
    is accepted and works, with tests. It comes first as it takes out 5% of the
    generated modules.
 2. **The two interpreters.** The generator, `engine.c`, `fuzz_run.c` and `run.py run`,
-   with the sanitizers, and the calls that say something. To see that it works, one
-   instruction of the fast interpreter is changed, and one joined pair, and it has to
-   find both.
+   with the sanitizers. After a run of a minute, the coverage of the two interpreters
+   is read, and which joined pairs were made: those that neither the generator nor
+   `tests/spec` reaches get a test there, which runs in both. To see
+   that it works, one common instruction of the fast interpreter is changed, one
+   joined pair that is reached, and one free is taken out, and it has to find the
+   three. The prototype found a changed `i32.rotl` in 35 s with 6 processes, and not a
+   changed `i32.shr_u` with `i32.and`.
 3. **wasmtime.** The modules that were kept are compared with it. To see that it
-   works, one instruction is changed in both interpreters.
-4. **The collector.** `--test-gc`. To see that it works, one root is taken out.
+   works, one common instruction is changed in both interpreters. A rare one is not
+   found in a minute: the prototype missed the sign of the gets of 16 bits.
+4. **The collector.** `--test-gc`. To see that it works, one root of each stack map is
+   taken out.
 5. **The long runs.** An hour for each of the two builds, again after the fixes,
    until one hour finds nothing. Then the coverage of the two interpreters and of
    `c/gc/` is read, and what no module reached is written here.
@@ -174,5 +276,6 @@ the fourth hour of a build still finds something.
 
 ## Decisions of the user
 
-- `wasm-smith`, `arbitrary` and `wasmtime` enter the crate of the fuzzer.
+- `wasm-smith`, `arbitrary` and `wasmtime` enter the crate of the fuzzer, and
+  `tests/check.py` compiles them to check it.
 - The `unsafe` of its functions that C calls.
