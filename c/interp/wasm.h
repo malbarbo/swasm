@@ -686,11 +686,13 @@ typedef struct WASMFunctionImport {
 #if WASM_ENABLE_GC != 0
     /* the type index of this function's func_type */
     uint32 type_idx;
-    /* The type a call_indirect or a cast finds the function to have: the
-       most specific type of this module that the function linked to has,
-       which is func_type and type_idx unless another module defines it */
+    /* The type a call_indirect or a cast finds the function to have: the one
+       that the module that defines it gives it, which may be a subtype of
+       func_type that this module does not have. The index is of the types of
+       linked_type_module. */
     WASMFuncType *linked_func_type;
     uint32 linked_type_idx;
+    WASMModule *linked_type_module;
 #endif
     bool call_conv_raw;
     bool call_conv_wasm_c_api;

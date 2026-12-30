@@ -160,20 +160,6 @@ wasm_object_header(const WASMObjectRef obj)
     return (obj->header & WASM_OBJ_HEADER_MASK);
 }
 
-/* Whether two types, which may be of two modules, are one. type1 is NULL for
-   an object with no defined type, such as a stringref. */
-inline static bool
-wasm_type_is_same(const WASMType *type1, const WASMType *type2)
-{
-    if (type1 == type2)
-        return true;
-#if WASM_ENABLE_MULTI_MODULE != 0
-    return type1 && type1->canon_id != 0 && type1->canon_id == type2->canon_id;
-#else
-    return false;
-#endif
-}
-
 /* Whether obj, which is not null, is of the defined type or of a subtype of
    it */
 inline static bool

@@ -228,29 +228,6 @@ wasm_resolve_function(const WASMModule *parent_module, const char *module_name,
     return true;
 }
 
-#if WASM_ENABLE_GC != 0
-/* Gives an imported function the type a call_indirect or a cast sees it
-   with: the most specific type of the importing module that is the type,
-   or a declared super type, of the function linked to, of type linked_type
-   in defining_module. The imported type is one of them. */
-static void
-link_import_func_type(const WASMModule *module, WASMFunctionImport *function,
-                      const WASMFuncType *linked_type,
-                      const WASMModule *defining_module)
-{
-    int32 type_idx = wasm_type_find_super_type_across_modules(
-        (const WASMType *)linked_type, defining_module->types,
-        defining_module->type_count, module->types, module->type_count);
-
-    if (type_idx >= 0) {
-        function->linked_func_type = (WASMFuncType *)module->types[type_idx];
-        function->linked_type_idx = (uint32)type_idx;
-    }
-}
-#endif
-#endif
-
-#if WASM_ENABLE_MULTI_MODULE != 0
 /* Writes what resolved an import of a registered module, reached through
    another module's import, unless another thread linked it first */
 static bool
@@ -337,9 +314,9 @@ resolve_import_func(const WASMModule *module, WASMFunctionImport *function,
         resolved.import_module = sub_module;
     }
 #if WASM_ENABLE_GC != 0
-    link_import_func_type(module, &resolved,
-                          native ? native->func_type : linked->func_type,
-                          defining_module);
+    resolved.linked_func_type = native ? native->func_type : linked->func_type;
+    resolved.linked_type_idx = native ? native->type_idx : linked->type_idx;
+    resolved.linked_type_module = (WASMModule *)defining_module;
 #endif
 
 link:
@@ -1609,19 +1586,23 @@ link_func(WASMModuleInstance *module_inst, WASMModuleInstance *func_inst,
     }
 
     if (expected_type) {
+        const WASMModule *type_module = func_inst->module;
         const WASMFuncType *type;
 
         if (!func->is_import_func)
             type = func->u.func->func_type;
         else
 #if WASM_ENABLE_GC != 0
+        {
             type = func->u.func_import->linked_func_type;
+            type_module = func->u.func_import->linked_type_module;
+        }
 #else
             type = func->u.func_import->func_type;
 #endif
 
         if (!is_func_type_expected(module_inst->module, expected_type,
-                                   func_inst->module, type)) {
+                                   type_module, type)) {
             wasm_set_exception(module_inst, "indirect call type mismatch");
             return NULL;
         }
@@ -3028,7 +3009,7 @@ void *
 wasm_create_func_obj(WASMModuleInstance *module_inst, uint32 func_idx,
                      bool throw_exce, char *error_buf, uint32 error_buf_size)
 {
-    WASMModule *module = module_inst->module;
+    WASMModule *module = module_inst->module, *type_module = module;
     WASMRttTypeRef rtt_type;
     WASMFuncObjectRef *cached =
         module_inst->e->func_obj_cache + func_idx % FUNC_OBJ_CACHE_SIZE;
@@ -3049,10 +3030,12 @@ wasm_create_func_obj(WASMModuleInstance *module_inst, uint32 func_idx,
     }
 
     if (func_idx < module->import_function_count) {
-        func_type =
-            module->import_functions[func_idx].u.function.linked_func_type;
-        type_idx =
-            module->import_functions[func_idx].u.function.linked_type_idx;
+        const WASMFunctionImport *import =
+            &module->import_functions[func_idx].u.function;
+
+        func_type = import->linked_func_type;
+        type_idx = import->linked_type_idx;
+        type_module = import->linked_type_module;
     }
     else {
         func = module->functions[func_idx - module->import_function_count];
@@ -3060,9 +3043,9 @@ wasm_create_func_obj(WASMModuleInstance *module_inst, uint32 func_idx,
         type_idx = func->type_idx;
     }
 
-    if (!(rtt_type = wasm_rtt_type_new((WASMType *)func_type, type_idx,
-                                       module->rtt_types, module->type_count,
-                                       &module->rtt_type_lock))) {
+    if (!(rtt_type = wasm_rtt_type_new(
+              (WASMType *)func_type, type_idx, type_module->rtt_types,
+              type_module->type_count, &type_module->rtt_type_lock))) {
         set_func_obj_error(module_inst, throw_exce, error_buf, error_buf_size,
                            "create rtt object failed");
         return NULL;

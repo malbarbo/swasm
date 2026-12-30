@@ -636,33 +636,6 @@ wasm_type_is_subtype_of_across_modules(
     return ret;
 }
 
-int32
-wasm_type_find_super_type_across_modules(const WASMType *type1,
-                                         const WASMTypePtr *types1,
-                                         uint32 type_count1,
-                                         const WASMTypePtr *types2,
-                                         uint32 type_count2)
-{
-    TypeTables tables;
-    int32 found = -1;
-    uint32 i;
-
-    if (!tables_init(&tables, types1, type_count1, types2))
-        return -1;
-    for (; type1 && found < 0; type1 = type1->parent_type) {
-        for (i = 0; i < type_count2; i++) {
-            if (types2[i]->inherit_depth == type1->inherit_depth
-                && types2[i]->type_flag == type1->type_flag
-                && defined_type_equal(type1, types2[i], &tables)) {
-                found = (int32)i;
-                break;
-            }
-        }
-    }
-    tables_destroy(&tables);
-    return found;
-}
-
 bool
 wasm_func_type_is_subtype_of(const WASMFuncType *type1,
                              const WASMFuncType *type2,
@@ -1104,23 +1077,16 @@ wasm_is_reftype_supers_of_noexn(uint8 type)
 static bool
 wasm_type_is_supers_of(const WASMType *type1, const WASMType *type2)
 {
-    uint32 i, inherit_depth_diff;
-
     if (type1 == type2)
         return true;
 
-    if (!(type1->root_type == type2->root_type
-          && type1->inherit_depth < type2->inherit_depth))
+    if (type1->inherit_depth > type2->inherit_depth)
         return false;
 
-    inherit_depth_diff = type2->inherit_depth - type1->inherit_depth;
-    for (i = 0; i < inherit_depth_diff; i++) {
+    /* only the super type as deep as type1 can be it */
+    while (type2->inherit_depth > type1->inherit_depth)
         type2 = type2->parent_type;
-        if (type2 == type1)
-            return true;
-    }
-
-    return false;
+    return wasm_type_is_same(type2, type1);
 }
 
 bool

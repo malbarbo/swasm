@@ -105,5 +105,3 @@ closes an item deletes its line; the commit that opens an item adds it.
 - **On Windows a pipe or a console cannot be set to not wait**: `fd_fdstat_set_flags`
   gives `ENOTSUP` for `NONBLOCK`.
 - **`float_misc` fails on i386**: x87 silences the signaling NaN.
-- **A function imported under a super type loses its own type**, so a cast to the
-  type of the function in a third module fails.

@@ -247,3 +247,74 @@ fn a_memory_that_grows_by_a_page_keeps_what_it_has() {
         TrapKind::MemoryOutOfBounds
     );
 }
+
+/// The first module gives `f` the type `$sub`, and the second one imports it as
+/// `$super` and does not have `$sub`. In the third one it is a `$sub` again.
+fn keeps_its_type(first: &str) {
+    let mut session = session();
+    let [f] = exports(&mut session, first, ["f"]);
+    let second = link(
+        &mut session,
+        r#"(module
+            (type $super (sub (func (result i32))))
+            (import "repl" "f" (func $f (type $super)))
+            (global (export "g") funcref (ref.func $f))
+            (table (export "t") 1 funcref)
+            (elem (i32.const 0) $f)
+            (func (export "get") (result funcref) (ref.func $f)))"#,
+        &[&f],
+    )
+    .unwrap();
+    let [g, t, get] = ["g", "t", "get"].map(|name| session.export(second, name).unwrap());
+    let third = r#"(module
+        (type $super (sub (func (result i32))))
+        (type $sub (sub $super (func (result i32))))
+        (type $below (sub $sub (func (result i32))))
+        (import "repl" "g" (global $g funcref))
+        (import "repl" "t" (table $t 1 funcref))
+        (import "repl" "get" (func $get (result funcref)))
+        (func $check (param i32) (if (i32.eqz (local.get 0)) (then unreachable)))
+        (func $is_sub (param funcref)
+            (call $check (ref.test (ref $super) (local.get 0)))
+            (call $check (ref.test (ref $sub) (local.get 0)))
+            (call $check (i32.eqz (ref.test (ref $below) (local.get 0))))
+            (call $check (i32.eqz
+                (call_ref $sub (ref.cast (ref $sub) (local.get 0))))))
+        (func (export "run")
+            (call $is_sub (global.get $g))
+            (call $is_sub (table.get $t (i32.const 0)))
+            (call $is_sub (call $get))
+            (call $check (i32.eqz (call_indirect $t (type $super) (i32.const 0))))
+            (call $check (i32.eqz (call_indirect $t (type $sub) (i32.const 0)))))
+        (func (export "below")
+            (drop (call_indirect $t (type $below) (i32.const 0)))))"#;
+    let third = link(&mut session, third, &[&g, &t, &get]).unwrap();
+    let [run, below] = ["run", "below"].map(|name| session.export(third, name).unwrap());
+    assert_eq!(session.call(&run), Ok(()));
+    assert_eq!(
+        trap(session.call(&below)).message,
+        "indirect call type mismatch"
+    );
+}
+
+#[test]
+fn a_function_imported_under_a_super_type_keeps_its_type() {
+    keeps_its_type(
+        r#"(module
+            (type $super (sub (func (result i32))))
+            (type $sub (sub $super (func (result i32))))
+            (func (export "f") (type $sub) (i32.const 0)))"#,
+    );
+}
+
+/// The function `stop` of the host gives 0, as no stop was asked for.
+#[test]
+fn a_function_of_the_host_imported_under_a_super_type_keeps_its_type() {
+    keeps_its_type(
+        r#"(module
+            (type $super (sub (func (result i32))))
+            (type $sub (sub $super (func (result i32))))
+            (import "host" "stop" (func $f (type $sub)))
+            (export "f" (func $f)))"#,
+    );
+}

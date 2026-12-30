@@ -138,15 +138,19 @@ wasm_type_is_subtype_of_across_modules(
     const WASMType *type1, const WASMTypePtr *types1, uint32 type_count1,
     const WASMType *type2, const WASMTypePtr *types2, uint32 type_count2);
 
-/* The index in types2 of the most specific type that is type1, from a module
-   with types types1, or one of its declared super types, or -1 when there
-   is none */
-int32
-wasm_type_find_super_type_across_modules(const WASMType *type1,
-                                         const WASMTypePtr *types1,
-                                         uint32 type_count1,
-                                         const WASMTypePtr *types2,
-                                         uint32 type_count2);
+/* Whether two types, which may be of two modules, are one. type1 is NULL for
+   an object with no defined type, such as a stringref. */
+inline static bool
+wasm_type_is_same(const WASMType *type1, const WASMType *type2)
+{
+    if (type1 == type2)
+        return true;
+#if WASM_ENABLE_MULTI_MODULE != 0
+    return type1 && type1->canon_id != 0 && type1->canon_id == type2->canon_id;
+#else
+    return false;
+#endif
+}
 
 /* Operations of reference type */
 

@@ -371,7 +371,7 @@ def cases_of(
     # They have no assertion that the harness reads
     left_out = left_out | {"comments", "inline-module", "names"}
     if not run.multi_module:
-        left_out |= {"imports", "linking", "simd_linking"}
+        left_out |= {"imports", "linking", "linked_types", "simd_linking"}
     elif run.gc:
         # They need the instance that another module changed, and the runner makes
         # a new one. The patches of the other suites take out only these parts.

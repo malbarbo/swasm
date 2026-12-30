@@ -1,0 +1,58 @@
+;; A function keeps the type of the module that defines it, also through a
+;; module that imports it under a super type and does not have its type.
+
+(module $first
+  (type $super (sub (func (result i32))))
+  (type $sub (sub $super (func (result i32))))
+  (func (export "f") (type $sub) (i32.const 7)))
+(register "first" $first)
+
+(module $second
+  (type $other (sub (func (param i32))))
+  (type $super (sub (func (result i32))))
+  (import "first" "f" (func $f (type $super)))
+  (global (export "g") funcref (ref.func $f))
+  (table $t (export "t") 1 funcref)
+  (elem (i32.const 0) $f)
+  (func (export "get") (result funcref) (ref.func $f))
+  (func (export "indirect") (result i32)
+    (call_indirect $t (type $super) (i32.const 0)))
+  (func (export "indirect_other")
+    (call_indirect $t (type $other) (i32.const 0) (i32.const 0)))
+  (func (export "test_super") (result i32)
+    (ref.test (ref $super) (table.get $t (i32.const 0))))
+  (func (export "test_other") (result i32)
+    (ref.test (ref $other) (table.get $t (i32.const 0)))))
+(register "second" $second)
+
+(assert_return (invoke "indirect") (i32.const 7))
+(assert_trap (invoke "indirect_other") "indirect call type mismatch")
+(assert_return (invoke "test_super") (i32.const 1))
+(assert_return (invoke "test_other") (i32.const 0))
+
+(module $third
+  (type $super (sub (func (result i32))))
+  (type $sub (sub $super (func (result i32))))
+  (type $below (sub $sub (func (result i32))))
+  (import "second" "g" (global $g funcref))
+  (import "second" "t" (table $t 1 funcref))
+  (import "second" "get" (func $get (result funcref)))
+  (func (export "global") (result i32)
+    (call_ref $sub (ref.cast (ref $sub) (global.get $g))))
+  (func (export "table") (result i32)
+    (call_ref $sub (ref.cast (ref $sub) (table.get $t (i32.const 0)))))
+  (func (export "result") (result i32)
+    (call_ref $sub (ref.cast (ref $sub) (call $get))))
+  (func (export "test_below") (result i32)
+    (ref.test (ref $below) (call $get)))
+  (func (export "indirect") (result i32)
+    (call_indirect $t (type $sub) (i32.const 0)))
+  (func (export "indirect_below") (result i32)
+    (call_indirect $t (type $below) (i32.const 0))))
+
+(assert_return (invoke "global") (i32.const 7))
+(assert_return (invoke "table") (i32.const 7))
+(assert_return (invoke "result") (i32.const 7))
+(assert_return (invoke "test_below") (i32.const 0))
+(assert_return (invoke "indirect") (i32.const 7))
+(assert_trap (invoke "indirect_below") "indirect call type mismatch")
