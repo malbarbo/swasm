@@ -114,9 +114,10 @@ pub fn generate(choices: &[u8], fuel: u32) -> Option<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
-    use wasmparser::{ExternalKind, Validator, WasmFeatures};
+    use wasmparser::ExternalKind;
 
     use super::*;
+    use crate::{Verdict, validate};
 
     /// Bytes that look like chance.
     fn choices(seed: u32) -> Vec<u8> {
@@ -139,9 +140,7 @@ mod tests {
             .collect();
         assert!(modules.len() > 25);
         for module in modules {
-            Validator::new_with_features(WasmFeatures::default())
-                .validate_all(&module)
-                .expect("it is valid");
+            assert_eq!(validate(&module, false), (Verdict::Accepted, String::new()));
             let mut globals = 0;
             let mut last = None;
             for payload in Parser::new(0).parse_all(&module) {

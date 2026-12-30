@@ -84,31 +84,6 @@ trap_of(const char *message)
     return NULL;
 }
 
-/* The bits of a number, as a NaN of an operation may have any */
-static void
-write_float(struct Record *record, float32 value)
-{
-    uint32 bits;
-
-    memcpy(&bits, &value, sizeof(bits));
-    if (isnan(value))
-        write_text(record, " nan");
-    else
-        write_text(record, " f32:%x", bits);
-}
-
-static void
-write_double(struct Record *record, float64 value)
-{
-    uint64 bits;
-
-    memcpy(&bits, &value, sizeof(bits));
-    if (isnan(value))
-        write_text(record, " nan");
-    else
-        write_text(record, " f64:%llx", (unsigned long long)bits);
-}
-
 /* What is inside another object is not opened: there may be a cycle */
 static void
 write_ref(struct Record *record, wasm_obj_t obj, bool open);
@@ -127,11 +102,18 @@ write_value(struct Record *record, const wasm_value_t *value, uint8 type,
         case VALUE_TYPE_I64:
             write_text(record, " %lld", (long long)value->i64);
             break;
+        /* their bits, but a NaN of an operation may have any */
         case VALUE_TYPE_F32:
-            write_float(record, value->f32);
+            if (isnan(value->f32))
+                write_text(record, " nan");
+            else
+                write_text(record, " f32:%x", value->u32);
             break;
         case VALUE_TYPE_F64:
-            write_double(record, value->f64);
+            if (isnan(value->f64))
+                write_text(record, " nan");
+            else
+                write_text(record, " f64:%llx", (unsigned long long)value->u64);
             break;
         default:
             write_ref(record, value->gc_obj, open);

@@ -77,8 +77,8 @@ PROCESS_MEGABYTES = 4096
 SMALL_SECONDS = 10
 
 NO_SETTINGS: Mapping[str, str] = {}
-# What the inputs of a fuzzer run with, but for the long run
-SETTINGS = {fuzzer: {"FUZZ_ASKS_WASMTIME": "1"} for fuzzer in RUNNERS}
+# For all but the long run. The fuzzers of the loader do not read it.
+ASKS_WASMTIME = {"FUZZ_ASKS_WASMTIME": "1"}
 SANITIZERS = {
     "ASAN_OPTIONS": "allocator_may_return_null=1:detect_stack_use_after_return=1",
     "UBSAN_OPTIONS": "print_stacktrace=1",
@@ -263,9 +263,10 @@ def run_program(
 
 
 def run_input(
-    program: Path, path: Path, settings: Mapping[str, str] = NO_SETTINGS
+    program: Path, path: Path, more: Mapping[str, str] = NO_SETTINGS
 ) -> tuple[Finding | None, str]:
-    """What an input does in a process of its own, and its log."""
+    """What an input does in a process of its own, with more settings, and its log."""
+    settings = {**ASKS_WASMTIME, **more}
     with tempfile.TemporaryFile() as output:
         status = run_program(program, [str(path)], output, settings)
         output.seek(0)
@@ -280,16 +281,15 @@ def make_small(
     path: Path,
     finding: Finding,
     directory: Path,
-    settings: Mapping[str, str],
 ) -> Path:
     """A smaller input with the same finding, or the same input."""
     small = directory / "small"
     arguments = ["-minimize_crash=1", f"-max_total_time={SMALL_SECONDS}"]
     arguments += [f"-exact_artifact_path={small}", str(path)]
     with (directory / "small.log").open("wb") as output:
-        run_program(program, arguments, output, settings)
+        run_program(program, arguments, output, ASKS_WASMTIME)
     # It keeps any failure, which can be another finding
-    if small.exists() and run_input(program, small, settings)[0] == finding:
+    if small.exists() and run_input(program, small)[0] == finding:
         return small
     return path
 
@@ -299,15 +299,13 @@ def write_finding(
 ) -> None:
     directory.mkdir(parents=True)
     smallest = min(inputs, key=lambda path: path.stat().st_size)
-    settings = SETTINGS.get(fuzzer, NO_SETTINGS)
-    small = make_small(program, smallest, finding, directory, settings)
-    data = small.read_bytes()
+    data = make_small(program, smallest, finding, directory).read_bytes()
     (directory / "input").write_bytes(data)
     # wasm-tools reads this one
     module = directory / "module.wasm"
     if fuzzer not in RUNNERS:
         module.write_bytes(data[1:])
-    settings = {**settings, "FUZZ_MODULE_PATH": str(module)}
+    settings = {"FUZZ_MODULE_PATH": str(module)}
     (directory / "log").write_text(run_input(program, directory / "input", settings)[1])
 
 
@@ -329,7 +327,7 @@ def run_kept(
     fail. It also says what they do, to see if they are of use, and how many each
     allowed difference took out."""
     paths = sorted(corpus.iterdir())
-    settings = {**SETTINGS[fuzzer], "FUZZ_PRINTS_COUNTS": "1"}
+    settings = {**ASKS_WASMTIME, "FUZZ_PRINTS_COUNTS": "1"}
 
     def run_part(number: int) -> tuple[list[Path], str]:
         part = paths[number::jobs]
@@ -395,13 +393,12 @@ def fuzz(fuzzer: str, seconds: int, jobs: int) -> int:
 
     groups: dict[Finding, list[Path]] = {}
     paths = sorted(inputs.iterdir())
-    settings = SETTINGS.get(fuzzer, NO_SETTINGS)
     if fuzzer in RUNNERS:
         paths += run_kept(fuzzer, program, corpus, jobs, findings)
     alone = 0
     with concurrent.futures.ThreadPoolExecutor(jobs) as pool:
         for path, (finding, _) in zip(
-            paths, pool.map(lambda path: run_input(program, path, settings), paths)
+            paths, pool.map(lambda path: run_input(program, path), paths)
         ):
             if finding:
                 groups.setdefault(finding, []).append(path)
@@ -425,7 +422,7 @@ def run_case(fuzzer: str, case: Path, jobs: int) -> bool:
     """Runs a module, or an input. Returns whether there is no finding."""
     program = build(fuzzer, jobs)
     data = case.read_bytes()
-    settings = dict(SETTINGS.get(fuzzer, NO_SETTINGS))
+    settings = {}
     if data.startswith(MAGIC):
         if fuzzer in RUNNERS:
             settings["FUZZ_TAKES_MODULES"] = "1"

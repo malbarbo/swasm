@@ -131,6 +131,17 @@ compare(const char *what, const char *left_name, const char *left,
     different(what, left, right);
 }
 
+/* The message of a loader that refuses the module, or NULL if it takes it */
+static const char *
+refusal_of(const char *record)
+{
+    static const char load[] = "load: ";
+
+    return strncmp(record, load, sizeof(load) - 1) == 0
+               ? record + sizeof(load) - 1
+               : NULL;
+}
+
 /* An array.copy to a place out of bounds, from a null, has two reasons to trap.
    The specification looks at the null first, and wasmtime at the bounds. This
    gives wasmtime's record the trap of ours in the lines with the two. */
@@ -159,15 +170,15 @@ allow_order_of_traps(const char *ours, char *wasmtime)
 static void
 compare_with_wasmtime(const uint8_t *bytes, size_t size)
 {
-    static const char load[] = "load: ";
+    const char *refusal = refusal_of(fast_record);
 
     run_wasmtime(bytes, size, FUEL, wasmtime_record, sizeof(wasmtime_record));
-    if (strncmp(fast_record, load, sizeof(load) - 1) == 0) {
+    if (refusal) {
         struct Answer answer = reference_answer(bytes, size, false);
 
         /* The line ends the record */
         fast_record[strlen(fast_record) - 1] = '\0';
-        if (is_allowed_refusal(fast_record + sizeof(load) - 1, answer.causes))
+        if (is_allowed_refusal(refusal, answer.causes))
             return;
     }
     /* Each engine has its own heap, and its own size of an object */
@@ -201,7 +212,7 @@ run(const uint8_t *bytes, size_t size)
     run_fast(bytes, (uint32_t)size, fast_record, &counts.of_calls);
     run_classic(bytes, (uint32_t)size, classic_record, &same);
     counts.modules++;
-    counts.refused += strncmp(fast_record, "load: ", 6) == 0;
+    counts.refused += refusal_of(fast_record) != NULL;
     /* Their frames have other sizes, so only one of them may have an overflow
      */
     no_stack = end_before(NO_STACK, fast_record, classic_record);
@@ -229,7 +240,7 @@ check_that_they_are_two(void)
 
     run_fast(legacy, sizeof(legacy), fast_record, &none);
     run_classic(legacy, sizeof(legacy), classic_record, &none);
-    if (strncmp(fast_record, "load: ", 6) != 0
+    if (!refusal_of(fast_record)
         || strcmp(classic_record, "function 0:\n") != 0) {
         fprintf(stderr, "the two interpreters are one:\n%s%s", fast_record,
                 classic_record);
