@@ -2,7 +2,8 @@
 cmake_minimum_required(VERSION 3.14)
 project(fuzz C ASM)
 
-# FUZZ_PROGRAM: loader-fast, loader-classic or run
+# FUZZ_PROGRAM: loader-fast, loader-classic, run, or run-gc, which collects at each
+# allocation
 # FUZZ_REFERENCE: the library of reference/
 
 get_filename_component(SWASM_C_DIR ${CMAKE_CURRENT_LIST_DIR}/../../c ABSOLUTE)
@@ -55,7 +56,10 @@ endfunction()
 if(FUZZ_PROGRAM MATCHES "^loader-(fast|classic)$")
   add_executable(fuzz fuzz_loader.c reference.c)
   add_interpreter(fuzz ${CMAKE_MATCH_1})
-elseif(FUZZ_PROGRAM STREQUAL "run")
+elseif(FUZZ_PROGRAM MATCHES "^run(-gc)?$")
+  if(CMAKE_MATCH_1)
+    list(APPEND _crate_definitions GC_IN_EVERY_ALLOCATION=1)
+  endif()
   add_executable(fuzz fuzz_run.c reference.c)
   foreach(_interpreter fast classic)
     add_library(${_interpreter} SHARED engine.c)

@@ -300,8 +300,9 @@ look for a module that breaks the loader, or that it and wasmparser do not agree
 on. Run both for a minute, the default, after a change to the loader, and with
 `--seconds 3600 -j 20` at the end of a plan that changes it. `tests/fuzz/run.py run`
 looks for a module that the two interpreters, or wasmtime, do not run in the same
-way: run it for a minute after a change to an interpreter or to the GC. `--case`
-runs one module.
+way, and `tests/fuzz/run.py run-gc` does the same with a collection at each
+allocation: run the first for a minute after a change to an interpreter, and both
+after a change to the GC. `--case` runs one module.
 
 ASan does not see an access past a block inside a memory pool or the GC heap.
 

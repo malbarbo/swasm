@@ -220,7 +220,7 @@ At least half of the calls end with no trap, which `run.py` prints. The prototyp
 ### The collector
 
 A second build of the two libraries collects at each allocation
-(`GC_IN_EVERY_ALLOCATION`). `--test-gc` uses it, with the same comparisons. An object
+(`GC_IN_EVERY_ALLOCATION`). The fuzzer `run-gc` uses it, with the same comparisons. An object
 that is lost shows in a result, an assertion or a bad pointer: ASan does not see it,
 as the heap of the GC is one block. What the two interpreters share, such as the
 roots, may fail in the same way in both, so its kept modules go to wasmtime too.
@@ -267,7 +267,7 @@ the module, with `run.py run --case` as its test.
 3. **wasmtime.** The modules that were kept are compared with it. To see that it
    works, one common instruction is changed in both interpreters. A rare one is not
    found in a minute: the prototype missed the sign of the gets of 16 bits.
-4. **The collector.** `--test-gc`. To see that it works, one root of each stack map is
+4. **The collector.** `run-gc`. To see that it works, one root of each stack map is
    taken out.
 5. **The long runs.** An hour for each of the two builds, again after the fixes,
    until one hour finds nothing. Then the coverage of the two interpreters and of
@@ -304,6 +304,11 @@ find it when wasmtime ran only the 1,946 modules that were kept. With one module
 too, 36 s found it in 7 modules, 4 of them during the run. Without a change, 2,682
 modules that were kept gave no difference, and 107 of them were not compared to
 their end, as an engine had no memory for an object.
+
+**Step 4.** The collection at each allocation is a fuzzer of its own, `run-gc`, with
+its own build and corpus. With the first root of each stack map taken out, 34 s with
+14 processes found it in 9 modules, in the sweep of the heap and in wrong values.
+Without a change, 38 s and 1,350 modules that were kept gave no difference.
 
 ## Decisions of the user
 

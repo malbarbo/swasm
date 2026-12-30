@@ -9,7 +9,8 @@ fast and classic load modules. An input is a byte that says which allocation
 fails, 0 for none, and a module. run compares what the two interpreters do with
 modules of wasm-smith, and some of them, with all those that it kept, with what
 they do in wasmtime. An input is the choices that make a module, so it makes
-another one after a change of the generator.
+another one after a change of the generator. run-gc is the same, with a collection
+at each allocation.
 Everything goes to build/fuzz. In the directory of each fuzzer, the inputs that
 reached something new in corpus, and what each run found in findings.
 """
@@ -41,7 +42,14 @@ from tests.spec import run as spec
 OUT = ROOT / "build/fuzz"
 REFERENCE = ROOT / "tests/fuzz/reference"
 # The fuzzers, each with its FUZZ_PROGRAM of CMakeLists.txt
-PROGRAMS = {"fast": "loader-fast", "classic": "loader-classic", "run": "run"}
+PROGRAMS = {
+    "fast": "loader-fast",
+    "classic": "loader-classic",
+    "run": "run",
+    "run-gc": "run-gc",
+}
+# Those whose inputs make modules to run
+RUNNERS = ("run", "run-gc")
 MAGIC = b"\0asm"
 
 # The suites of what c/crate.txt turns on, and of the legacy exceptions
@@ -57,7 +65,7 @@ SMITH_CONFIG = """{
 }
 """
 
-# The inputs of run, whose modules have about 20 functions
+# The inputs of the runners, whose modules have about 20 functions
 CHOICES = 1000
 CHOICES_SIZE = 3000
 
@@ -70,7 +78,7 @@ SMALL_SECONDS = 10
 
 NO_SETTINGS: Mapping[str, str] = {}
 # What the inputs of a fuzzer run with, but for the long run
-SETTINGS = {"run": {"FUZZ_ASKS_WASMTIME": "1"}}
+SETTINGS = {fuzzer: {"FUZZ_ASKS_WASMTIME": "1"} for fuzzer in RUNNERS}
 SANITIZERS = {
     "ASAN_OPTIONS": "allocator_may_return_null=1:detect_stack_use_after_return=1",
     "UBSAN_OPTIONS": "print_stacktrace=1",
@@ -162,8 +170,8 @@ def module_of_smith(number: int, directory: Path) -> str | None:
 
 
 def make_choices() -> Path:
-    """The inputs to start from of run."""
-    seeds = OUT / "run/seeds"
+    """The inputs to start from of run and run-gc."""
+    seeds = OUT / "choices"
     seeds.mkdir(parents=True, exist_ok=True)
     for number in range(CHOICES):
         data = random.Random(number).randbytes(CHOICES_SIZE)
@@ -297,7 +305,7 @@ def write_finding(
     (directory / "input").write_bytes(data)
     # wasm-tools reads this one
     module = directory / "module.wasm"
-    if fuzzer != "run":
+    if fuzzer not in RUNNERS:
         module.write_bytes(data[1:])
     settings = {**settings, "FUZZ_MODULE_PATH": str(module)}
     (directory / "log").write_text(run_input(program, directory / "input", settings)[1])
@@ -305,7 +313,7 @@ def write_finding(
 
 def corpus_of(fuzzer: str) -> Path:
     """Where the inputs that reached something new are kept."""
-    if fuzzer != "run":
+    if fuzzer not in RUNNERS:
         return OUT / fuzzer / "corpus"
     # With another generator the same choices make another module
     generator = hashlib.sha256()
@@ -314,12 +322,14 @@ def corpus_of(fuzzer: str) -> Path:
     return OUT / fuzzer / f"corpus-{generator.hexdigest()[:8]}"
 
 
-def run_kept(program: Path, corpus: Path, jobs: int, directory: Path) -> list[Path]:
+def run_kept(
+    fuzzer: str, program: Path, corpus: Path, jobs: int, directory: Path
+) -> list[Path]:
     """Compares the modules that were kept with wasmtime. Returns the inputs that
     fail. It also says what they do, to see if they are of use, and how many each
     allowed difference took out."""
     paths = sorted(corpus.iterdir())
-    settings = {**SETTINGS["run"], "FUZZ_PRINTS_COUNTS": "1"}
+    settings = {**SETTINGS[fuzzer], "FUZZ_PRINTS_COUNTS": "1"}
 
     def run_part(number: int) -> tuple[list[Path], str]:
         part = paths[number::jobs]
@@ -350,14 +360,14 @@ def run_kept(program: Path, corpus: Path, jobs: int, directory: Path) -> list[Pa
                 for number, what in re.findall(r"(\d+) ([^,]+)", line):
                     totals[what] += int(number)
     counts = ", ".join(f"{number} {what}" for what, number in totals.items())
-    print(f"run: kept and run in wasmtime: {counts}", flush=True)
+    print(f"{fuzzer}: kept and run in wasmtime: {counts}", flush=True)
     return failed
 
 
 def fuzz(fuzzer: str, seconds: int, jobs: int) -> int:
     """Returns how many different findings there are."""
     program = build(fuzzer, jobs)
-    seeds = make_choices() if fuzzer == "run" else make_seeds(jobs)
+    seeds = make_choices() if fuzzer in RUNNERS else make_seeds(jobs)
     corpus = corpus_of(fuzzer)
     corpus.mkdir(exist_ok=True)
     findings = OUT / fuzzer / "findings" / time.strftime("%Y%m%d-%H%M%S")
@@ -368,7 +378,7 @@ def fuzz(fuzzer: str, seconds: int, jobs: int) -> int:
     arguments = [f"-fork={jobs}", f"-max_total_time={seconds}"]
     arguments += ["-ignore_crashes=1", "-ignore_ooms=1", "-ignore_timeouts=1"]
     arguments += [f"-max_len={longest}", f"-artifact_prefix={inputs}/"]
-    if fuzzer == "run":
+    if fuzzer in RUNNERS:
         # Short inputs make empty functions, and libFuzzer would begin with them
         arguments += ["-len_control=0"]
     log = findings / "fuzz.log"
@@ -386,8 +396,8 @@ def fuzz(fuzzer: str, seconds: int, jobs: int) -> int:
     groups: dict[Finding, list[Path]] = {}
     paths = sorted(inputs.iterdir())
     settings = SETTINGS.get(fuzzer, NO_SETTINGS)
-    if fuzzer == "run":
-        paths += run_kept(program, corpus, jobs, findings)
+    if fuzzer in RUNNERS:
+        paths += run_kept(fuzzer, program, corpus, jobs, findings)
     alone = 0
     with concurrent.futures.ThreadPoolExecutor(jobs) as pool:
         for path, (finding, _) in zip(
@@ -417,7 +427,7 @@ def run_case(fuzzer: str, case: Path, jobs: int) -> bool:
     data = case.read_bytes()
     settings = dict(SETTINGS.get(fuzzer, NO_SETTINGS))
     if data.startswith(MAGIC):
-        if fuzzer == "run":
+        if fuzzer in RUNNERS:
             settings["FUZZ_TAKES_MODULES"] = "1"
         else:
             data = b"\0" + data
