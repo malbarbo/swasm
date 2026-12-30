@@ -1,6 +1,9 @@
 # Stop the code with a flag, and build the crate with no thread manager
 
-Status: reviewed
+Status: in progress, from `f88dc5a`
+
+The user approved it on 2026-12-30, with its first decision: one stop is enough, and the
+docs say so. Plan 004 waits for it, as the user had already chosen.
 
 A subagent checked it against the code, and with a prototype of the whole design, which
 it ran in both interpreters, with TSan, ASan and UBSan too. Because of it `strike` sets
@@ -276,8 +279,3 @@ Then plan 004 is written again where this one changes it:
   the runs `threads` of both interpreters and the unit suites that turn it on.
 - **An assertion of the maps of the collector that never ran on the crate.** If one
   fails, it is a defect to fix before this plan ends.
-
-## Decisions still open
-
-1. One stop ends the code, and the docs promise it.
-2. Plan 004 waits for this one.
