@@ -521,6 +521,15 @@ os_preadv(os_file_handle handle, const struct __wasi_iovec_t *iov, int iovcnt,
     *nread = (size_t)len;
 #else
     /* preadv is of macOS 11 */
+    const struct __wasi_iovec_t none = { 0 };
+
+    if (offset > INT64_MAX)
+        return __WASI_EINVAL;
+    /* With no buffer, the call still says if the file has places */
+    if (iovcnt == 0) {
+        iov = &none;
+        iovcnt = 1;
+    }
     *nread = 0;
     for (int i = 0; i < iovcnt; ++i) {
         ssize_t len = pread(handle, iov[i].buf, IO_SIZE(iov[i].buf_len),
@@ -541,9 +550,6 @@ __wasi_errno_t
 os_pwritev(os_file_handle handle, const struct __wasi_ciovec_t *iov, int iovcnt,
            __wasi_filesize_t offset, size_t *nwritten)
 {
-    if (iovcnt == 0)
-        return __WASI_EINVAL;
-
 #ifndef __APPLE__
     ssize_t len =
         pwritev(handle, (const struct iovec *)iov, (int)iovcnt, (off_t)offset);
@@ -552,6 +558,14 @@ os_pwritev(os_file_handle handle, const struct __wasi_ciovec_t *iov, int iovcnt,
 
     *nwritten = (size_t)len;
 #else
+    const struct __wasi_ciovec_t none = { 0 };
+
+    if (offset > INT64_MAX)
+        return __WASI_EINVAL;
+    if (iovcnt == 0) {
+        iov = &none;
+        iovcnt = 1;
+    }
     *nwritten = 0;
     for (int i = 0; i < iovcnt; ++i) {
         ssize_t len = pwrite(handle, iov[i].buf, IO_SIZE(iov[i].buf_len),

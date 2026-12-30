@@ -9,7 +9,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use crate::guest::{
     APPEND, CREATE, DIR, DIRECTORY, EBADF, EEXIST, EINVAL, EISDIR, ENOENT, ENOTCAPABLE, ENOTDIR,
-    ENOTEMPTY, EPIPE, EXCLUSIVE, Errno, Guest, Kind, SYNC, TRUNCATE, Temporary, Wait,
+    ENOTEMPTY, EPIPE, ESPIPE, EXCLUSIVE, Errno, Guest, Kind, SYNC, TRUNCATE, Temporary, Wait,
 };
 use crate::{file, run, with, with_wasi};
 
@@ -242,6 +242,30 @@ fn a_call_with_no_buffer_does_nothing() {
     let fd = guest.open("a", CREATE, 0).unwrap();
     assert_eq!(guest.write(fd, &[]), Ok(0));
     assert_eq!(guest.read(fd, &[]), Ok(String::new()));
+    for place in [0, 50] {
+        assert_eq!(guest.write_at(fd, &[], place), Ok(0));
+        assert_eq!(guest.read_at(fd, &[], place), Ok(String::new()));
+    }
+    assert_eq!(guest.stat("a", false).unwrap().size, 0);
+}
+
+#[test]
+fn a_call_with_no_buffer_checks_its_other_arguments() {
+    let (_dir, mut guest) = guest();
+    let fd = guest.open("a", CREATE, 0).unwrap();
+    assert_eq!(guest.write_at(fd, &[], -1), Err(EINVAL));
+    assert_eq!(guest.read_at(fd, &[], -1), Err(EINVAL));
+    assert_eq!(guest.close(fd), Ok(()));
+    assert_eq!(guest.write_at(fd, &[], 0), Err(EBADF));
+    assert_eq!(guest.read_at(fd, &[], 0), Err(EBADF));
+
+    let (stdin, _to_stdin) = io::pipe().unwrap();
+    let (_from_stdout, stdout) = io::pipe().unwrap();
+    let mut guest = Guest::new(with_wasi(|wasi| {
+        (wasi.stdin, wasi.stdout) = (file(stdin), file(stdout));
+    }));
+    assert_eq!(guest.write_at(1, &[], 0), Err(ESPIPE));
+    assert_eq!(guest.read_at(0, &[], 0), Err(ESPIPE));
 }
 
 #[test]

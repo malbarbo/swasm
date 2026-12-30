@@ -26,6 +26,7 @@ pub const ENOTEMPTY: Errno = Errno(55);
 #[cfg(windows)]
 pub const ENOTSUP: Errno = Errno(58);
 pub const EPIPE: Errno = Errno(64);
+pub const ESPIPE: Errno = Errno(70);
 pub const ENOTCAPABLE: Errno = Errno(76);
 
 /// The functions that the tests call, with the types of their arguments: `i` is

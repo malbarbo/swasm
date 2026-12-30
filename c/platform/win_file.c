@@ -812,8 +812,6 @@ __wasi_errno_t
 os_pwritev(os_file_handle handle, const struct __wasi_ciovec_t *iov, int iovcnt,
            __wasi_filesize_t offset, size_t *nwritten)
 {
-    if (iovcnt == 0)
-        return __WASI_EINVAL;
     return transfer_all(handle, true, iov, iovcnt, &offset, nwritten);
 }
 
