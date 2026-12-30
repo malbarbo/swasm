@@ -1,0 +1,6 @@
+/* Without it, one library would call the functions of the other, which has them
+   with the same names. */
+{
+  global: run_fast; run_classic;
+  local: *;
+};

@@ -2368,7 +2368,6 @@ globals_instantiate(WASMModule *module, WASMModuleInstance *module_inst,
     /* instantiate globals from global section */
     for (i = 0; i < module->global_count; i++) {
         InitializerExpression *init_expr = &(module->globals[i].init_expr);
-        uint8 flag = init_expr->init_expr_type;
 
         global->type = module->globals[i].type.val_type;
         global->is_mutable = module->globals[i].type.is_mutable;
@@ -2378,56 +2377,20 @@ globals_instantiate(WASMModule *module, WASMModuleInstance *module_inst,
         global->ref_type = module->globals[i].ref_type;
 #endif
 
-        switch (flag) {
-            case INIT_EXPR_TYPE_I32_CONST:
-            case INIT_EXPR_TYPE_I64_CONST:
-            case INIT_EXPR_TYPE_GET_GLOBAL:
-#if WASM_ENABLE_EXTENDED_CONST_EXPR != 0
-            case INIT_EXPR_TYPE_I32_ADD:
-            case INIT_EXPR_TYPE_I32_SUB:
-            case INIT_EXPR_TYPE_I32_MUL:
-            case INIT_EXPR_TYPE_I64_ADD:
-            case INIT_EXPR_TYPE_I64_SUB:
-            case INIT_EXPR_TYPE_I64_MUL:
+#if WASM_ENABLE_GC == 0
+        /* Without GC, a reference is an index */
+        if (init_expr->init_expr_type == INIT_EXPR_TYPE_FUNCREF_CONST) {
+            global->initial_value.ref_index =
+                wasm_get_func_ref(module_inst, init_expr->u.unary.v.ref_index);
+        }
+        else
 #endif
-            {
-                if (!eval_const_expr(module, module_inst, globals, init_expr,
-                                     &global->initial_value, error_buf,
-                                     error_buf_size)) {
-                    goto fail;
-                }
-                break;
+        {
+            if (!eval_const_expr(module, module_inst, globals, init_expr,
+                                 &global->initial_value, error_buf,
+                                 error_buf_size)) {
+                goto fail;
             }
-#if WASM_ENABLE_GC != 0
-            case INIT_EXPR_TYPE_STRUCT_NEW:
-            case INIT_EXPR_TYPE_STRUCT_NEW_DEFAULT:
-            case INIT_EXPR_TYPE_ARRAY_NEW:
-            case INIT_EXPR_TYPE_ARRAY_NEW_DEFAULT:
-            case INIT_EXPR_TYPE_ARRAY_NEW_FIXED:
-            case INIT_EXPR_TYPE_I31_NEW:
-            case INIT_EXPR_TYPE_I31_NEW_EXPR:
-            case INIT_EXPR_TYPE_ANY_CONVERT_EXTERN:
-            case INIT_EXPR_TYPE_EXTERN_CONVERT_ANY:
-            {
-                /* INIT_EXPR_TYPE_FUNCREF_CONST is deliberately not here: a
-                   funcref global is filled in after the functions are
-                   instantiated, further down in wasm_instantiate() */
-                if (!eval_const_expr(module, module_inst, globals, init_expr,
-                                     &global->initial_value, error_buf,
-                                     error_buf_size)) {
-                    goto fail;
-                }
-                break;
-            }
-#else
-            case INIT_EXPR_TYPE_FUNCREF_CONST:
-                global->initial_value.ref_index = wasm_get_func_ref(
-                    module_inst, init_expr->u.unary.v.ref_index);
-                break;
-#endif /* end of WASM_ENABLE_GC != 0 */
-            default:
-                global->initial_value = init_expr->u.unary.v;
-                break;
         }
 
         global++;
@@ -3627,55 +3590,11 @@ wasm_instantiate(WASMModule *module, WASMModuleInstance *parent,
                 default:
                 {
 #if WASM_ENABLE_GC != 0
-                    InitializerExpression *global_init = NULL;
                     bh_assert(wasm_is_type_reftype(global->type));
-
-                    if (i >= module->import_global_count) {
-                        global_init =
-                            &module->globals[i - module->import_global_count]
-                                 .init_expr;
-                    }
-
-                    if (global->type == REF_TYPE_NULLFUNCREF
-                        || global->type == REF_TYPE_NULLEXTERNREF
-                        || global->type == REF_TYPE_NULLEXNREF
-                        || global->type == REF_TYPE_NULLREF) {
-                        STORE_PTR((void **)global_data, NULL_REF);
-                        global_data += sizeof(void *);
-                        break;
-                    }
-
-                    /* We can't create funcref obj during global instantiation
-                     * since the functions are not instantiated yet, so we need
-                     * to defer the initialization here */
-                    if (global_init
-                        && (global_init->init_expr_type
-                            == INIT_EXPR_TYPE_FUNCREF_CONST)
-                        && wasm_reftype_is_subtype_of(
-                            global->type, global->ref_type, REF_TYPE_FUNCREF,
-                            NULL, module_inst->module->types,
-                            module_inst->module->type_count)) {
-                        WASMFuncObjectRef func_obj = NULL;
-                        /* UINT32_MAX indicates that it is a null reference */
-                        if ((uint32)global->initial_value.i32 != UINT32_MAX) {
-                            if (!(func_obj = wasm_create_func_obj(
-                                      module_inst, global->initial_value.i32,
-                                      false, error_buf, error_buf_size)))
-                                goto fail;
-                        }
-                        STORE_PTR((void **)global_data, func_obj);
-                        global_data += sizeof(void *);
-                        /* Also update the initial_value since other globals may
-                         * refer to this */
-                        global->initial_value.gc_obj = (wasm_obj_t)func_obj;
-                        break;
-                    }
-                    else {
-                        STORE_PTR((void **)global_data,
-                                  global->initial_value.gc_obj);
-                        global_data += sizeof(void *);
-                        break;
-                    }
+                    STORE_PTR((void **)global_data,
+                              global->initial_value.gc_obj);
+                    global_data += sizeof(void *);
+                    break;
 #endif
                     bh_assert(0);
                     break;

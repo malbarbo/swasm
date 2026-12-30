@@ -5742,8 +5742,8 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
                         /*
                          * avoid unnecessary operations
                          *
-                         * since dst and src both are valid indexes in the
-                         * linear memory, mdst and msrc can't be NULL
+                         * a memory without pages has no address, so mdst and
+                         * msrc can be NULL, but only if len is 0
                          *
                          * The spec. converts memory.copy into i32.load8 and
                          * i32.store8; the following are runtime-specific
@@ -5779,7 +5779,9 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
                         }
 #endif
 
-                        memset(mdst, fill_val, len);
+                        /* a memory without pages has no address */
+                        if (len)
+                            memset(mdst, fill_val, len);
                         break;
                     }
 #endif /* WASM_ENABLE_BULK_MEMORY_OPT */

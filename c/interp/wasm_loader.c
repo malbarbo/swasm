@@ -3613,7 +3613,8 @@ load_table_import(const uint8 **p_buf, const uint8 *buf_end,
         && !table->import_module
 #endif
     ) {
-        set_error_buf(error_buf, error_buf_size, "type mismatch");
+        set_error_buf(error_buf, error_buf_size,
+                      "unsupported import of a non-nullable table");
         return false;
     }
 #endif
@@ -4876,14 +4877,6 @@ load_table_section(const uint8 *buf, const uint8 *buf_end, WASMModule *module,
                                     table->table_type.elem_ref_type, error_buf,
                                     error_buf_size))
                     return false;
-                if (table->init_expr.init_expr_type >= INIT_EXPR_TYPE_STRUCT_NEW
-                    && table->init_expr.init_expr_type
-                           <= INIT_EXPR_TYPE_ARRAY_NEW_FIXED) {
-                    set_error_buf(
-                        error_buf, error_buf_size,
-                        "unsupported initializer expression for table");
-                    return false;
-                }
             }
             else {
                 if (wasm_is_reftype_htref_non_nullable(
