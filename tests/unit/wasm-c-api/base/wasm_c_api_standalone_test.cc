@@ -98,6 +98,22 @@ TEST_F(WasmCApiStandaloneTest, engine_new_with_args_returns_the_singleton)
     wasm_engine_delete(engine2);
 }
 
+TEST_F(WasmCApiStandaloneTest, a_constant_global_is_not_written)
+{
+    wasm_globaltype_t *type =
+        wasm_globaltype_new(wasm_valtype_new(WASM_I32), WASM_CONST);
+    wasm_val_t init = val_i32(42), other = val_i32(1), out = { 0 };
+    wasm_global_t *global = wasm_global_new(store, type, &init);
+
+    ASSERT_NE(nullptr, global);
+    wasm_global_set(global, &other);
+    wasm_global_get(global, &out);
+    EXPECT_EQ(42, out.of.i32);
+
+    wasm_global_delete(global);
+    wasm_globaltype_delete(type);
+}
+
 TEST_F(WasmCApiStandaloneTest, hand_built_global_keeps_its_type_and_value)
 {
     wasm_globaltype_t *type =
@@ -115,15 +131,28 @@ TEST_F(WasmCApiStandaloneTest, hand_built_global_keeps_its_type_and_value)
     EXPECT_EQ(WASM_I64, wasm_valtype_kind(wasm_globaltype_content(got_type)));
     wasm_globaltype_delete(got_type);
 
-    /* The host-built global has no instance behind it, so reading its value
-       reports nothing rather than the initial one (see the TODO in
-       wasm_global_new()). */
     wasm_val_t out = { 0 };
     wasm_global_get(global, &out);
-    EXPECT_EQ(0, out.kind);
+    EXPECT_EQ(WASM_I64, out.kind);
+    EXPECT_EQ(42, out.of.i64);
+
+    /* one of another type is refused */
+    wasm_val_t other = val_i32(1);
+    wasm_global_set(global, &other);
+    wasm_global_get(global, &out);
+    EXPECT_EQ(42, out.of.i64);
+
+    wasm_val_t value = val_i64(43);
+    wasm_global_set(global, &value);
+    wasm_global_get(global, &out);
+    EXPECT_EQ(WASM_I64, out.kind);
+    EXPECT_EQ(43, out.of.i64);
 
     wasm_global_t *copy = wasm_global_copy(global);
     ASSERT_NE(nullptr, copy);
+    out = val_i64(0);
+    wasm_global_get(copy, &out);
+    EXPECT_EQ(43, out.of.i64);
     wasm_global_delete(copy);
 
     wasm_global_delete(global);

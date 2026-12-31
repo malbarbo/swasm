@@ -3661,7 +3661,20 @@ interp_global_get(const WASMModuleInstance *inst_interp, uint32 global_idx_rt,
 void
 wasm_global_set(wasm_global_t *global, const wasm_val_t *v)
 {
-    if (!global || !v || !global->inst_comm_rt) {
+    if (!global || !v || !global->type) {
+        return;
+    }
+
+    if (global->type->mutability != WASM_VAR
+        || wasm_valtype_kind(global->type->val_type) != v->kind) {
+        LOG_WARNING("%s: the global is constant or of another type",
+                    __FUNCTION__);
+        return;
+    }
+
+    /* the instance that imports it takes its value from here */
+    if (!global->inst_comm_rt) {
+        wasm_val_copy(global->init, v);
         return;
     }
 
@@ -3686,6 +3699,9 @@ wasm_global_get(const wasm_global_t *global, wasm_val_t *out)
     }
 
     if (!global->inst_comm_rt) {
+        /* a placeholder has none */
+        if (global->init)
+            wasm_val_copy(out, global->init);
         return;
     }
 

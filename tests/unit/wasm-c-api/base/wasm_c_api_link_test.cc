@@ -9,6 +9,7 @@
    wasm_table_set(). */
 
 #include "c_api_test_fixture.h"
+#include "module_bytes.h"
 
 namespace {
 
@@ -98,6 +99,76 @@ TEST_F(WasmCApiLinkTest, global_import_is_linked_by_value)
     EXPECT_EQ(nullptr, wasm_func_call(read, &args, &results));
     EXPECT_EQ(WASM_I32, result.kind);
     EXPECT_EQ(42, result.of.i32);
+}
+
+/* (module
+     (import "env" "g" (global $g (mut i32)))
+     (global (export "fixed") i32 (i32.const 5))
+     (func (export "read") (result i32) (global.get $g))) */
+static Bytes
+mutable_global_bytes()
+{
+    Bytes m = { 0x00, 'a', 's', 'm', 0x01, 0x00, 0x00, 0x00 };
+    Bytes import = name("env"), exports = name("fixed");
+
+    append(import, name("g"));
+    append(import, { 0x03, 0x7f, 0x01 });
+    append(exports, { 0x03, 0x01 });
+    append(exports, name("read"));
+    append(exports, { 0x00, 0x00 });
+    append_section(m, 0x01, { 0x01, 0x60, 0x00, 0x01, 0x7f });
+    append_section(m, 0x02, vec(1, import));
+    append_section(m, 0x03, { 0x01, 0x00 });
+    append_section(m, 0x06, { 0x01, 0x7f, 0x00, 0x41, 0x05, 0x0b });
+    append_section(m, 0x07, vec(2, exports));
+    append_section(m, 0x0a, vec(1, code_entry({ 0x00 }, { 0x23, 0x00 })));
+    return m;
+}
+
+TEST_F(WasmCApiLinkTest, a_global_is_written_before_and_after_it_is_linked)
+{
+    const Bytes bytes = mutable_global_bytes();
+    wasm_byte_vec_t binary;
+    wasm_byte_vec_new(&binary, bytes.size(), as_wasm_bytes(bytes.data()));
+    wasm_module_t *module = wasm_module_new(store, &binary);
+    wasm_byte_vec_delete(&binary);
+    ASSERT_NE(nullptr, module);
+
+    wasm_globaltype_t *type =
+        wasm_globaltype_new(wasm_valtype_new(WASM_I32), WASM_VAR);
+    wasm_val_t value = val_i32(42), out = val_i32(0);
+    wasm_global_t *global = wasm_global_new(store, type, &value);
+    ASSERT_NE(nullptr, global);
+    value = val_i32(43);
+    wasm_global_set(global, &value);
+
+    wasm_extern_t *externs[] = { wasm_global_as_extern(global) };
+    wasm_extern_vec_t imports = { 1, externs, 1, sizeof(externs[0]), nullptr };
+    FixtureInstance instance;
+    instance.init(store, module, &imports);
+    ASSERT_NE(nullptr, instance.get());
+
+    wasm_func_t *read = wasm_extern_as_func(instance.export_by_name("read"));
+    wasm_val_vec_t args = { 0, nullptr, 0, 0, nullptr };
+    wasm_val_vec_t results = { 1, &out, 1, sizeof(wasm_val_t), nullptr };
+    EXPECT_EQ(nullptr, wasm_func_call(read, &args, &results));
+    EXPECT_EQ(43, out.of.i32);
+
+    value = val_i32(44);
+    wasm_global_set(global, &value);
+    EXPECT_EQ(nullptr, wasm_func_call(read, &args, &results));
+    EXPECT_EQ(44, out.of.i32);
+
+    /* one that the module says is constant is not written */
+    wasm_global_t *fixed =
+        wasm_extern_as_global(instance.export_by_name("fixed"));
+    wasm_global_set(fixed, &value);
+    wasm_global_get(fixed, &out);
+    EXPECT_EQ(5, out.of.i32);
+
+    instance.reset();
+    wasm_global_delete(global);
+    wasm_globaltype_delete(type);
 }
 
 TEST_F(WasmCApiLinkTest, global_import_of_another_type_is_refused)

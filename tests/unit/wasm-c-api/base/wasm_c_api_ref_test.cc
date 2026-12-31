@@ -125,11 +125,7 @@ TEST_F(WasmCApiRefTest, global_refs_cannot_be_rebuilt_from_a_ref)
     /* wasm_ref_as_global() calls
        wasm_global_new_internal(), which needs a module instance to read the
        global's type and initial value from, and wasm_global_new() never
-       registers a host-created global with one.  wasm_global_get() therefore
-       has nothing to read either, and only global -> ref works.
-
-       TODO: give a host-created global an instance (or a fallback that reads
-       from wasm_global_t->type/init) in c/capi/wasm_c_api.c. */
+       registers a host-created global with one.  Only global -> ref works. */
     wasm_globaltype_t *global_type =
         wasm_globaltype_new(wasm_valtype_new(WASM_I32), WASM_VAR);
     ASSERT_NE(nullptr, global_type);
@@ -140,7 +136,7 @@ TEST_F(WasmCApiRefTest, global_refs_cannot_be_rebuilt_from_a_ref)
 
     wasm_val_t out = { 0 };
     wasm_global_get(global, &out);
-    EXPECT_EQ(0, out.kind);
+    EXPECT_EQ(3, out.of.i32);
 
     wasm_ref_t *ref = wasm_global_as_ref(global);
     ASSERT_NE(nullptr, ref);
