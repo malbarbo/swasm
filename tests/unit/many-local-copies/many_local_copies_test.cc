@@ -66,7 +66,8 @@ call_run(Bytes bytes, bool translate_at_load, uint32_t *result, char *error,
             wasm_runtime_create_exec_env(inst, 1024 * 1024);
 
         ok = wasm_runtime_call_wasm(
-            exec_env, wasm_runtime_lookup_function(inst, "run"), 0, argv);
+            exec_env, wasm_runtime_lookup_function(inst, wasm_name_of("run")),
+            0, argv);
         if (!ok)
             snprintf(error, error_size, "%s", wasm_runtime_get_exception(inst));
         wasm_runtime_destroy_exec_env(exec_env);

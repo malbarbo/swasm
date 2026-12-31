@@ -366,7 +366,7 @@ find_exported_function(const WASMModule *module, const char *name,
 
         if (export->kind != EXPORT_KIND_FUNC
             || export->index < module->import_function_count
-            || strcmp(export->name, name))
+            || !wasm_name_is(export->name, name))
             continue;
         type = module->functions[export->index - module->import_function_count]
                    ->func_type;

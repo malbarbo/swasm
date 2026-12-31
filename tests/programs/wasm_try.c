@@ -80,7 +80,7 @@ static void
 replay(wasm_exec_env_t exec_env, uint64_t *args)
 {
     const NativeSymbol *symbol = wasm_runtime_get_function_attachment(exec_env);
-    const char *name = symbol->symbol, *types = symbol->signature + 1;
+    const char *name = symbol->symbol.bytes, *types = symbol->signature + 1;
     wasm_memory_inst_t memory =
         wasm_runtime_get_default_memory(wasm_runtime_get_module_inst(exec_env));
     uint8_t *base = wasm_memory_get_base_address(memory);
@@ -123,7 +123,8 @@ replay(wasm_exec_env_t exec_env, uint64_t *args)
     differ(exec_env, name, "the end of the calls is");
 }
 
-static NativeSymbol symbols[] = { { "wasm_try", wasm_try, "(rr)i", NULL } };
+static NativeSymbol symbols[] = { { WASM_NAME("wasm_try"), wasm_try, "(rr)i",
+                                    NULL } };
 
 /* The functions of the module sgleam in sgleam's
    engine/src/webassembly/imports.rs, and the ones of WASI that may give
@@ -132,27 +133,31 @@ static struct function {
     const char *module;
     NativeSymbol symbol;
 } functions[] = {
-    { "wasi_snapshot_preview1", { "args_sizes_get", replay, "(ii)i", NULL } },
-    { "wasi_snapshot_preview1", { "args_get", replay, "(ii)i", NULL } },
-    { "wasi_snapshot_preview1", { "random_get", replay, "(ii)i", NULL } },
-    { "wasi_snapshot_preview1", { "clock_time_get", replay, "(iIi)i", NULL } },
-    { "sgleam", { "stack_overflow", replay, "(iii)i", NULL } },
-    { "sgleam", { "answer_size", replay, "()i", NULL } },
-    { "sgleam", { "answer", replay, "(i)i", NULL } },
-    { "sgleam", { "repl_place", replay, "(iiIi)i", NULL } },
-    { "sgleam", { "repl_quiet", replay, "(i)i", NULL } },
-    { "sgleam", { "path_box", replay, "(iii)i", NULL } },
-    { "sgleam", { "text_metrics", replay, "(iii)i", NULL } },
-    { "sgleam", { "load_image", replay, "(iii)i", NULL } },
-    { "sgleam", { "same_pixels", replay, "(iiiiFFi)i", NULL } },
-    { "sgleam", { "print_image", replay, "(iiFFi)i", NULL } },
-    { "sgleam", { "show_image", replay, "(iiFFi)i", NULL } },
-    { "sgleam", { "show_player_image", replay, "(iiiFFi)i", NULL } },
-    { "sgleam", { "open_mworld", replay, "(ii)i", NULL } },
-    { "sgleam", { "close_display", replay, "()i", NULL } },
-    { "sgleam", { "wait_event", replay, "(I)i", NULL } },
-    { "sgleam", { "sleep", replay, "(I)i", NULL } },
-    { "sgleam", { "image_to_svg", replay, "(iiFF)i", NULL } },
+    { "wasi_snapshot_preview1",
+      { WASM_NAME("args_sizes_get"), replay, "(ii)i", NULL } },
+    { "wasi_snapshot_preview1",
+      { WASM_NAME("args_get"), replay, "(ii)i", NULL } },
+    { "wasi_snapshot_preview1",
+      { WASM_NAME("random_get"), replay, "(ii)i", NULL } },
+    { "wasi_snapshot_preview1",
+      { WASM_NAME("clock_time_get"), replay, "(iIi)i", NULL } },
+    { "sgleam", { WASM_NAME("stack_overflow"), replay, "(iii)i", NULL } },
+    { "sgleam", { WASM_NAME("answer_size"), replay, "()i", NULL } },
+    { "sgleam", { WASM_NAME("answer"), replay, "(i)i", NULL } },
+    { "sgleam", { WASM_NAME("repl_place"), replay, "(iiIi)i", NULL } },
+    { "sgleam", { WASM_NAME("repl_quiet"), replay, "(i)i", NULL } },
+    { "sgleam", { WASM_NAME("path_box"), replay, "(iii)i", NULL } },
+    { "sgleam", { WASM_NAME("text_metrics"), replay, "(iii)i", NULL } },
+    { "sgleam", { WASM_NAME("load_image"), replay, "(iii)i", NULL } },
+    { "sgleam", { WASM_NAME("same_pixels"), replay, "(iiiiFFi)i", NULL } },
+    { "sgleam", { WASM_NAME("print_image"), replay, "(iiFFi)i", NULL } },
+    { "sgleam", { WASM_NAME("show_image"), replay, "(iiFFi)i", NULL } },
+    { "sgleam", { WASM_NAME("show_player_image"), replay, "(iiiFFi)i", NULL } },
+    { "sgleam", { WASM_NAME("open_mworld"), replay, "(ii)i", NULL } },
+    { "sgleam", { WASM_NAME("close_display"), replay, "()i", NULL } },
+    { "sgleam", { WASM_NAME("wait_event"), replay, "(I)i", NULL } },
+    { "sgleam", { WASM_NAME("sleep"), replay, "(I)i", NULL } },
+    { "sgleam", { WASM_NAME("image_to_svg"), replay, "(iiFF)i", NULL } },
 };
 
 uint32_t
@@ -169,7 +174,8 @@ get_native_lib(char **p_module_name, NativeSymbol **p_native_symbols)
     for (i = 0; i < sizeof(functions) / sizeof(functions[0]); i++) {
         NativeSymbol *symbol = &functions[i].symbol;
         symbol->attachment = symbol;
-        if (!wasm_runtime_register_natives_raw(functions[i].module, symbol, 1))
+        if (!wasm_runtime_register_natives_raw(
+                wasm_name_of(functions[i].module), symbol, 1))
             return 0;
     }
     *p_module_name = "env";

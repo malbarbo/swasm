@@ -17,12 +17,14 @@
 static uint32_t host_late_reads;
 
 static bool
-read_module(package_type_t module_type, const char *module_name,
+read_module(package_type_t module_type, WASMName module_name,
             uint8_t **p_buffer, uint32_t *p_size)
 {
-    if (!strcmp(module_name, "host_late"))
+    if (wasm_name_is(module_name, "host_late"))
         host_late_reads++;
-    std::string file = get_test_binary_dir() + "/" + module_name + ".wasm";
+    std::string file = get_test_binary_dir() + "/"
+                       + std::string(module_name.bytes, module_name.size)
+                       + ".wasm";
 
     *p_buffer = (uint8_t *)bh_read_file_to_buffer(file.c_str(), p_size);
     return *p_buffer != nullptr;
@@ -49,8 +51,8 @@ class MultiModuleTest : public testing::Test
     void start(const char *name)
     {
         static NativeSymbol symbols[] = {
-            { "seven", (void *)seven, "()i", NULL },
-            { "started", (void *)started, "()", NULL },
+            { WASM_NAME("seven"), (void *)seven, "()i", NULL },
+            { WASM_NAME("started"), (void *)started, "()", NULL },
         };
         RuntimeInitArgs init_args;
         uint32_t size;
@@ -59,9 +61,11 @@ class MultiModuleTest : public testing::Test
         init_args.mem_alloc_type = Alloc_With_System_Allocator;
         ASSERT_TRUE(wasm_runtime_full_init(&init_args));
         wasm_runtime_set_module_reader(read_module, free_module);
-        ASSERT_TRUE(wasm_runtime_register_natives("env", symbols, 2));
+        ASSERT_TRUE(
+            wasm_runtime_register_natives(wasm_name_of("env"), symbols, 2));
 
-        ASSERT_TRUE(read_module(Wasm_Module_Bytecode, name, &buf, &size));
+        ASSERT_TRUE(
+            read_module(Wasm_Module_Bytecode, wasm_name_of(name), &buf, &size));
         module = wasm_runtime_load(buf, size, error_buf, sizeof(error_buf));
         ASSERT_NE(module, nullptr) << error_buf;
         inst = wasm_runtime_instantiate(module, 8192, 0, error_buf,
@@ -88,7 +92,8 @@ class MultiModuleTest : public testing::Test
     {
         *result = 0;
         return wasm_runtime_call_wasm(
-            exec_env, wasm_runtime_lookup_function(inst, func), 0, result);
+            exec_env, wasm_runtime_lookup_function(inst, wasm_name_of(func)), 0,
+            result);
     }
 
     /* call the export func, which returns 7 */
@@ -150,7 +155,7 @@ TEST_F(ReexportWrongTypeTest, native_function_of_another_type)
 TEST_F(MultiModuleTest, native_function_registered_late)
 {
     static NativeSymbol late_symbols[] = {
-        { "seven", (void *)seven, "()i", NULL },
+        { WASM_NAME("seven"), (void *)seven, "()i", NULL },
     };
     uint8_t *late_buf;
     uint32_t size, result = 0;
@@ -158,11 +163,13 @@ TEST_F(MultiModuleTest, native_function_registered_late)
     wasm_module_inst_t late_inst;
     wasm_exec_env_t late_exec_env;
 
-    ASSERT_TRUE(read_module(Wasm_Module_Bytecode, "late", &late_buf, &size));
+    ASSERT_TRUE(read_module(Wasm_Module_Bytecode, wasm_name_of("late"),
+                            &late_buf, &size));
     late = wasm_runtime_load(late_buf, size, error_buf, sizeof(error_buf));
     ASSERT_NE(late, nullptr) << error_buf;
 
-    ASSERT_TRUE(wasm_runtime_register_natives("host_late", late_symbols, 1));
+    ASSERT_TRUE(wasm_runtime_register_natives(wasm_name_of("host_late"),
+                                              late_symbols, 1));
     EXPECT_TRUE(wasm_runtime_resolve_symbols(late));
 
     late_inst =
@@ -171,7 +178,8 @@ TEST_F(MultiModuleTest, native_function_registered_late)
     late_exec_env = wasm_runtime_create_exec_env(late_inst, 8192);
     ASSERT_NE(late_exec_env, nullptr);
     EXPECT_TRUE(wasm_runtime_call_wasm(
-        late_exec_env, wasm_runtime_lookup_function(late_inst, "seven"), 0,
+        late_exec_env,
+        wasm_runtime_lookup_function(late_inst, wasm_name_of("seven")), 0,
         &result))
         << wasm_runtime_get_exception(late_inst);
     EXPECT_EQ(result, 7u);
@@ -191,8 +199,8 @@ TEST_F(MultiModuleTest, reexport_cycle)
     uint32_t size;
     wasm_module_t cycle;
 
-    ASSERT_TRUE(
-        read_module(Wasm_Module_Bytecode, "cycle_a", &cycle_buf, &size));
+    ASSERT_TRUE(read_module(Wasm_Module_Bytecode, wasm_name_of("cycle_a"),
+                            &cycle_buf, &size));
     cycle = wasm_runtime_load(cycle_buf, size, error_buf, sizeof(error_buf));
     ASSERT_NE(cycle, nullptr) << error_buf;
     EXPECT_FALSE(wasm_runtime_resolve_symbols(cycle));
@@ -209,7 +217,8 @@ TEST_F(MultiModuleTest, unlinked_import_read_once)
     wasm_module_t late;
 
     host_late_reads = 0;
-    ASSERT_TRUE(read_module(Wasm_Module_Bytecode, "late", &late_buf, &size));
+    ASSERT_TRUE(read_module(Wasm_Module_Bytecode, wasm_name_of("late"),
+                            &late_buf, &size));
     late = wasm_runtime_load(late_buf, size, error_buf, sizeof(error_buf));
     ASSERT_NE(late, nullptr) << error_buf;
     EXPECT_FALSE(wasm_runtime_resolve_symbols(late));
@@ -227,8 +236,8 @@ TEST_F(MultiModuleTest, command_as_sub_module)
         uint32_t size;
         wasm_module_t command;
 
-        ASSERT_TRUE(
-            read_module(Wasm_Module_Bytecode, name, &command_buf, &size));
+        ASSERT_TRUE(read_module(Wasm_Module_Bytecode, wasm_name_of(name),
+                                &command_buf, &size));
         command =
             wasm_runtime_load(command_buf, size, error_buf, sizeof(error_buf));
         EXPECT_NE(command, nullptr) << error_buf;

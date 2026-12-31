@@ -451,99 +451,101 @@ wasm_check_utf8_str(const uint8 *str, uint32 len)
     return (p == p_end);
 }
 
-/* Put a copy of the string at the head of the list */
-static char *
-add_const_str(const uint8 *str, uint32 len, WASMModule *module, char *error_buf,
-              uint32 error_buf_size)
+/* Give a name a copy of the bytes, which the module owns, at the head of its
+   list. A 0 ends the copy, for wasm_module_get_name. */
+static bool
+add_const_name(const uint8 *bytes, uint32 size, WASMModule *module,
+               WASMName *name, char *error_buf, uint32 error_buf_size)
 {
     StringNode *node;
+    char *copy;
 
-    if (!(node = loader_malloc(sizeof(StringNode) + len + 1, error_buf,
+    if (!(node = loader_malloc(sizeof(StringNode) + (uint64)size + 1, error_buf,
                                error_buf_size))) {
-        return NULL;
+        return false;
     }
 
-    node->str = ((char *)node) + sizeof(StringNode);
-    bh_memcpy_s(node->str, len + 1, str, len);
-    node->str[len] = '\0';
+    copy = (char *)(node + 1);
+    bh_memcpy_s(copy, size + 1, bytes, size);
+    copy[size] = '\0';
 
+    node->str.bytes = copy;
+    node->str.size = size;
     node->next = module->const_str_list;
     module->const_str_list = node;
 
-    return node->str;
+    *name = node->str;
+    return true;
 }
 
-static char *
-const_str_list_insert(const uint8 *str, uint32 len, WASMModule *module,
-                      bool is_load_from_file_buf, char *error_buf,
-                      uint32 error_buf_size)
+/* Give a name the bytes, in the file buffer if that stays, or else in a copy,
+   the same for equal names */
+static bool
+read_name(const uint8 *bytes, uint32 size, WASMModule *module,
+          bool is_load_from_file_buf, WASMName *name, char *error_buf,
+          uint32 error_buf_size)
 {
-    StringNode *node, *node_next;
+    WASMName read = { (const char *)bytes, size };
+    StringNode *node;
 
-    if (!wasm_check_utf8_str(str, len)) {
+    if (!wasm_check_utf8_str(bytes, size)) {
         set_error_buf(error_buf, error_buf_size, "invalid UTF-8 encoding");
-        return NULL;
+        return false;
     }
 
-    if (len == 0) {
-        return "";
+    if (size == 0) {
+        *name = wasm_name_of("");
+        return true;
     }
-    else if (is_load_from_file_buf) {
+
+    if (is_load_from_file_buf) {
         /* As the file buffer can be referred to after loading, we use
            the previous byte of leb encoded size to adjust the string:
            move string 1 byte backward and then append '\0' */
-        char *c_str = (char *)str - 1;
-        bh_memmove_s(c_str, len + 1, c_str + 1, len);
-        c_str[len] = '\0';
-        return c_str;
+        char *c_str = (char *)bytes - 1;
+        bh_memmove_s(c_str, size + 1, c_str + 1, size);
+        c_str[size] = '\0';
+        name->bytes = c_str;
+        name->size = size;
+        return true;
     }
 
-    /* Search const str list */
-    node = module->const_str_list;
-    while (node) {
-        node_next = node->next;
-        if (strlen(node->str) == len && !memcmp(node->str, str, len))
-            break;
-        node = node_next;
+    for (node = module->const_str_list; node; node = node->next) {
+        if (wasm_name_equal(node->str, read)) {
+            *name = node->str;
+            return true;
+        }
     }
 
-    if (node) {
-        return node->str;
-    }
-
-    return add_const_str(str, len, module, error_buf, error_buf_size);
+    return add_const_name(bytes, size, module, name, error_buf, error_buf_size);
 }
 
 #if WASM_ENABLE_CUSTOM_NAME_SECTION != 0 && WASM_ENABLE_LOAD_CUSTOM_SECTION != 0
-/* A copy of the string, which the module owns, made without looking for an
-   equal one: for many strings, of which most are different */
-static char *
-const_str_list_copy(const uint8 *str, uint32 len, WASMModule *module,
-                    char *error_buf, uint32 error_buf_size)
+/* As read_name, with a copy made without looking for an equal one: for many
+   names, of which most are different */
+static bool
+copy_name(const uint8 *bytes, uint32 size, WASMModule *module, WASMName *name,
+          char *error_buf, uint32 error_buf_size)
 {
-    if (!wasm_check_utf8_str(str, len)) {
+    if (!wasm_check_utf8_str(bytes, size)) {
         set_error_buf(error_buf, error_buf_size, "invalid UTF-8 encoding");
-        return NULL;
+        return false;
     }
 
-    return add_const_str(str, len, module, error_buf, error_buf_size);
+    return add_const_name(bytes, size, module, name, error_buf, error_buf_size);
 }
 #endif
 
 bool
-wasm_set_module_name(WASMModule *module, const char *name, char *error_buf,
+wasm_set_module_name(WASMModule *module, WASMName name, char *error_buf,
                      uint32_t error_buf_size)
 {
-    if (!name)
-        return false;
-
-    module->name =
-        const_str_list_insert((const uint8 *)name, (uint32)strlen(name), module,
-                              false, error_buf, error_buf_size);
-    return module->name != NULL;
+    return name.bytes
+           && read_name((const uint8 *)name.bytes, name.size, module, false,
+                        &module->name, error_buf, error_buf_size);
 }
 
-const char *
+WASMName
 wasm_get_module_name(WASMModule *module)
 {
     return module->name;
@@ -3158,9 +3160,9 @@ adjust_table_max_size(bool is_table64, uint32 init_size, uint32 max_size_flag,
  *  module name, field name and export kind
  */
 static WASMExport *
-wasm_loader_find_export(const WASMModule *module, const char *module_name,
-                        const char *field_name, uint8 export_kind,
-                        char *error_buf, uint32 error_buf_size)
+wasm_loader_find_export(const WASMModule *module, WASMName module_name,
+                        WASMName field_name, uint8 export_kind, char *error_buf,
+                        uint32 error_buf_size)
 {
     WASMExport *export =
         loader_find_export((WASMModuleCommon *)module, module_name, field_name,
@@ -3171,9 +3173,8 @@ wasm_loader_find_export(const WASMModule *module, const char *module_name,
 
 #if WASM_ENABLE_MULTI_MODULE != 0
 static WASMTable *
-wasm_loader_resolve_table(const WASMModule *parent_module,
-                          const char *module_name, const char *table_name,
-                          uint8 elem_type,
+wasm_loader_resolve_table(const WASMModule *parent_module, WASMName module_name,
+                          WASMName table_name, uint8 elem_type,
 #if WASM_ENABLE_GC != 0
                           const WASMRefType *elem_ref_type,
 #endif
@@ -3187,7 +3188,8 @@ wasm_loader_resolve_table(const WASMModule *parent_module,
 
     module_reg = wasm_runtime_find_module_registered(module_name);
     if (!module_reg || module_reg->module_type != Wasm_Module_Bytecode) {
-        LOG_DEBUG("can not find a module named %s for table", module_name);
+        LOG_DEBUG("can not find a module named %.*s for table",
+                  WASM_NAME_ARGS(module_name));
         set_error_buf(error_buf, error_buf_size, "unknown import");
         return NULL;
     }
@@ -3236,9 +3238,10 @@ wasm_loader_resolve_table(const WASMModule *parent_module,
         || table->table_type.elem_type != elem_type
 #endif
     ) {
-        LOG_DEBUG("%s,%s failed type check(%d-%d), expected(%d-%d)",
-                  module_name, table_name, table->table_type.init_size,
-                  table->declared_max_size, init_size, max_size);
+        LOG_DEBUG("%.*s,%.*s failed type check(%d-%d), expected(%d-%d)",
+                  WASM_NAME_ARGS(module_name), WASM_NAME_ARGS(table_name),
+                  table->table_type.init_size, table->declared_max_size,
+                  init_size, max_size);
         set_error_buf(error_buf, error_buf_size, "incompatible import type");
         return NULL;
     }
@@ -3247,7 +3250,7 @@ wasm_loader_resolve_table(const WASMModule *parent_module,
 }
 
 static WASMMemory *
-wasm_loader_resolve_memory(const char *module_name, const char *memory_name,
+wasm_loader_resolve_memory(WASMName module_name, WASMName memory_name,
                            uint32 mem_flag, uint32 init_page_count,
                            uint32 max_page_count, char *error_buf,
                            uint32 error_buf_size)
@@ -3259,7 +3262,8 @@ wasm_loader_resolve_memory(const char *module_name, const char *memory_name,
 
     module_reg = wasm_runtime_find_module_registered(module_name);
     if (!module_reg || module_reg->module_type != Wasm_Module_Bytecode) {
-        LOG_DEBUG("can not find a module named %s for memory", module_name);
+        LOG_DEBUG("can not find a module named %.*s for memory",
+                  WASM_NAME_ARGS(module_name));
         set_error_buf(error_buf, error_buf_size, "unknown import");
         return NULL;
     }
@@ -3289,9 +3293,10 @@ wasm_loader_resolve_memory(const char *module_name, const char *memory_name,
         || memory->max_page_count > max_page_count
         || ((mem_flag ^ memory->flags)
             & (SHARED_MEMORY_FLAG | MEMORY64_FLAG))) {
-        LOG_DEBUG("%s,%s failed type check(%d-%d), expected(%d-%d)",
-                  module_name, memory_name, memory->init_page_count,
-                  memory->max_page_count, init_page_count, max_page_count);
+        LOG_DEBUG("%.*s,%.*s failed type check(%d-%d), expected(%d-%d)",
+                  WASM_NAME_ARGS(module_name), WASM_NAME_ARGS(memory_name),
+                  memory->init_page_count, memory->max_page_count,
+                  init_page_count, max_page_count);
         set_error_buf(error_buf, error_buf_size, "incompatible import type");
         return NULL;
     }
@@ -3300,7 +3305,7 @@ wasm_loader_resolve_memory(const char *module_name, const char *memory_name,
 
 static WASMGlobal *
 wasm_loader_resolve_global(const WASMModule *parent_module,
-                           const char *module_name, const char *global_name,
+                           WASMName module_name, WASMName global_name,
                            uint8 type,
 #if WASM_ENABLE_GC != 0
                            const WASMRefType *ref_type,
@@ -3315,7 +3320,8 @@ wasm_loader_resolve_global(const WASMModule *parent_module,
 
     module_reg = wasm_runtime_find_module_registered(module_name);
     if (!module_reg || module_reg->module_type != Wasm_Module_Bytecode) {
-        LOG_DEBUG("can not find a module named %s for global", module_name);
+        LOG_DEBUG("can not find a module named %.*s for global",
+                  WASM_NAME_ARGS(module_name));
         set_error_buf(error_buf, error_buf_size, "unknown import");
         return NULL;
     }
@@ -3367,9 +3373,10 @@ wasm_loader_resolve_global(const WASMModule *parent_module,
     if (global->type.val_type != type
         || global->type.is_mutable != is_mutable) {
 #endif
-        LOG_DEBUG("%s,%s failed type check(%d, %d), expected(%d, %d)",
-                  module_name, global_name, global->type.val_type,
-                  global->type.is_mutable, type, is_mutable);
+        LOG_DEBUG("%.*s,%.*s failed type check(%d, %d), expected(%d, %d)",
+                  WASM_NAME_ARGS(module_name), WASM_NAME_ARGS(global_name),
+                  global->type.val_type, global->type.is_mutable, type,
+                  is_mutable);
         set_error_buf(error_buf, error_buf_size, "incompatible import type");
         return NULL;
     }
@@ -3378,8 +3385,8 @@ wasm_loader_resolve_global(const WASMModule *parent_module,
 
 #if WASM_ENABLE_TAGS != 0
 static WASMTag *
-wasm_loader_resolve_tag(const WASMModule *parent_module,
-                        const char *module_name, const char *tag_name,
+wasm_loader_resolve_tag(const WASMModule *parent_module, WASMName module_name,
+                        WASMName tag_name,
                         const WASMFuncType *expected_tag_type, char *error_buf,
                         uint32 error_buf_size)
 {
@@ -3391,8 +3398,8 @@ wasm_loader_resolve_tag(const WASMModule *parent_module,
 
     module_reg = wasm_runtime_find_module_registered(module_name);
     if (!module_reg || module_reg->module_type != Wasm_Module_Bytecode) {
-        LOG_DEBUG("can not find a module named %s for tag %s", module_name,
-                  tag_name);
+        LOG_DEBUG("can not find a module named %.*s for tag %.*s",
+                  WASM_NAME_ARGS(module_name), WASM_NAME_ARGS(tag_name));
         set_error_buf(error_buf, error_buf_size, "unknown import");
         return NULL;
     }
@@ -3434,7 +3441,8 @@ wasm_loader_resolve_tag(const WASMModule *parent_module,
                          (const WASMType *)tag_type, module->types,
                          module->type_count)) {
 #endif
-        LOG_DEBUG("%s.%s failed the type check", module_name, tag_name);
+        LOG_DEBUG("%.*s.%.*s failed the type check",
+                  WASM_NAME_ARGS(module_name), WASM_NAME_ARGS(tag_name));
         set_error_buf(error_buf, error_buf_size, "incompatible import type");
         return NULL;
     }
@@ -3446,10 +3454,9 @@ wasm_loader_resolve_tag(const WASMModule *parent_module,
 
 static bool
 load_function_import(const uint8 **p_buf, const uint8 *buf_end,
-                     const WASMModule *parent_module,
-                     const char *sub_module_name, const char *function_name,
-                     WASMFunctionImport *function, bool no_resolve,
-                     char *error_buf, uint32 error_buf_size)
+                     const WASMModule *parent_module, WASMName sub_module_name,
+                     WASMName function_name, WASMFunctionImport *function,
+                     bool no_resolve, char *error_buf, uint32 error_buf_size)
 {
     const uint8 *p = *p_buf, *p_end = buf_end;
     uint32 declare_type_index = 0;
@@ -3474,8 +3481,8 @@ load_function_import(const uint8 **p_buf, const uint8 *buf_end,
     function->linked_type_module = parent_module;
 #endif
 
-    function->module_name = (char *)sub_module_name;
-    function->field_name = (char *)function_name;
+    function->module_name = sub_module_name;
+    function->field_name = function_name;
     function->attachment = NULL;
     function->signature = NULL;
     function->call_conv_raw = false;
@@ -3503,9 +3510,9 @@ check_table_max_size(uint32 init_size, uint32 max_size, char *error_buf,
 
 static bool
 load_table_import(const uint8 **p_buf, const uint8 *buf_end,
-                  WASMModule *parent_module, const char *sub_module_name,
-                  const char *table_name, WASMTableImport *table,
-                  char *error_buf, uint32 error_buf_size)
+                  WASMModule *parent_module, WASMName sub_module_name,
+                  WASMName table_name, WASMTableImport *table, char *error_buf,
+                  uint32 error_buf_size)
 {
     const uint8 *p = *p_buf, *p_end = buf_end, *p_org;
     uint32 declare_elem_type = 0, table_flag = 0, declare_init_size = 0,
@@ -3622,13 +3629,13 @@ load_table_import(const uint8 **p_buf, const uint8 *buf_end,
 
     /* (table (export "table") 10 20 funcref) */
     /* (table (export "table64") 10 20 funcref) */
-    if (!strcmp("spectest", sub_module_name)) {
+    if (wasm_name_is(sub_module_name, "spectest")) {
         const uint32 spectest_table_init_size = 10;
         const uint32 spectest_table_max_size = 20;
 
-        if (strcmp("table", table_name)
+        if (!wasm_name_is(table_name, "table")
 #if WASM_ENABLE_MEMORY64 != 0
-            && strcmp("table64", table_name)
+            && !wasm_name_is(table_name, "table64")
 #endif
         ) {
             set_error_buf(error_buf, error_buf_size,
@@ -3714,8 +3721,8 @@ check_memory_max_size(bool is_memory64, uint32 init_size, uint32 max_size,
 
 static bool
 load_memory_import(const uint8 **p_buf, const uint8 *buf_end,
-                   WASMModule *parent_module, const char *sub_module_name,
-                   const char *memory_name, WASMMemoryImport *memory,
+                   WASMModule *parent_module, WASMName sub_module_name,
+                   WASMName memory_name, WASMMemoryImport *memory,
                    char *error_buf, uint32 error_buf_size)
 {
     const uint8 *p = *p_buf, *p_end = buf_end, *p_org;
@@ -3788,11 +3795,11 @@ load_memory_import(const uint8 **p_buf, const uint8 *buf_end,
 #endif
 
     /* (memory (export "memory") 1 2) */
-    if (!strcmp("spectest", sub_module_name)) {
+    if (wasm_name_is(sub_module_name, "spectest")) {
         uint32 spectest_memory_init_page = 1;
         uint32 spectest_memory_max_page = 2;
 
-        if (strcmp("memory", memory_name)) {
+        if (!wasm_name_is(memory_name, "memory")) {
             set_error_buf(error_buf, error_buf_size,
                           "incompatible import type or unknown import");
             return false;
@@ -3810,11 +3817,11 @@ load_memory_import(const uint8 **p_buf, const uint8 *buf_end,
     }
 #if WASM_ENABLE_WASI_TEST != 0
     /* a case in wasi-testsuite which imports ("foo" "bar") */
-    else if (!strcmp("foo", sub_module_name)) {
+    else if (wasm_name_is(sub_module_name, "foo")) {
         uint32 spectest_memory_init_page = 1;
         uint32 spectest_memory_max_page = 1;
 
-        if (strcmp("bar", memory_name)) {
+        if (!wasm_name_is(memory_name, "bar")) {
             set_error_buf(error_buf, error_buf_size,
                           "incompatible import type or unknown import");
             return false;
@@ -3850,7 +3857,7 @@ fail:
 static bool
 load_tag_import(const uint8 **p_buf, const uint8 *buf_end,
                 const WASMModule *parent_module, /* this module ! */
-                const char *sub_module_name, const char *tag_name,
+                WASMName sub_module_name, WASMName tag_name,
                 WASMTagImport *tag, /* structure to fill */
                 char *error_buf, uint32 error_buf_size)
 {
@@ -3912,8 +3919,8 @@ load_tag_import(const uint8 **p_buf, const uint8 *buf_end,
     tag->attribute = declare_tag_attribute;
     tag->type = declare_type_index;
 
-    tag->module_name = (char *)sub_module_name;
-    tag->field_name = (char *)tag_name;
+    tag->module_name = sub_module_name;
+    tag->field_name = tag_name;
     tag->tag_type = declare_tag_type;
 
     *p_buf = p;
@@ -3929,9 +3936,9 @@ fail:
 
 static bool
 load_global_import(const uint8 **p_buf, const uint8 *buf_end,
-                   WASMModule *parent_module, char *sub_module_name,
-                   char *global_name, WASMGlobalImport *global, char *error_buf,
-                   uint32 error_buf_size)
+                   WASMModule *parent_module, WASMName sub_module_name,
+                   WASMName global_name, WASMGlobalImport *global,
+                   char *error_buf, uint32 error_buf_size)
 {
     const uint8 *p = *p_buf, *p_end = buf_end;
     uint8 declare_type = 0;
@@ -4172,7 +4179,7 @@ fail:
 static int
 cmp_export_name(const void *a, const void *b)
 {
-    return strcmp(*(char **)a, *(char **)b);
+    return wasm_name_cmp(*(const WASMName *)a, *(const WASMName *)b);
 }
 
 static bool
@@ -4189,7 +4196,7 @@ load_import_section(const uint8 *buf, const uint8 *buf_end, WASMModule *module,
 #if WASM_ENABLE_TAGS != 0
     WASMImport *import_tags = NULL;
 #endif
-    char *sub_module_name, *field_name;
+    WASMName sub_module_name, field_name;
     uint8 u8, kind, global_type;
 
     read_leb_uint32(p, p_end, import_count);
@@ -4344,9 +4351,8 @@ load_import_section(const uint8 *buf, const uint8 *buf_end, WASMModule *module,
             /* load module name */
             read_leb_uint32(p, p_end, name_len);
             CHECK_BUF(p, p_end, name_len);
-            if (!(sub_module_name = const_str_list_insert(
-                      p, name_len, module, is_load_from_file_buf, error_buf,
-                      error_buf_size))) {
+            if (!read_name(p, name_len, module, is_load_from_file_buf,
+                           &sub_module_name, error_buf, error_buf_size)) {
                 return false;
             }
             p += name_len;
@@ -4354,9 +4360,8 @@ load_import_section(const uint8 *buf, const uint8 *buf_end, WASMModule *module,
             /* load field name */
             read_leb_uint32(p, p_end, name_len);
             CHECK_BUF(p, p_end, name_len);
-            if (!(field_name = const_str_list_insert(
-                      p, name_len, module, is_load_from_file_buf, error_buf,
-                      error_buf_size))) {
+            if (!read_name(p, name_len, module, is_load_from_file_buf,
+                           &field_name, error_buf, error_buf_size)) {
                 return false;
             }
             p += name_len;
@@ -4383,8 +4388,9 @@ load_import_section(const uint8 *buf, const uint8 *buf_end, WASMModule *module,
                     if (!load_table_import(&p, p_end, module, sub_module_name,
                                            field_name, &import->u.table,
                                            error_buf, error_buf_size)) {
-                        LOG_DEBUG("can not import such a table (%s,%s)",
-                                  sub_module_name, field_name);
+                        LOG_DEBUG("can not import such a table (%.*s,%.*s)",
+                                  WASM_NAME_ARGS(sub_module_name),
+                                  WASM_NAME_ARGS(field_name));
                         return false;
                     }
                     break;
@@ -4434,9 +4440,9 @@ load_import_section(const uint8 *buf, const uint8 *buf_end, WASMModule *module,
 #if WASM_ENABLE_LIBC_WASI != 0
         import = module->import_functions;
         for (i = 0; i < module->import_function_count; i++, import++) {
-            if (!strcmp(import->u.names.module_name, "wasi_unstable")
-                || !strcmp(import->u.names.module_name,
-                           "wasi_snapshot_preview1")) {
+            if (wasm_name_is(import->u.names.module_name, "wasi_unstable")
+                || wasm_name_is(import->u.names.module_name,
+                                "wasi_snapshot_preview1")) {
                 module->import_wasi_api = true;
                 break;
             }
@@ -5089,11 +5095,11 @@ check_duplicate_exports(WASMModule *module, char *error_buf,
 {
     uint32 i;
     bool result = false;
-    char *names_buf[32], **names = names_buf;
+    WASMName names_buf[32], *names = names_buf;
 
     if (module->export_count > 32) {
-        names = loader_malloc(module->export_count * sizeof(char *), error_buf,
-                              error_buf_size);
+        names = loader_malloc(module->export_count * sizeof(WASMName),
+                              error_buf, error_buf_size);
         if (!names) {
             return result;
         }
@@ -5103,10 +5109,10 @@ check_duplicate_exports(WASMModule *module, char *error_buf,
         names[i] = module->exports[i].name;
     }
 
-    qsort(names, module->export_count, sizeof(char *), cmp_export_name);
+    qsort(names, module->export_count, sizeof(WASMName), cmp_export_name);
 
     for (i = 1; i < module->export_count; i++) {
-        if (!strcmp(names[i], names[i - 1])) {
+        if (wasm_name_equal(names[i], names[i - 1])) {
             set_error_buf(error_buf, error_buf_size, "duplicate export name");
             goto cleanup;
         }
@@ -5154,9 +5160,8 @@ load_export_section(const uint8 *buf, const uint8 *buf_end, WASMModule *module,
             read_leb_uint32(p, p_end, str_len);
             CHECK_BUF(p, p_end, str_len);
 
-            if (!(export->name = const_str_list_insert(
-                      p, str_len, module, is_load_from_file_buf, error_buf,
-                      error_buf_size))) {
+            if (!read_name(p, str_len, module, is_load_from_file_buf,
+                           &export->name, error_buf, error_buf_size)) {
                 return false;
             }
 
@@ -5201,7 +5206,7 @@ load_export_section(const uint8 *buf, const uint8 *buf_end, WASMModule *module,
                         return false;
                     }
 #if WASM_ENABLE_MULTI_MEMORY != 0
-                    if (!strcmp(export->name, "memory"))
+                    if (wasm_name_is(export->name, "memory"))
                         module->default_memory_index = index;
 #endif
                     break;
@@ -6190,17 +6195,17 @@ handle_name_section(const uint8 *buf, const uint8 *buf_end, WASMModule *module,
                                               "out-of-range function index");
                                 return false;
                             }
-                            if (!(module->functions[func_index]->field_name =
+                            WASMName *name =
+                                &module->functions[func_index]->field_name;
 #if WASM_ENABLE_LOAD_CUSTOM_SECTION != 0
-                                      /* the section is read again */
-                                  const_str_list_copy(p, func_name_len, module,
+                            /* the section is read again */
+                            if (!copy_name(p, func_name_len, module, name,
+                                           error_buf, error_buf_size)) {
 #else
-                                      const_str_list_insert(
-                                          p, func_name_len, module,
-                                          is_load_from_file_buf,
+                            if (!read_name(p, func_name_len, module,
+                                           is_load_from_file_buf, name,
+                                           error_buf, error_buf_size)) {
 #endif
-                                                      error_buf,
-                                                      error_buf_size))) {
                                 return false;
                             }
                         }
@@ -6438,8 +6443,8 @@ load_user_section(const uint8 *buf, const uint8 *buf_end, WASMModule *module,
             return false;
         }
 
-        section->name_addr = (char *)p;
-        section->name_len = name_len;
+        section->name.bytes = (const char *)p;
+        section->name.size = name_len;
         section->content_addr = (uint8 *)(p + name_len);
         section->content_len = (uint32)(p_end - p - name_len);
 
@@ -6751,7 +6756,7 @@ load_from_sections(WASMModule *module, WASMSection *sections,
     export = module->exports;
     for (i = 0; i < module->export_count; i++, export ++) {
         if (export->kind == EXPORT_KIND_GLOBAL) {
-            if (!strcmp(export->name, "__heap_base")) {
+            if (wasm_name_is(export->name, "__heap_base")) {
                 if (export->index < module->import_global_count) {
                     LOG_DEBUG("Skip the process if __heap_base is imported "
                               "instead of being a local global");
@@ -6773,7 +6778,7 @@ load_from_sections(WASMModule *module, WASMSection *sections,
                                 aux_heap_base);
                 }
             }
-            else if (!strcmp(export->name, "__data_end")) {
+            else if (wasm_name_is(export->name, "__data_end")) {
                 if (export->index < module->import_global_count) {
                     LOG_DEBUG("Skip the process if __data_end is imported "
                               "instead of being a local global");
@@ -7006,7 +7011,7 @@ load_from_sections(WASMModule *module, WASMSection *sections,
 }
 
 static WASMModule *
-create_module(char *name, char *error_buf, uint32 error_buf_size)
+create_module(WASMName name, char *error_buf, uint32 error_buf_size)
 {
     WASMModule *module =
         loader_malloc(sizeof(WASMModule), error_buf, error_buf_size);
@@ -7080,7 +7085,8 @@ wasm_loader_load_from_sections(WASMSection *section_list, char *error_buf,
                                uint32 error_buf_size)
 {
     LoadArgs args = { 0 };
-    WASMModule *module = create_module("", error_buf, error_buf_size);
+    WASMModule *module =
+        create_module(wasm_name_of(""), error_buf, error_buf_size);
     if (!module)
         return NULL;
 
@@ -7328,7 +7334,8 @@ check_wasi_abi_compatibility(const WASMModule *module,
     WASMFuncType *func_type;
 
     /* (func (export "_start") (...) */
-    start = wasm_loader_find_export(module, "", "_start", EXPORT_KIND_FUNC,
+    start = wasm_loader_find_export(module, wasm_name_of(""),
+                                    wasm_name_of("_start"), EXPORT_KIND_FUNC,
                                     error_buf, error_buf_size);
 
 #if WASM_ENABLE_MULTI_MODULE != 0
@@ -7362,9 +7369,9 @@ check_wasi_abi_compatibility(const WASMModule *module,
     }
     else {
         /* (func (export "_initialize") (...) */
-        initialize =
-            wasm_loader_find_export(module, "", "_initialize", EXPORT_KIND_FUNC,
-                                    error_buf, error_buf_size);
+        initialize = wasm_loader_find_export(
+            module, wasm_name_of(""), wasm_name_of("_initialize"),
+            EXPORT_KIND_FUNC, error_buf, error_buf_size);
 
         if (initialize) {
             if (initialize->index < import_function_count) {
@@ -7397,7 +7404,8 @@ check_wasi_abi_compatibility(const WASMModule *module,
      * so skip the check about (with `_initialize`)
      */
 
-    memory = wasm_loader_find_export(module, "", "memory", EXPORT_KIND_MEMORY,
+    memory = wasm_loader_find_export(module, wasm_name_of(""),
+                                     wasm_name_of("memory"), EXPORT_KIND_MEMORY,
                                      error_buf, error_buf_size);
     if (!memory
 #if WASM_ENABLE_LIB_WASI_THREADS != 0
@@ -7429,7 +7437,8 @@ wasm_loader_load(uint8 *buf, uint32 size,
 #endif
                  const LoadArgs *args, char *error_buf, uint32 error_buf_size)
 {
-    WASMModule *module = create_module(args->name, error_buf, error_buf_size);
+    WASMModule *module =
+        create_module(wasm_name_of(args->name), error_buf, error_buf_size);
     if (!module) {
         return NULL;
     }
@@ -13900,14 +13909,12 @@ get_table_seg_elem_type(const WASMModule *module, uint32 table_seg_idx,
 
 #if WASM_ENABLE_LOAD_CUSTOM_SECTION != 0
 const uint8 *
-wasm_loader_get_custom_section(WASMModule *module, const char *name,
-                               uint32 *len)
+wasm_loader_get_custom_section(WASMModule *module, WASMName name, uint32 *len)
 {
     WASMCustomSection *section = module->custom_section_list;
 
     while (section) {
-        if ((section->name_len == strlen(name))
-            && (memcmp(section->name_addr, name, section->name_len) == 0)) {
+        if (wasm_name_equal(section->name, name)) {
             if (len) {
                 *len = section->content_len;
             }

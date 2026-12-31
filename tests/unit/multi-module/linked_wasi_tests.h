@@ -87,7 +87,8 @@ TEST_F(LinkedWasiTest, exit_code)
     uint32_t argv[1];
 
     EXPECT_FALSE(wasm_runtime_call_wasm(
-        env, wasm_runtime_lookup_function(reader, "exit"), 0, argv));
+        env, wasm_runtime_lookup_function(reader, wasm_name_of("exit")), 0,
+        argv));
     EXPECT_NE(strstr(wasm_runtime_get_exception(reader), "wasi proc exit"),
               nullptr);
     wasm_runtime_destroy_exec_env(env);

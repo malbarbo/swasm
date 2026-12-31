@@ -114,7 +114,8 @@ class LibcWasiTest : public ::testing::Test
      */
     bool call(const char *name, std::vector<uint32_t> &argv)
     {
-        wasm_function_inst_t func = wasm_runtime_lookup_function(inst, name);
+        wasm_function_inst_t func =
+            wasm_runtime_lookup_function(inst, wasm_name_of(name));
         EXPECT_NE(func, nullptr) << "Function not found: " << name;
         if (!func)
             return false;

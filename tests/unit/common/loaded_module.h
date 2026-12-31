@@ -130,9 +130,10 @@ class LoadedModule
 
     /* Call an exported function; a trap gives no result, and leaves its
        message in exception() */
-    Values call(const char *name, const Values &args = {})
+    Values call(const std::string &name, const Values &args = {})
     {
-        wasm_function_inst_t func = wasm_runtime_lookup_function(inst, name);
+        wasm_function_inst_t func = wasm_runtime_lookup_function(
+            inst, WASMName{ name.data(), (uint32_t)name.size() });
         std::vector<wasm_val_t> params(args.size()), results;
         Values values;
 

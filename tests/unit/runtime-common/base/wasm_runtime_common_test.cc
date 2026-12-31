@@ -68,11 +68,13 @@ TEST_F(wasm_runtime_common_test_suite, wasm_runtime_destroy)
 
 TEST_F(wasm_runtime_common_test_suite, wasm_runtime_is_built_in_module)
 {
-    EXPECT_EQ(true, wasm_runtime_is_built_in_module("env"));
-    EXPECT_EQ(true, wasm_runtime_is_built_in_module("wasi_unstable"));
-    EXPECT_EQ(true, wasm_runtime_is_built_in_module("wasi_snapshot_preview1"));
-    EXPECT_EQ(true, wasm_runtime_is_built_in_module(""));
-    EXPECT_EQ(false, wasm_runtime_is_built_in_module("test"));
+    EXPECT_EQ(true, wasm_runtime_is_built_in_module(wasm_name_of("env")));
+    EXPECT_EQ(true,
+              wasm_runtime_is_built_in_module(wasm_name_of("wasi_unstable")));
+    EXPECT_EQ(true, wasm_runtime_is_built_in_module(
+                        wasm_name_of("wasi_snapshot_preview1")));
+    EXPECT_EQ(true, wasm_runtime_is_built_in_module(wasm_name_of("")));
+    EXPECT_EQ(false, wasm_runtime_is_built_in_module(wasm_name_of("test")));
 }
 
 TEST_F(wasm_runtime_common_test_suite, wasm_runtime_read_v128)

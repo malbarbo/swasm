@@ -81,8 +81,9 @@ nested(wasm_exec_env_t exec_env, int32_t throws)
 
     nested_returned = wasm_runtime_call_wasm(
         exec_env,
-        wasm_runtime_lookup_function(inst, throws ? "throws" : "spin"), 0,
-        cells);
+        wasm_runtime_lookup_function(inst,
+                                     wasm_name_of(throws ? "throws" : "spin")),
+        0, cells);
     nested_result = cells[0];
     return 0;
 }
@@ -93,15 +94,16 @@ class StopTest : public testing::TestWithParam<const char *>
     void SetUp() override
     {
         static NativeSymbol symbols[] = {
-            { "started", (void *)started, "()", nullptr },
-            { "nested", (void *)nested, "(i)i", nullptr },
+            { WASM_NAME("started"), (void *)started, "()", nullptr },
+            { WASM_NAME("nested"), (void *)nested, "(i)i", nullptr },
         };
         RuntimeInitArgs init_args;
 
         memset(&init_args, 0, sizeof(init_args));
         init_args.mem_alloc_type = Alloc_With_System_Allocator;
         ASSERT_TRUE(wasm_runtime_full_init(&init_args));
-        ASSERT_TRUE(wasm_runtime_register_natives("env", symbols, 2));
+        ASSERT_TRUE(
+            wasm_runtime_register_natives(wasm_name_of("env"), symbols, 2));
 #if WASM_ENABLE_MULTI_MODULE != 0
         linked.reset(new LinkedModules(
             { { "other",
@@ -125,7 +127,8 @@ class StopTest : public testing::TestWithParam<const char *>
     /* Calls the export name, and gives its exception, or an empty text */
     std::string call(wasm_exec_env_t exec_env, const char *name)
     {
-        wasm_function_inst_t func = wasm_runtime_lookup_function(inst, name);
+        wasm_function_inst_t func =
+            wasm_runtime_lookup_function(inst, wasm_name_of(name));
 
         result = UNTOUCHED;
         if (!func)

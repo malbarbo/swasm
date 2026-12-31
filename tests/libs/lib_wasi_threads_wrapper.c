@@ -115,8 +115,8 @@ thread_spawn_wrapper(wasm_exec_env_t exec_env, uint32 start_arg)
 
     wasm_native_inherit_contexts(new_module_inst, module_inst);
 
-    start_func =
-        wasm_runtime_lookup_function(new_module_inst, THREAD_START_FUNCTION);
+    start_func = wasm_runtime_lookup_function(
+        new_module_inst, wasm_name_of(THREAD_START_FUNCTION));
     if (!start_func) {
         LOG_ERROR("Failed to find thread start function %s",
                   THREAD_START_FUNCTION);
@@ -166,7 +166,7 @@ thread_preparation_fail:
 
 /* clang-format off */
 #define REG_NATIVE_FUNC(name, func_name, signature) \
-    { name, func_name##_wrapper, signature, NULL }
+    { WASM_NAME(name), func_name##_wrapper, signature, NULL }
 /* clang-format on */
 
 static NativeSymbol native_symbols_lib_wasi_threads[] = { REG_NATIVE_FUNC(

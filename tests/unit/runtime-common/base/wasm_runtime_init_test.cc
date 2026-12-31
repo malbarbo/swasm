@@ -40,7 +40,7 @@ foo_native(wasm_exec_env_t exec_env, int a, int b)
 }
 
 static NativeSymbol native_symbols[] = { {
-    "foo",              // the name of WASM function name
+    WASM_NAME("foo"),   // the name of WASM function name
     (void *)foo_native, // the native function pointer
     "(ii)i"             // the function prototype signature
 } };
@@ -75,10 +75,10 @@ TEST_F(wasm_runtime_init_test_suite, init_and_register_natives)
 {
     EXPECT_EQ(true, wasm_runtime_init());
     int n_native_symbols = sizeof(native_symbols) / sizeof(NativeSymbol);
-    EXPECT_EQ(true, wasm_runtime_register_natives("env", native_symbols,
-                                                  n_native_symbols));
-    EXPECT_EQ(true, wasm_runtime_register_natives_raw("env", native_symbols,
-                                                      n_native_symbols));
+    EXPECT_EQ(true, wasm_runtime_register_natives(
+                        wasm_name_of("env"), native_symbols, n_native_symbols));
+    EXPECT_EQ(true, wasm_runtime_register_natives_raw(
+                        wasm_name_of("env"), native_symbols, n_native_symbols));
     wasm_runtime_destroy();
 }
 

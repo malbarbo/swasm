@@ -44,7 +44,7 @@ class TrapCallStackTest : public testing::Test
         WasmExecEnv exec_env(inst, 16 * 1024);
         EXPECT_NE(exec_env.get(), nullptr);
         wasm_function_inst_t func =
-            wasm_runtime_lookup_function(inst.get(), "run");
+            wasm_runtime_lookup_function(inst.get(), wasm_name_of("run"));
         EXPECT_NE(func, nullptr);
         uint32_t argv[2] = { early, addr };
 
@@ -94,7 +94,8 @@ TEST_F(TrapCallStackTest, TheCallbackGetsTheFailedCall)
     WasmInstance inst(module, 16 * 1024, 16 * 1024);
     ASSERT_NE(inst.get(), nullptr);
     WasmExecEnv exec_env(inst, 16 * 1024);
-    wasm_function_inst_t func = wasm_runtime_lookup_function(inst.get(), "run");
+    wasm_function_inst_t func =
+        wasm_runtime_lookup_function(inst.get(), wasm_name_of("run"));
 
     for (bool with_callback : { true, false }) {
         uint32_t argv[2] = { 1, 0 };
@@ -151,7 +152,8 @@ TEST_F(TrapCallStackTest, CallerOfATailCallThatDoesNotFit)
         uint32_t argv[1] = { tail };
 
         EXPECT_FALSE(wasm_runtime_call_wasm(
-            exec_env.get(), wasm_runtime_lookup_function(inst.get(), "run"), 1,
+            exec_env.get(),
+            wasm_runtime_lookup_function(inst.get(), wasm_name_of("run")), 1,
             argv));
         EXPECT_STREQ(wasm_runtime_get_exception(inst.get()),
                      tail ? "Exception: wasm operand stack overflow"
@@ -186,7 +188,8 @@ TEST_F(TrapCallStackTest, ArgumentsThatDoNotFit)
 
     for (int i = 0; i < 2; i++) {
         EXPECT_FALSE(wasm_runtime_call_wasm(
-            exec_env.get(), wasm_runtime_lookup_function(inst.get(), "run"),
+            exec_env.get(),
+            wasm_runtime_lookup_function(inst.get(), wasm_name_of("run")),
             param_count, argv.data()));
         EXPECT_STREQ(wasm_runtime_get_exception(inst.get()),
                      "Exception: wasm operand stack overflow");

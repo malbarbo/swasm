@@ -17,8 +17,8 @@ class LinkingTest : public LINKED_TEST_BASE
     void start_first(const char *name)
     {
         start(name);
-        ASSERT_TRUE(wasm_runtime_register_module(name, module, error_buf,
-                                                 sizeof(error_buf)))
+        ASSERT_TRUE(wasm_runtime_register_module(wasm_name_of(name), module,
+                                                 error_buf, sizeof(error_buf)))
             << error_buf;
         first = inst;
     }
@@ -51,8 +51,8 @@ class LinkingTest : public LINKED_TEST_BASE
         wasm_module_t loaded =
             wasm_runtime_load(copy, size, error_buf, sizeof(error_buf));
         if (loaded
-            && !wasm_runtime_register_module(name, loaded, error_buf,
-                                             sizeof(error_buf)))
+            && !wasm_runtime_register_module(wasm_name_of(name), loaded,
+                                             error_buf, sizeof(error_buf)))
             return nullptr;
         return loaded;
     }
@@ -62,7 +62,8 @@ class LinkingTest : public LINKED_TEST_BASE
         uint8_t *file;
         uint32_t size;
 
-        if (!read_module(Wasm_Module_Bytecode, name, &file, &size))
+        if (!read_module(Wasm_Module_Bytecode, wasm_name_of(name), &file,
+                         &size))
             return nullptr;
         wasm_module_t loaded = load(name, file, size);
         wasm_runtime_free(file);
@@ -103,8 +104,9 @@ class LinkingTest : public LINKED_TEST_BASE
         wasm_exec_env_t env = wasm_runtime_create_exec_env(of, 8192);
         uint32_t argv[1] = { 0 };
 
-        if (!wasm_runtime_call_wasm(env, wasm_runtime_lookup_function(of, func),
-                                    0, argv)) {
+        if (!wasm_runtime_call_wasm(
+                env, wasm_runtime_lookup_function(of, wasm_name_of(func)), 0,
+                argv)) {
             ADD_FAILURE() << func << ": " << wasm_runtime_get_exception(of);
             wasm_runtime_clear_exception(of);
             argv[0] = (uint32_t)-1;
@@ -169,7 +171,8 @@ TEST_F(LinkedTest, import_descriptors)
     ASSERT_EQ(wasm_runtime_get_import_count(second), 5);
     for (int32_t i = 0; i < 5; i++) {
         wasm_runtime_get_import_type(second, i, &import);
-        EXPECT_TRUE(import.linked) << import.name;
+        EXPECT_TRUE(import.linked)
+            << std::string(import.name.bytes, import.name.size);
     }
     const std::vector<std::pair<uint8_t, Bytes>> imports = {
         { KIND_TABLE, { 0x70, 0x00, 0x01 } },
@@ -208,8 +211,8 @@ TEST_F(LinkedTest, instance_made_by_the_runtime)
 
     uint8_t *file;
     uint32_t size;
-    ASSERT_TRUE(
-        read_module(Wasm_Module_Bytecode, "linked_third", &file, &size));
+    ASSERT_TRUE(read_module(Wasm_Module_Bytecode, wasm_name_of("linked_third"),
+                            &file, &size));
     wasm_module_inst_t fourth = link("linked_fourth", file, size);
     wasm_runtime_free(file);
     ASSERT_NE(fourth, nullptr) << error_buf;
@@ -350,11 +353,14 @@ class UnloadTest : public LinkingTest
 
     void unload(const char *name)
     {
-        wasm_module_t named = wasm_runtime_find_module_registered(name);
+        wasm_module_t named =
+            wasm_runtime_find_module_registered(wasm_name_of(name));
 
         ASSERT_NE(named, nullptr) << name;
         EXPECT_TRUE(wasm_runtime_unload_registered_module(named)) << name;
-        EXPECT_EQ(wasm_runtime_find_module_registered(name), nullptr) << name;
+        EXPECT_EQ(wasm_runtime_find_module_registered(wasm_name_of(name)),
+                  nullptr)
+            << name;
         /* it is not there any more */
         EXPECT_FALSE(wasm_runtime_unload_registered_module(named)) << name;
     }
@@ -397,7 +403,8 @@ TEST_F(UnloadTest, name_of_a_module_loaded_for_another)
         unload(name);
     free_files();
 
-    wasm_module_t lib = wasm_runtime_find_module_registered("linked_lib");
+    wasm_module_t lib =
+        wasm_runtime_find_module_registered(wasm_name_of("linked_lib"));
     ASSERT_NE(lib, nullptr);
-    EXPECT_STREQ(wasm_runtime_get_module_name(lib), "linked_lib");
+    EXPECT_TRUE(wasm_name_is(wasm_runtime_get_module_name(lib), "linked_lib"));
 }

@@ -93,7 +93,8 @@ TEST_F(wasm_exec_env_test_suite, exec_env_tls_cleared_on_stack_overflow)
     wasm_runtime_set_native_stack_boundary(exec_env_a, high_boundary);
 
     /* Call should fail with native stack overflow */
-    wasm_function_inst_t func = wasm_runtime_lookup_function(inst_a, "test");
+    wasm_function_inst_t func =
+        wasm_runtime_lookup_function(inst_a, wasm_name_of("test"));
     ASSERT_NE(func, nullptr);
 
     uint32_t argv[1] = { 0 };
@@ -117,7 +118,7 @@ TEST_F(wasm_exec_env_test_suite, exec_env_tls_cleared_on_stack_overflow)
     ASSERT_NE(exec_env_b, nullptr);
 
     /* This call should succeed (would fail without the fix) */
-    func = wasm_runtime_lookup_function(inst_b, "test");
+    func = wasm_runtime_lookup_function(inst_b, wasm_name_of("test"));
     ASSERT_NE(func, nullptr);
 
     argv[0] = 0;

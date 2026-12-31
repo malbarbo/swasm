@@ -196,8 +196,8 @@ TEST_F(TEST_SUITE_NAME, test_throw_exception_out_of_bounds)
     const char *exception = nullptr;
 
     tmp_module_env = load_wasm((char *)"/out_of_bounds.wasm", 16 * 1024);
-    func =
-        wasm_runtime_lookup_function(tmp_module_env.wasm_module_inst, "load");
+    func = wasm_runtime_lookup_function(tmp_module_env.wasm_module_inst,
+                                        wasm_name_of("load"));
     if (!func) {
         printf("\nFailed to wasm_runtime_lookup_function!\n");
         goto failed_out_of_bounds;
@@ -230,14 +230,14 @@ TEST_F(TEST_SUITE_NAME, test_mem_grow_out_of_bounds)
     // Test case: module((memory 2)), memory.grow 65535, then memory.size.
     tmp_module_env = load_wasm((char *)"/mem_grow_out_of_bounds_01.wasm", 0);
     func_mem_grow = wasm_runtime_lookup_function(
-        tmp_module_env.wasm_module_inst, "mem_grow");
+        tmp_module_env.wasm_module_inst, wasm_name_of("mem_grow"));
     if (!func_mem_grow) {
         printf("\nFailed to wasm_runtime_lookup_function!\n");
         goto failed_out_of_bounds;
     }
 
     func_mem_size = wasm_runtime_lookup_function(
-        tmp_module_env.wasm_module_inst, "mem_size");
+        tmp_module_env.wasm_module_inst, wasm_name_of("mem_size"));
     if (!func_mem_size) {
         printf("\nFailed to wasm_runtime_lookup_function!\n");
         goto failed_out_of_bounds;
@@ -267,14 +267,14 @@ TEST_F(TEST_SUITE_NAME, test_mem_grow_out_of_bounds)
     tmp_module_env =
         load_wasm((char *)"/mem_grow_out_of_bounds_02.wasm", 32768);
     func_mem_grow = wasm_runtime_lookup_function(
-        tmp_module_env.wasm_module_inst, "mem_grow");
+        tmp_module_env.wasm_module_inst, wasm_name_of("mem_grow"));
     if (!func_mem_grow) {
         printf("\nFailed to wasm_runtime_lookup_function!\n");
         goto failed_out_of_bounds;
     }
 
     func_mem_size = wasm_runtime_lookup_function(
-        tmp_module_env.wasm_module_inst, "mem_size");
+        tmp_module_env.wasm_module_inst, wasm_name_of("mem_size"));
     if (!func_mem_size) {
         printf("\nFailed to wasm_runtime_lookup_function!\n");
         goto failed_out_of_bounds;

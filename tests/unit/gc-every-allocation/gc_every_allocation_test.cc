@@ -43,7 +43,8 @@ TEST(GCEveryAllocationTest, NestedStructSurvives)
     ASSERT_NE(inst.get(), nullptr);
     WasmExecEnv exec_env(inst, 16 * 1024);
     ASSERT_NE(exec_env.get(), nullptr);
-    wasm_function_inst_t func = wasm_runtime_lookup_function(inst.get(), "run");
+    wasm_function_inst_t func =
+        wasm_runtime_lookup_function(inst.get(), wasm_name_of("run"));
     ASSERT_NE(func, nullptr);
     uint32_t argv[1] = { 0 };
 
@@ -96,8 +97,8 @@ TEST(GCEveryAllocationTest, ReferencesAmongLocalsOfOtherSizes)
     uint32_t argv[1] = { 0 };
 
     EXPECT_TRUE(wasm_runtime_call_wasm(
-        exec_env.get(), wasm_runtime_lookup_function(inst.get(), "run"), 0,
-        argv))
+        exec_env.get(),
+        wasm_runtime_lookup_function(inst.get(), wasm_name_of("run")), 0, argv))
         << wasm_runtime_get_exception(inst.get());
     EXPECT_EQ(argv[0], 47u);
 }

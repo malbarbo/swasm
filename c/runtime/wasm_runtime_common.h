@@ -614,8 +614,8 @@ typedef struct WASIContext {
 typedef struct WASMRegisteredModule {
     bh_list_link l;
     /* In the list of the runtime, a copy that the entry owns, or NULL. In that
-       of the module that imports it, a string of that module. */
-    const char *module_name;
+       of the module that imports it, a name of that module. */
+    WASMName module_name;
     WASMModuleCommon *module;
     /* to store the original module file buffer address */
     uint8 *orig_file_buf;
@@ -852,7 +852,7 @@ wasm_runtime_get_module(WASMModuleInstanceCommon *module_inst);
 /* See wasm_export.h for description */
 WASM_RUNTIME_API_EXTERN WASMFunctionInstanceCommon *
 wasm_runtime_lookup_function(WASMModuleInstanceCommon *const module_inst,
-                             const char *name);
+                             WASMName name);
 
 /* Internal API */
 WASMFuncType *
@@ -993,12 +993,12 @@ wasm_application_execute_main(WASMModuleInstanceCommon *module_inst, int32 argc,
 /* See wasm_export.h for description */
 WASM_RUNTIME_API_EXTERN bool
 wasm_application_execute_func(WASMModuleInstanceCommon *module_inst,
-                              const char *name, int32 argc, char *argv[]);
+                              WASMName name, int32 argc, char *argv[]);
 
 /* See wasm_export.h for description */
 WASM_RUNTIME_API_EXTERN bool
 wasm_application_get_global(WASMModuleInstanceCommon *module_inst,
-                            const char *name);
+                            WASMName name);
 
 /* See wasm_export.h for description */
 WASM_RUNTIME_API_EXTERN void
@@ -1103,7 +1103,7 @@ wasm_runtime_get_native_addr_range(WASMModuleInstanceCommon *module_inst,
 /* See wasm_export.h for description */
 WASM_RUNTIME_API_EXTERN const uint8 *
 wasm_runtime_get_custom_section(WASMModuleCommon *const module_comm,
-                                const char *name, uint32 *len);
+                                WASMName name, uint32 *len);
 
 #if WASM_ENABLE_MULTI_MODULE != 0
 WASM_RUNTIME_API_EXTERN void
@@ -1117,7 +1117,7 @@ module_destroyer
 wasm_runtime_get_module_destroyer(void);
 
 bool
-wasm_runtime_register_module_internal(const char *module_name,
+wasm_runtime_register_module_internal(WASMName module_name,
                                       WASMModuleCommon *module,
                                       uint8 *orig_file_buf,
                                       uint32 orig_file_buf_size,
@@ -1127,7 +1127,7 @@ void
 wasm_runtime_unregister_module(const WASMModuleCommon *module);
 
 WASMModuleCommon *
-wasm_runtime_find_module_registered(const char *module_name);
+wasm_runtime_find_module_registered(WASMName module_name);
 
 /* Held while the import of a registered module is linked, which another
    thread may be linking too; it takes no other lock inside */
@@ -1138,30 +1138,30 @@ void
 wasm_runtime_unlock_registered_modules(void);
 
 bool
-wasm_runtime_add_loading_module(const char *module_name, char *error_buf,
+wasm_runtime_add_loading_module(WASMName module_name, char *error_buf,
                                 uint32 error_buf_size);
 
 void
-wasm_runtime_delete_loading_module(const char *module_name);
+wasm_runtime_delete_loading_module(WASMName module_name);
 
 bool
-wasm_runtime_is_loading_module(const char *module_name);
+wasm_runtime_is_loading_module(WASMName module_name);
 
 void
 wasm_runtime_destroy_loading_module_list(void);
 
 WASMModuleCommon *
 wasm_runtime_search_sub_module(const WASMModuleCommon *parent_module,
-                               const char *sub_module_name);
+                               WASMName sub_module_name);
 
 bool
 wasm_runtime_register_sub_module(const WASMModuleCommon *parent_module,
-                                 const char *sub_module_name,
+                                 WASMName sub_module_name,
                                  WASMModuleCommon *sub_module);
 
 WASMModuleCommon *
 wasm_runtime_load_depended_module(const WASMModuleCommon *parent_module,
-                                  const char *sub_module_name, char *error_buf,
+                                  WASMName sub_module_name, char *error_buf,
                                   uint32 error_buf_size);
 
 bool
@@ -1187,13 +1187,13 @@ wasm_runtime_find_module_inst(WASMModuleInstanceCommon *module_inst,
 
 #if WASM_ENABLE_LIBC_WASI != 0 || WASM_ENABLE_MULTI_MODULE != 0
 WASMExport *
-loader_find_export(const WASMModuleCommon *module, const char *module_name,
-                   const char *field_name, uint8 export_kind, char *error_buf,
+loader_find_export(const WASMModuleCommon *module, WASMName module_name,
+                   WASMName field_name, uint8 export_kind, char *error_buf,
                    uint32 error_buf_size);
 #endif /* WASM_ENABLE_MULTI_MODULE */
 
 bool
-wasm_runtime_is_built_in_module(const char *module_name);
+wasm_runtime_is_built_in_module(WASMName module_name);
 
 #if WASM_ENABLE_THREAD_MGR != 0
 bool
@@ -1366,19 +1366,19 @@ wasm_exec_env_get_module(WASMExecEnv *exec_env);
 
 /* See wasm_export.h for description */
 WASM_RUNTIME_API_EXTERN bool
-wasm_runtime_register_natives(const char *module_name,
+wasm_runtime_register_natives(WASMName module_name,
                               NativeSymbol *native_symbols,
                               uint32 n_native_symbols);
 
 /* See wasm_export.h for description */
 WASM_RUNTIME_API_EXTERN bool
-wasm_runtime_register_natives_raw(const char *module_name,
+wasm_runtime_register_natives_raw(WASMName module_name,
                                   NativeSymbol *native_symbols,
                                   uint32 n_native_symbols);
 
 /* See wasm_export.h for description */
 WASM_RUNTIME_API_EXTERN bool
-wasm_runtime_unregister_natives(const char *module_name,
+wasm_runtime_unregister_natives(WASMName module_name,
                                 NativeSymbol *native_symbols);
 
 /* See wasm_export.h for description */
@@ -1491,12 +1491,11 @@ wasm_runtime_destroy_custom_sections(WASMCustomSection *section_list);
 #endif
 
 WASM_RUNTIME_API_EXTERN bool
-wasm_runtime_is_import_func_linked(const char *module_name,
-                                   const char *func_name);
+wasm_runtime_is_import_func_linked(WASMName module_name, WASMName func_name);
 
 WASM_RUNTIME_API_EXTERN bool
-wasm_runtime_is_import_global_linked(const char *module_name,
-                                     const char *global_name);
+wasm_runtime_is_import_global_linked(WASMName module_name,
+                                     WASMName global_name);
 
 WASM_RUNTIME_API_EXTERN bool
 wasm_runtime_begin_blocking_op(WASMExecEnv *exec_env);

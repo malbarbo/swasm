@@ -68,11 +68,12 @@ host_raw_ptr_native(wasm_exec_env_t exec_env, uint64_t *args)
 }
 
 NativeSymbol host_raw_symbols[] = {
-    { "host_raw", (void *)host_raw_add_native, "(ii)i", nullptr },
-    { "host_raw_ptr", (void *)host_raw_ptr_native, "(*)i", nullptr }
+    { WASM_NAME("host_raw"), (void *)host_raw_add_native, "(ii)i", nullptr },
+    { WASM_NAME("host_raw_ptr"), (void *)host_raw_ptr_native, "(*)i", nullptr }
 };
 
-NativeSymbol host_symbols[] = { { "host_add", (void *)host_add_native, "(ii)i",
+NativeSymbol host_symbols[] = { { WASM_NAME("host_add"),
+                                  (void *)host_add_native, "(ii)i",
                                   &g_attachment_marker } };
 
 } // namespace
@@ -116,7 +117,7 @@ class ApiInstance
 
     wasm_function_inst_t func(const char *name) const
     {
-        return wasm_runtime_lookup_function(inst_, name);
+        return wasm_runtime_lookup_function(inst_, wasm_name_of(name));
     }
 
   private:
@@ -134,15 +135,16 @@ class wasm_runtime_common_instance_api_suite : public testing::Test
     void SetUp() override
     {
         g_host_call = HostCallRecord();
-        ASSERT_TRUE(wasm_runtime_register_natives("env", host_symbols, 1));
-        ASSERT_TRUE(
-            wasm_runtime_register_natives_raw("env", host_raw_symbols, 2));
+        ASSERT_TRUE(wasm_runtime_register_natives(wasm_name_of("env"),
+                                                  host_symbols, 1));
+        ASSERT_TRUE(wasm_runtime_register_natives_raw(wasm_name_of("env"),
+                                                      host_raw_symbols, 2));
     }
 
     void TearDown() override
     {
-        wasm_runtime_unregister_natives("env", host_raw_symbols);
-        wasm_runtime_unregister_natives("env", host_symbols);
+        wasm_runtime_unregister_natives(wasm_name_of("env"), host_raw_symbols);
+        wasm_runtime_unregister_natives(wasm_name_of("env"), host_symbols);
     }
 
     WasmRuntimeRAII<512 * 1024> runtime;
@@ -234,22 +236,22 @@ TEST_F(wasm_runtime_common_instance_api_suite, export_global_inst)
     {
         wasm_global_inst_t global = {};
 
-        ASSERT_TRUE(
-            wasm_runtime_get_export_global_inst(app.inst(), "g_mut", &global));
+        ASSERT_TRUE(wasm_runtime_get_export_global_inst(
+            app.inst(), wasm_name_of("g_mut"), &global));
         EXPECT_EQ(WASM_I32, global.kind);
         EXPECT_TRUE(global.is_mutable);
         EXPECT_EQ(7, *(int32_t *)global.global_data);
 
-        ASSERT_TRUE(wasm_runtime_get_export_global_inst(app.inst(), "g_const",
-                                                        &global));
+        ASSERT_TRUE(wasm_runtime_get_export_global_inst(
+            app.inst(), wasm_name_of("g_const"), &global));
         EXPECT_EQ(WASM_I64, global.kind);
         EXPECT_FALSE(global.is_mutable);
         EXPECT_EQ(9, *(int64_t *)global.global_data);
 
-        EXPECT_FALSE(
-            wasm_runtime_get_export_global_inst(app.inst(), "mem", &global));
-        EXPECT_FALSE(wasm_runtime_get_export_global_inst(app.inst(), "missing",
-                                                         &global));
+        EXPECT_FALSE(wasm_runtime_get_export_global_inst(
+            app.inst(), wasm_name_of("mem"), &global));
+        EXPECT_FALSE(wasm_runtime_get_export_global_inst(
+            app.inst(), wasm_name_of("missing"), &global));
     }
 }
 
@@ -259,8 +261,8 @@ TEST_F(wasm_runtime_common_instance_api_suite, export_table_inst)
     {
         wasm_table_inst_t table = {};
 
-        ASSERT_TRUE(
-            wasm_runtime_get_export_table_inst(app.inst(), "tbl", &table));
+        ASSERT_TRUE(wasm_runtime_get_export_table_inst(
+            app.inst(), wasm_name_of("tbl"), &table));
         EXPECT_EQ(WASM_FUNCREF, table.elem_kind);
         EXPECT_EQ(4u, table.cur_size);
         /* A runtime built with SHRUNK_MEMORY lowers the maximum of a table
@@ -268,10 +270,10 @@ TEST_F(wasm_runtime_common_instance_api_suite, export_table_inst)
         EXPECT_GE(table.max_size, table.cur_size);
         EXPECT_LE(table.max_size, 8u);
 
-        EXPECT_FALSE(
-            wasm_runtime_get_export_table_inst(app.inst(), "missing", &table));
-        EXPECT_FALSE(
-            wasm_runtime_get_export_table_inst(app.inst(), "g_mut", &table));
+        EXPECT_FALSE(wasm_runtime_get_export_table_inst(
+            app.inst(), wasm_name_of("missing"), &table));
+        EXPECT_FALSE(wasm_runtime_get_export_table_inst(
+            app.inst(), wasm_name_of("g_mut"), &table));
     }
 }
 
@@ -280,8 +282,8 @@ TEST_F(wasm_runtime_common_instance_api_suite, table_function_lookup)
     FOR_EACH_FIXTURE(app)
     {
         wasm_table_inst_t table = {};
-        ASSERT_TRUE(
-            wasm_runtime_get_export_table_inst(app.inst(), "tbl", &table));
+        ASSERT_TRUE(wasm_runtime_get_export_table_inst(
+            app.inst(), wasm_name_of("tbl"), &table));
 
         /* Slots 0 and 1 hold add and noop.  An index past the table end is
          * a bh_assert() in a debug build, so it is not probed here. */

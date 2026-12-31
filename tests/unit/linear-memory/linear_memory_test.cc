@@ -179,7 +179,7 @@ call_export(Module &m, const std::string &name, ArgBuf &args,
             std::string &exception)
 {
     wasm_function_inst_t func =
-        wasm_runtime_lookup_function(m.inst, name.c_str());
+        wasm_runtime_lookup_function(m.inst, wasm_name_of(name.c_str()));
     if (!func) {
         ADD_FAILURE() << "missing export " << name;
         return false;

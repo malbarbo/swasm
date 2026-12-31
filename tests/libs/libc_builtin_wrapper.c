@@ -1045,16 +1045,16 @@ print_f64_wrapper(wasm_exec_env_t exec_env, double f64)
 
 /* clang-format off */
 #define REG_NATIVE_FUNC(func_name, signature) \
-    { #func_name, func_name##_wrapper, signature, NULL }
+    { WASM_NAME(#func_name), func_name##_wrapper, signature, NULL }
 /* clang-format on */
 
 static NativeSymbol native_symbols_libc_builtin[] = {
     REG_NATIVE_FUNC(printf, "($*)i"),
     REG_NATIVE_FUNC(sprintf, "($$*)i"),
     REG_NATIVE_FUNC(snprintf, "(*~$*)i"),
-    { "vprintf", printf_wrapper, "($*)i", NULL },
-    { "vsprintf", sprintf_wrapper, "($$*)i", NULL },
-    { "vsnprintf", snprintf_wrapper, "(*~$*)i", NULL },
+    { WASM_NAME("vprintf"), printf_wrapper, "($*)i", NULL },
+    { WASM_NAME("vsprintf"), sprintf_wrapper, "($$*)i", NULL },
+    { WASM_NAME("vsnprintf"), snprintf_wrapper, "(*~$*)i", NULL },
     REG_NATIVE_FUNC(puts, "($)i"),
     REG_NATIVE_FUNC(putchar, "(i)i"),
     REG_NATIVE_FUNC(memcmp, "(**~)i"),
@@ -1165,21 +1165,21 @@ static WASMNativeGlobalDef native_global_defs[] = {
 };
 
 bool
-wasm_native_lookup_libc_builtin_global(const char *module_name,
-                                       const char *global_name,
+wasm_native_lookup_libc_builtin_global(WASMName module_name,
+                                       WASMName global_name,
                                        WASMGlobalImport *global)
 {
     uint32 size = sizeof(native_global_defs) / sizeof(WASMNativeGlobalDef);
     WASMNativeGlobalDef *global_def = native_global_defs;
     WASMNativeGlobalDef *global_def_end = global_def + size;
 
-    if (!module_name || !global_name || !global)
+    if (!module_name.bytes || !global_name.bytes || !global)
         return false;
 
     /* Lookup constant globals which can be defined by table */
     while (global_def < global_def_end) {
-        if (!strcmp(global_def->module_name, module_name)
-            && !strcmp(global_def->global_name, global_name)) {
+        if (wasm_name_is(module_name, global_def->module_name)
+            && wasm_name_is(global_name, global_def->global_name)) {
             global->type.val_type = global_def->type;
             global->type.is_mutable = global_def->is_mutable;
             global->global_data_linked = global_def->value;

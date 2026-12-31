@@ -106,20 +106,26 @@ count(wasm_exec_env_t exec_env)
     g_counted++;
 }
 
+static std::string
+text_of(WASMName name)
+{
+    return std::string(name.bytes, name.size);
+}
+
 NativeSymbol host_natives[] = {
-    { "many", (void *)many, "(IIIIIIIffffFFFFfFr)I", nullptr },
-    { "half", (void *)half, "(f)f", nullptr },
-    { "twice", (void *)twice, "(F)F", nullptr },
-    { "same", (void *)same, "(r)r", nullptr },
-    { "count", (void *)count, "()", nullptr },
+    { WASM_NAME("many"), (void *)many, "(IIIIIIIffffFFFFfFr)I", nullptr },
+    { WASM_NAME("half"), (void *)half, "(f)f", nullptr },
+    { WASM_NAME("twice"), (void *)twice, "(F)F", nullptr },
+    { WASM_NAME("same"), (void *)same, "(r)r", nullptr },
+    { WASM_NAME("count"), (void *)count, "()", nullptr },
 };
 
 const uint32_t host_native_count = sizeof(host_natives) / sizeof(NativeSymbol);
 
 NativeSymbol raw_natives[] = {
-    { "many", (void *)raw_many, "(IIIIIIIffffFFFFfF)I", nullptr },
-    { "half", (void *)raw_half, "(f)f", nullptr },
-    { "length", (void *)raw_length, "(*~$)i", nullptr },
+    { WASM_NAME("many"), (void *)raw_many, "(IIIIIIIffffFFFFfF)I", nullptr },
+    { WASM_NAME("half"), (void *)raw_half, "(f)f", nullptr },
+    { WASM_NAME("length"), (void *)raw_length, "(*~$)i", nullptr },
 };
 
 } // namespace
@@ -180,7 +186,7 @@ class wasm_runtime_reference_suite : public testing::Test
 
     wasm_function_inst_t func(const char *name)
     {
-        return wasm_runtime_lookup_function(inst, name);
+        return wasm_runtime_lookup_function(inst, wasm_name_of(name));
     }
 
     /* Call a function with one result. Each argument has the type that
@@ -352,25 +358,24 @@ TEST_F(wasm_runtime_reference_suite, descriptors_of_imports_of_every_kind)
         wasm_export_t export_type = {};
 
         wasm_runtime_get_export_type(module, i, &export_type);
-        exports[export_type.name] = export_type;
+        exports[text_of(export_type.name)] = export_type;
     }
 
     for (int32_t i = 0; i < 4; i++) {
         wasm_import_t import = {};
 
         wasm_runtime_get_import_type(module, i, &import);
-        SCOPED_TRACE(import.name);
-        ASSERT_EQ(1u, exports.count(std::string(import.name) + "2"));
-        const wasm_export_t &export_type =
-            exports[std::string(import.name) + "2"];
-        EXPECT_STREQ("host", import.module_name);
+        SCOPED_TRACE(text_of(import.name));
+        ASSERT_EQ(1u, exports.count(text_of(import.name) + "2"));
+        const wasm_export_t &export_type = exports[text_of(import.name) + "2"];
+        EXPECT_EQ("host", text_of(import.module_name));
         EXPECT_FALSE(import.linked);
         ASSERT_EQ(import.kind, export_type.kind);
 
         /* An import and its export describe the same thing */
         switch (import.kind) {
             case WASM_IMPORT_EXPORT_KIND_FUNC:
-                EXPECT_STREQ("f", import.name);
+                EXPECT_EQ("f", text_of(import.name));
                 for (wasm_func_type_t type :
                      { import.u.func_type, export_type.u.func_type }) {
                     ASSERT_EQ(3u, wasm_func_type_get_param_count(type));
@@ -392,7 +397,7 @@ TEST_F(wasm_runtime_reference_suite, descriptors_of_imports_of_every_kind)
                 }
                 break;
             case WASM_IMPORT_EXPORT_KIND_GLOBAL:
-                EXPECT_STREQ("g", import.name);
+                EXPECT_EQ("g", text_of(import.name));
                 for (wasm_global_type_t type :
                      { import.u.global_type, export_type.u.global_type }) {
                     EXPECT_EQ(WASM_F64, wasm_global_type_get_valkind(type));
@@ -400,7 +405,7 @@ TEST_F(wasm_runtime_reference_suite, descriptors_of_imports_of_every_kind)
                 }
                 break;
             case WASM_IMPORT_EXPORT_KIND_TABLE:
-                EXPECT_STREQ("t", import.name);
+                EXPECT_EQ("t", text_of(import.name));
                 for (wasm_table_type_t type :
                      { import.u.table_type, export_type.u.table_type }) {
                     EXPECT_EQ(WASM_EXTERNREF,
@@ -410,7 +415,7 @@ TEST_F(wasm_runtime_reference_suite, descriptors_of_imports_of_every_kind)
                 }
                 break;
             case WASM_IMPORT_EXPORT_KIND_MEMORY:
-                EXPECT_STREQ("m", import.name);
+                EXPECT_EQ("m", text_of(import.name));
                 for (wasm_memory_type_t type :
                      { import.u.memory_type, export_type.u.memory_type }) {
                     EXPECT_EQ(2u, wasm_memory_type_get_init_page_count(type));
@@ -431,17 +436,18 @@ class wasm_runtime_native_suite : public wasm_runtime_reference_suite
         wasm_runtime_reference_suite::SetUp();
         g_many.clear();
         g_many_object = 0;
-        ASSERT_TRUE(wasm_runtime_register_natives("host", host_natives,
-                                                  host_native_count));
-        ASSERT_TRUE(wasm_runtime_register_natives_raw("raw", raw_natives, 3));
+        ASSERT_TRUE(wasm_runtime_register_natives(
+            wasm_name_of("host"), host_natives, host_native_count));
+        ASSERT_TRUE(wasm_runtime_register_natives_raw(wasm_name_of("raw"),
+                                                      raw_natives, 3));
         ASSERT_NO_FATAL_FAILURE(instantiate("natives.wasm"));
     }
 
     void TearDown() override
     {
         wasm_runtime_reference_suite::TearDown();
-        wasm_runtime_unregister_natives("raw", raw_natives);
-        wasm_runtime_unregister_natives("host", host_natives);
+        wasm_runtime_unregister_natives(wasm_name_of("raw"), raw_natives);
+        wasm_runtime_unregister_natives(wasm_name_of("host"), host_natives);
     }
 
     const std::vector<double> many_arguments = {

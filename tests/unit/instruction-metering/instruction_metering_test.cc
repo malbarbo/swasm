@@ -67,7 +67,7 @@ class InstructionMeteringTest : public testing::Test
     bool call_count(uint32_t n, int limit, uint32_t *result)
     {
         wasm_function_inst_t func =
-            wasm_runtime_lookup_function(module_inst, "count");
+            wasm_runtime_lookup_function(module_inst, wasm_name_of("count"));
         uint32_t argv[1] = { n };
 
         wasm_runtime_clear_exception(module_inst);

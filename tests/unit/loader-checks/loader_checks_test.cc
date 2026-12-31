@@ -759,7 +759,8 @@ TEST_P(FourGiBTest, SegmentAtTheStart)
     uint32_t argv[1] = { 0 };
 
     EXPECT_TRUE(wasm_runtime_call_wasm(
-        exec_env, wasm_runtime_lookup_function(inst, "run"), 0, argv))
+        exec_env, wasm_runtime_lookup_function(inst, wasm_name_of("run")), 0,
+        argv))
         << wasm_runtime_get_exception(inst);
     EXPECT_EQ(argv[0], (uint32_t)'a');
 

@@ -46,10 +46,10 @@ class InterpreterTest : public testing::Test
 
 TEST_F(InterpreterTest, wasm_runtime_is_built_in_module)
 {
-    bool ret = wasm_runtime_is_built_in_module("env");
+    bool ret = wasm_runtime_is_built_in_module(wasm_name_of("env"));
     ASSERT_TRUE(ret);
 
-    ret = wasm_runtime_is_built_in_module("env1");
+    ret = wasm_runtime_is_built_in_module(wasm_name_of("env1"));
     ASSERT_FALSE(ret);
 }
 
@@ -185,7 +185,8 @@ TEST_F(InterpreterTest, br_table_to_a_label_deeper_than_255)
     // a frame of 257 blocks
     wasm_exec_env_t exec_env = wasm_runtime_create_exec_env(inst, 64 * 1024);
     ASSERT_NE(exec_env, nullptr);
-    wasm_function_inst_t run = wasm_runtime_lookup_function(inst, "run");
+    wasm_function_inst_t run =
+        wasm_runtime_lookup_function(inst, wasm_name_of("run"));
 
     // index 0 is the label 255, 1 the label 256, and past the end the default
     struct {

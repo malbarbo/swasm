@@ -50,7 +50,7 @@ class UninitElemTest : public testing::Test
     std::string call_i32(const char *name, uint32_t arg, uint32_t *result)
     {
         wasm_function_inst_t func =
-            wasm_runtime_lookup_function(instance_->get(), name);
+            wasm_runtime_lookup_function(instance_->get(), wasm_name_of(name));
         EXPECT_NE(nullptr, func) << "Failed to lookup " << name;
         if (!func) {
             return "lookup failed";
@@ -131,8 +131,8 @@ TEST_F(UninitElemTest, HostCallIndirect_UninitializedSlot_ReturnsFalse)
 TEST_F(UninitElemTest, TableGetFuncInst_UninitializedSlot_ReturnsNull)
 {
     wasm_table_inst_t table = { 0 };
-    ASSERT_TRUE(
-        wasm_runtime_get_export_table_inst(instance_->get(), "tbl", &table));
+    ASSERT_TRUE(wasm_runtime_get_export_table_inst(
+        instance_->get(), wasm_name_of("tbl"), &table));
 
     EXPECT_NE(nullptr, wasm_table_get_func_inst(instance_->get(), &table, 0));
     EXPECT_EQ(nullptr, wasm_table_get_func_inst(instance_->get(), &table, 3));

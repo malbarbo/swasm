@@ -243,7 +243,8 @@ class WasiTest : public ::testing::Test
         /* room for the result */
         cells.push_back(0);
 
-        wasm_function_inst_t func = wasm_runtime_lookup_function(inst, name);
+        wasm_function_inst_t func =
+            wasm_runtime_lookup_function(inst, wasm_name_of(name));
         if (!func) {
             ADD_FAILURE() << "no function " << name;
             return TRAPPED;

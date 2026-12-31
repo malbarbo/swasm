@@ -11,7 +11,7 @@ use std::rc::Rc;
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 
 use crate::error::StartError;
-use crate::ffi::{self, Module, NativeSymbol};
+use crate::ffi::{self, Module, Name, NativeSymbol};
 use crate::host::{Bound, HostFunction};
 use crate::options::text;
 use crate::relink::Provided;
@@ -50,7 +50,12 @@ fn functions() -> MutexGuard<'static, ()> {
 pub(crate) fn has_function(module: &CStr, name: &CStr) -> bool {
     let _functions = functions();
     // SAFETY: the C has started, and only reads the names.
-    unsafe { ffi::wasm_runtime_is_import_func_linked(module.as_ptr(), name.as_ptr()) }
+    unsafe {
+        ffi::wasm_runtime_is_import_func_linked(
+            Name::of(module.to_bytes()),
+            Name::of(name.to_bytes()),
+        )
+    }
 }
 
 /// The functions of the host that the C knows by one name of a module. The C
@@ -68,7 +73,10 @@ impl Drop for Registered {
         // SAFETY: the two are those of the registration, and no module that
         // imports them is loaded.
         unsafe {
-            ffi::wasm_runtime_unregister_natives(self.module.as_ptr(), self.symbols.as_mut_ptr())
+            ffi::wasm_runtime_unregister_natives(
+                Name::of(self.module.as_bytes()),
+                self.symbols.as_mut_ptr(),
+            )
         };
     }
 }
@@ -131,7 +139,7 @@ impl Registered {
             .iter()
             .zip(&attachments)
             .map(|(name, attachment)| NativeSymbol {
-                symbol: name.as_ptr(),
+                symbol: Name::of(name.as_bytes()),
                 function: run::call_host as *mut c_void,
                 // `relink` checked the type.
                 signature: null(),
@@ -145,7 +153,7 @@ impl Registered {
         // `Registered` until the end of the registration.
         let done = unsafe {
             ffi::wasm_runtime_register_natives_raw(
-                module.as_ptr(),
+                Name::of(module.as_bytes()),
                 symbols.as_mut_ptr(),
                 symbols.len() as u32,
             )
@@ -174,7 +182,6 @@ impl LoadedModule {
     pub fn load(mut bytes: Vec<u8>, name: &str) -> Result<LoadedModule, String> {
         let mut error = ErrorText::new();
         let size = u32::try_from(bytes.len()).map_err(|_| "the module is too large")?;
-        let name = CString::new(name).map_err(|error| error.to_string())?;
         let functions = functions();
         // SAFETY: `bytes` and `error` have the sizes given, and `bytes` lives in
         // the module until it is unloaded.
@@ -193,7 +200,7 @@ impl LoadedModule {
         // SAFETY: the module is loaded, and the C copies the name.
         if !unsafe {
             ffi::wasm_runtime_register_module(
-                name.as_ptr(),
+                Name::of(name.as_bytes()),
                 module,
                 error.as_mut_ptr(),
                 ErrorText::SIZE,

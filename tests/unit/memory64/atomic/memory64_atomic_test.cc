@@ -94,8 +94,8 @@ class memory64_atomic_test_suite : public testing::TestWithParam<RunningMode>
         ASSERT_EQ(running_mode, wasm_runtime_get_running_mode(module_inst));
 
         for (auto &iter : func_map) {
-            iter.second =
-                wasm_runtime_lookup_function(module_inst, iter.first.c_str());
+            iter.second = wasm_runtime_lookup_function(
+                module_inst, wasm_name_of(iter.first.c_str()));
             ASSERT_TRUE(iter.second != NULL);
         }
 

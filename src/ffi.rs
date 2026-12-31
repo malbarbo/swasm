@@ -22,10 +22,49 @@ macro_rules! opaque {
 }
 opaque!(Module Instance ExecEnv Function Memory FuncType InstantiationArgs);
 
+/// `WASMName` of `wasm_name.h`: the bytes of a name, which no 0 has to end.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub(crate) struct Name {
+    pub bytes: *const c_char,
+    pub size: u32,
+}
+
+impl Name {
+    /// The name `text`, for as long as it lives. One that does not fit in 32 bits is
+    /// in no module that the C loaded.
+    pub fn of(text: &[u8]) -> Name {
+        Name {
+            bytes: text.as_ptr().cast(),
+            size: u32::try_from(text.len()).expect("a name of a module"),
+        }
+    }
+
+    /// Says if the name is `text`.
+    ///
+    /// # Safety
+    ///
+    /// The bytes of the name are alive.
+    pub unsafe fn is(self, text: &[u8]) -> bool {
+        // SAFETY: the C gives the size with the bytes.
+        !self.bytes.is_null()
+            && text == unsafe { std::slice::from_raw_parts(self.bytes.cast(), self.size as usize) }
+    }
+}
+
+impl Default for Name {
+    fn default() -> Name {
+        Name {
+            bytes: std::ptr::null(),
+            size: 0,
+        }
+    }
+}
+
 /// `NativeSymbol` of `lib_export.h`.
 #[repr(C)]
 pub(crate) struct NativeSymbol {
-    pub symbol: *const c_char,
+    pub symbol: Name,
     pub function: *mut c_void,
     pub signature: *const c_char,
     pub attachment: *mut c_void,
@@ -39,7 +78,7 @@ pub(crate) struct CallFrame {
     pub module_offset: u32,
     pub func_index: u32,
     pub func_offset: u32,
-    pub func_name: *const c_char,
+    pub func_name: Name,
     pub sp: *mut u32,
     pub frame_ref: *mut u8,
     pub lp: *mut u32,
@@ -49,8 +88,8 @@ pub(crate) struct CallFrame {
 #[repr(C)]
 #[derive(Default)]
 pub(crate) struct ImportType {
-    pub module_name: *const c_char,
-    pub name: *const c_char,
+    pub module_name: Name,
+    pub name: Name,
     pub kind: u32,
     pub linked: bool,
     pub ty: *mut c_void,
@@ -60,7 +99,7 @@ pub(crate) struct ImportType {
 #[repr(C)]
 #[derive(Default)]
 pub(crate) struct ExportType {
-    pub name: *const c_char,
+    pub name: Name,
     pub kind: u32,
     pub ty: *mut c_void,
 }
@@ -80,26 +119,18 @@ unsafe extern "C" {
         callback: Option<extern "C" fn(env: *mut ExecEnv)>,
     );
     pub(crate) fn wasm_runtime_register_natives_raw(
-        module: *const c_char,
+        module: Name,
         symbols: *mut NativeSymbol,
         count: u32,
     ) -> bool;
-    pub(crate) fn wasm_runtime_unregister_natives(
-        module: *const c_char,
-        symbols: *mut NativeSymbol,
-    ) -> bool;
+    pub(crate) fn wasm_runtime_unregister_natives(module: Name, symbols: *mut NativeSymbol)
+    -> bool;
     pub(crate) fn wasm_runtime_get_function_attachment(env: *mut ExecEnv) -> *mut c_void;
-    pub(crate) fn wasm_runtime_lookup_memory(
-        instance: *mut Instance,
-        name: *const c_char,
-    ) -> *mut Memory;
+    pub(crate) fn wasm_runtime_lookup_memory(instance: *mut Instance, name: Name) -> *mut Memory;
     pub(crate) fn wasm_memory_get_base_address(memory: *mut Memory) -> *mut u8;
     pub(crate) fn wasm_memory_get_cur_page_count(memory: *mut Memory) -> u64;
     pub(crate) fn wasm_memory_get_bytes_per_page(memory: *mut Memory) -> u64;
-    pub(crate) fn wasm_runtime_is_import_func_linked(
-        module: *const c_char,
-        name: *const c_char,
-    ) -> bool;
+    pub(crate) fn wasm_runtime_is_import_func_linked(module: Name, name: Name) -> bool;
 
     pub(crate) fn wasm_runtime_load(
         bytes: *mut u8,
@@ -108,7 +139,7 @@ unsafe extern "C" {
         error_size: u32,
     ) -> *mut Module;
     pub(crate) fn wasm_runtime_register_module(
-        name: *const c_char,
+        name: Name,
         module: *mut Module,
         error: *mut c_char,
         error_size: u32,
@@ -176,7 +207,7 @@ unsafe extern "C" {
     pub(crate) fn wasm_runtime_get_module_inst(env: *mut ExecEnv) -> *mut Instance;
     pub(crate) fn wasm_runtime_lookup_function(
         instance: *mut Instance,
-        name: *const c_char,
+        name: Name,
     ) -> *mut Function;
     pub(crate) fn wasm_func_get_param_count(
         function: *mut Function,

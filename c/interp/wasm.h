@@ -7,6 +7,7 @@
 #ifndef _WASM_H_
 #define _WASM_H_
 
+#include "include/wasm_name.h"
 #include "util/bh_platform.h"
 #include "util/bh_hashmap.h"
 #include "util/bh_assert.h"
@@ -654,8 +655,8 @@ typedef struct WASMMemory WASMMemoryType;
 #endif
 
 typedef struct WASMTableImport {
-    char *module_name;
-    char *field_name;
+    WASMName module_name;
+    WASMName field_name;
     WASMTableType table_type;
 #if WASM_ENABLE_MULTI_MODULE != 0
     WASMModule *import_module;
@@ -663,8 +664,8 @@ typedef struct WASMTableImport {
 } WASMTableImport;
 
 typedef struct WASMMemoryImport {
-    char *module_name;
-    char *field_name;
+    WASMName module_name;
+    WASMName field_name;
     WASMMemoryType mem_type;
 #if WASM_ENABLE_MULTI_MODULE != 0
     WASMModule *import_module;
@@ -673,8 +674,8 @@ typedef struct WASMMemoryImport {
 } WASMMemoryImport;
 
 typedef struct WASMFunctionImport {
-    char *module_name;
-    char *field_name;
+    WASMName module_name;
+    WASMName field_name;
     /* function type */
     WASMFuncType *func_type;
     /* native function pointer after linked */
@@ -711,8 +712,8 @@ typedef struct WASMFunctionImport {
 
 #if WASM_ENABLE_TAGS != 0
 typedef struct WASMTagImport {
-    char *module_name;
-    char *field_name;
+    WASMName module_name;
+    WASMName field_name;
     uint8 attribute; /* the type of the tag (numerical) */
     uint32 type;     /* the type of the catch function (numerical)*/
     WASMFuncType *tag_type;
@@ -732,8 +733,8 @@ typedef struct WASMGlobalType {
 } WASMGlobalType;
 
 typedef struct WASMGlobalImport {
-    char *module_name;
-    char *field_name;
+    WASMName module_name;
+    WASMName field_name;
     WASMGlobalType type;
     bool is_linked;
     /* global data after linked */
@@ -759,8 +760,8 @@ typedef struct WASMImport {
 #endif
         WASMGlobalImport global;
         struct {
-            char *module_name;
-            char *field_name;
+            WASMName module_name;
+            WASMName field_name;
         } names;
     } u;
 } WASMImport;
@@ -844,7 +845,7 @@ typedef struct WASMBlockEnd {
 
 struct WASMFunction {
 #if WASM_ENABLE_CUSTOM_NAME_SECTION != 0
-    char *field_name;
+    WASMName field_name;
 #endif
     /* the type of function */
     WASMFuncType *func_type;
@@ -971,7 +972,7 @@ struct WASMGlobal {
 };
 
 typedef struct WASMExport {
-    char *name;
+    WASMName name;
     uint8 kind;
     uint32 index;
 } WASMExport;
@@ -1030,7 +1031,7 @@ typedef struct WASIArguments {
 
 typedef struct StringNode {
     struct StringNode *next;
-    char *str;
+    WASMName str;
 } StringNode, *StringList;
 
 typedef struct BrTableCache {
@@ -1044,10 +1045,7 @@ typedef struct BrTableCache {
 #if WASM_ENABLE_LOAD_CUSTOM_SECTION != 0
 typedef struct WASMCustomSection {
     struct WASMCustomSection *next;
-    /* Start address of the section name */
-    char *name_addr;
-    /* Length of the section name decoded from leb */
-    uint32 name_len;
+    WASMName name;
     /* Start address of the content (name len and name skipped) */
     uint8 *content_addr;
     uint32 content_len;
@@ -1231,7 +1229,7 @@ struct WASMModule {
 #endif
 
     /* user defined name */
-    char *name;
+    WASMName name;
 
     /* Whether the underlying wasm binary buffer can be freed */
     bool is_binary_freeable;

@@ -164,13 +164,13 @@ check_symbol_signature(const WASMFuncType *type, const char *signature)
 static int
 native_symbol_cmp(const void *native_symbol1, const void *native_symbol2)
 {
-    return strcmp(((const NativeSymbol *)native_symbol1)->symbol,
-                  ((const NativeSymbol *)native_symbol2)->symbol);
+    return wasm_name_cmp(((const NativeSymbol *)native_symbol1)->symbol,
+                         ((const NativeSymbol *)native_symbol2)->symbol);
 }
 
 static void *
 lookup_symbol(NativeSymbol *native_symbols, uint32 n_native_symbols,
-              const char *symbol, const char **p_signature, void **p_attachment)
+              WASMName symbol, const char **p_signature, void **p_attachment)
 {
     NativeSymbol *native_symbol, key = { 0 };
 
@@ -191,7 +191,7 @@ lookup_symbol(NativeSymbol *native_symbols, uint32 n_native_symbols,
  * p_call_conv_raw to be NULL
  */
 void *
-wasm_native_resolve_symbol(const char *module_name, const char *field_name,
+wasm_native_resolve_symbol(WASMName module_name, WASMName field_name,
                            const WASMFuncType *func_type,
                            const char **p_signature, void **p_attachment,
                            bool *p_call_conv_raw)
@@ -203,14 +203,16 @@ wasm_native_resolve_symbol(const char *module_name, const char *field_name,
     node = g_native_symbols_list;
     while (node) {
         node_next = node->next;
-        if (!strcmp(node->module_name, module_name)) {
+        if (wasm_name_equal(node->module_name, module_name)) {
             if ((func_ptr =
                      lookup_symbol(node->native_symbols, node->n_native_symbols,
                                    field_name, &signature, &attachment))
-                || (field_name[0] == '_'
+                || (field_name.size && field_name.bytes[0] == '_'
                     && (func_ptr = lookup_symbol(
                             node->native_symbols, node->n_native_symbols,
-                            field_name + 1, &signature, &attachment))))
+                            (WASMName){ field_name.bytes + 1,
+                                        field_name.size - 1 },
+                            &signature, &attachment))))
                 break;
         }
         node = node_next;
@@ -225,8 +227,9 @@ wasm_native_resolve_symbol(const char *module_name, const char *field_name,
             if (!func_type || !check_symbol_signature(func_type, signature)) {
                 /* Output warning except running aot compiler */
                 LOG_WARNING("failed to check signature '%s' and resolve "
-                            "pointer params for import function (%s, %s)\n",
-                            signature, module_name, field_name);
+                            "pointer params for import function (%.*s, %.*s)\n",
+                            signature, WASM_NAME_ARGS(module_name),
+                            WASM_NAME_ARGS(field_name));
                 return NULL;
             }
             else
@@ -246,7 +249,7 @@ wasm_native_resolve_symbol(const char *module_name, const char *field_name,
 }
 
 static bool
-register_natives(const char *module_name, NativeSymbol *native_symbols,
+register_natives(WASMName module_name, NativeSymbol *native_symbols,
                  uint32 n_native_symbols, bool call_conv_raw)
 {
     NativeSymbolsNode *node;
@@ -273,8 +276,7 @@ register_natives(const char *module_name, NativeSymbol *native_symbols,
 }
 
 bool
-wasm_native_register_natives(const char *module_name,
-                             NativeSymbol *native_symbols,
+wasm_native_register_natives(WASMName module_name, NativeSymbol *native_symbols,
                              uint32 n_native_symbols)
 {
     return register_natives(module_name, native_symbols, n_native_symbols,
@@ -282,7 +284,7 @@ wasm_native_register_natives(const char *module_name,
 }
 
 bool
-wasm_native_register_natives_raw(const char *module_name,
+wasm_native_register_natives_raw(WASMName module_name,
                                  NativeSymbol *native_symbols,
                                  uint32 n_native_symbols)
 {
@@ -291,7 +293,7 @@ wasm_native_register_natives_raw(const char *module_name,
 }
 
 bool
-wasm_native_unregister_natives(const char *module_name,
+wasm_native_unregister_natives(WASMName module_name,
                                NativeSymbol *native_symbols)
 {
     NativeSymbolsNode **prevp;
@@ -300,7 +302,7 @@ wasm_native_unregister_natives(const char *module_name,
     prevp = &g_native_symbols_list;
     while ((node = *prevp) != NULL) {
         if (node->native_symbols == native_symbols
-            && !strcmp(node->module_name, module_name)) {
+            && wasm_name_equal(node->module_name, module_name)) {
             *prevp = node->next;
             wasm_runtime_free(node);
             return true;
@@ -463,13 +465,14 @@ wasm_native_init()
 
 #if WASM_ENABLE_LIBC_BUILTIN != 0
     n_native_symbols = get_libc_builtin_export_apis(&native_symbols);
-    if (!wasm_native_register_natives("env", native_symbols, n_native_symbols))
+    if (!wasm_native_register_natives(wasm_name_of("env"), native_symbols,
+                                      n_native_symbols))
         goto fail;
 #endif /* WASM_ENABLE_LIBC_BUILTIN */
 
 #if WASM_ENABLE_SPEC_TEST
     n_native_symbols = get_spectest_export_apis(&native_symbols);
-    if (!wasm_native_register_natives("spectest", native_symbols,
+    if (!wasm_native_register_natives(wasm_name_of("spectest"), native_symbols,
                                       n_native_symbols))
         goto fail;
 #endif /* WASM_ENABLE_SPEC_TEST */
@@ -480,11 +483,11 @@ wasm_native_init()
         goto fail;
     }
     n_native_symbols = get_libc_wasi_export_apis(&native_symbols);
-    if (!wasm_native_register_natives("wasi_unstable", native_symbols,
-                                      n_native_symbols))
+    if (!wasm_native_register_natives(wasm_name_of("wasi_unstable"),
+                                      native_symbols, n_native_symbols))
         goto fail;
-    if (!wasm_native_register_natives("wasi_snapshot_preview1", native_symbols,
-                                      n_native_symbols))
+    if (!wasm_native_register_natives(wasm_name_of("wasi_snapshot_preview1"),
+                                      native_symbols, n_native_symbols))
         goto fail;
 #endif
 
@@ -494,7 +497,7 @@ wasm_native_init()
 
     n_native_symbols = get_lib_pthread_export_apis(&native_symbols);
     if (n_native_symbols > 0
-        && !wasm_native_register_natives("env", native_symbols,
+        && !wasm_native_register_natives(wasm_name_of("env"), native_symbols,
                                          n_native_symbols))
         goto fail;
 #endif
@@ -505,7 +508,7 @@ wasm_native_init()
 
     n_native_symbols = get_lib_wasi_threads_export_apis(&native_symbols);
     if (n_native_symbols > 0
-        && !wasm_native_register_natives("wasi", native_symbols,
+        && !wasm_native_register_natives(wasm_name_of("wasi"), native_symbols,
                                          n_native_symbols))
         goto fail;
 #endif

@@ -1483,6 +1483,19 @@ wasm_importtype_type(const wasm_importtype_t *import_type)
     return import_type->extern_type;
 }
 
+/* The name of a module with a 0 after it, which the size counts */
+static void
+new_name_nt(own wasm_name_t *out, WASMName name)
+{
+    wasm_byte_vec_new_uninitialized(out, (size_t)name.size + 1);
+    if (!out->data)
+        return;
+    if (name.size)
+        memcpy(out->data, name.bytes, name.size);
+    out->data[name.size] = '\0';
+    out->num_elems = (size_t)name.size + 1;
+}
+
 bool
 wasm_importtype_is_linked(const wasm_importtype_t *import_type)
 {
@@ -1494,11 +1507,13 @@ wasm_importtype_is_linked(const wasm_importtype_t *import_type)
 
     switch (wasm_externtype_kind(wasm_importtype_type(import_type))) {
         case WASM_EXTERN_FUNC:
-            return wasm_runtime_is_import_func_linked(module_name->data,
-                                                      field_name->data);
+            return wasm_runtime_is_import_func_linked(
+                wasm_name_of(module_name->data),
+                wasm_name_of(field_name->data));
         case WASM_EXTERN_GLOBAL:
-            return wasm_runtime_is_import_global_linked(module_name->data,
-                                                        field_name->data);
+            return wasm_runtime_is_import_global_linked(
+                wasm_name_of(module_name->data),
+                wasm_name_of(field_name->data));
         case WASM_EXTERN_MEMORY:
         case WASM_EXTERN_TABLE:
         default:
@@ -2493,7 +2508,7 @@ wasm_module_imports(const wasm_module_t *module, own wasm_importtype_vec_t *out)
     }
 
     for (i = 0; i != import_count; ++i) {
-        char *module_name_rt = NULL, *field_name_rt = NULL;
+        WASMName module_name_rt = { 0 }, field_name_rt = { 0 };
 
         memset(&module_name, 0, sizeof(wasm_val_vec_t));
         memset(&name, 0, sizeof(wasm_val_vec_t));
@@ -2512,7 +2527,7 @@ wasm_module_imports(const wasm_module_t *module, own wasm_importtype_vec_t *out)
                 type_rt = import->u.function.func_type;
             }
 
-            if (!module_name_rt || !field_name_rt || !type_rt) {
+            if (!module_name_rt.bytes || !field_name_rt.bytes || !type_rt) {
                 continue;
             }
 
@@ -2536,7 +2551,7 @@ wasm_module_imports(const wasm_module_t *module, own wasm_importtype_vec_t *out)
                 mutability_rt = import->u.global.type.is_mutable;
             }
 
-            if (!module_name_rt || !field_name_rt) {
+            if (!module_name_rt.bytes || !field_name_rt.bytes) {
                 continue;
             }
 
@@ -2562,7 +2577,7 @@ wasm_module_imports(const wasm_module_t *module, own wasm_importtype_vec_t *out)
                 max_page = import->u.memory.mem_type.max_page_count;
             }
 
-            if (!module_name_rt || !field_name_rt) {
+            if (!module_name_rt.bytes || !field_name_rt.bytes) {
                 continue;
             }
 
@@ -2589,7 +2604,7 @@ wasm_module_imports(const wasm_module_t *module, own wasm_importtype_vec_t *out)
                 max_size = import->u.table.table_type.max_size;
             }
 
-            if (!module_name_rt || !field_name_rt) {
+            if (!module_name_rt.bytes || !field_name_rt.bytes) {
                 continue;
             }
 
@@ -2603,13 +2618,13 @@ wasm_module_imports(const wasm_module_t *module, own wasm_importtype_vec_t *out)
 
         bh_assert(extern_type);
 
-        wasm_name_new_from_string_nt(&module_name, module_name_rt);
-        if (strlen(module_name_rt) && !module_name.data) {
+        new_name_nt(&module_name, module_name_rt);
+        if (!module_name.data) {
             goto failed;
         }
 
-        wasm_name_new_from_string_nt(&name, field_name_rt);
-        if (strlen(field_name_rt) && !name.data) {
+        new_name_nt(&name, field_name_rt);
+        if (!name.data) {
             goto failed;
         }
 
@@ -2685,8 +2700,8 @@ wasm_module_exports(const wasm_module_t *module, wasm_exporttype_vec_t *out)
         }
 
         /* byte* -> wasm_byte_vec_t */
-        wasm_name_new_from_string_nt(&name, export->name);
-        if (strlen(export->name) && !name.data) {
+        new_name_nt(&name, export->name);
+        if (!name.data) {
             goto failed;
         }
 
@@ -2893,8 +2908,9 @@ wasm_module_set_name(wasm_module_t *module, const char *name)
         return false;
 
     module_ex = module_to_module_ext(module);
-    bool ret = wasm_runtime_set_module_name(module_ex->module_comm_rt, name,
-                                            error_buf, sizeof(error_buf) - 1);
+    bool ret = wasm_runtime_set_module_name(module_ex->module_comm_rt,
+                                            wasm_name_of(name), error_buf,
+                                            sizeof(error_buf) - 1);
     if (!ret)
         LOG_WARNING("set module name failed: %s", error_buf);
     return ret;
@@ -2908,7 +2924,7 @@ wasm_module_get_name(wasm_module_t *module)
         return "";
 
     module_ex = module_to_module_ext(module);
-    return wasm_runtime_get_module_name(module_ex->module_comm_rt);
+    return wasm_runtime_get_module_name(module_ex->module_comm_rt).bytes;
 }
 
 bool
@@ -4963,7 +4979,8 @@ wasm_instance_get_wasm_func_exec_time(const wasm_instance_t *instance,
                                       const char *name)
 {
 #if WASM_ENABLE_PERF_PROFILING != 0
-    return wasm_runtime_get_wasm_func_exec_time(instance->inst_comm_rt, name);
+    return wasm_runtime_get_wasm_func_exec_time(instance->inst_comm_rt,
+                                                wasm_name_of(name));
 #else
     return -1.0;
 #endif

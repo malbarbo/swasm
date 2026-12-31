@@ -100,8 +100,8 @@ app_instance_main(wasm_module_inst_t module_inst)
 static const void *
 app_instance_func(wasm_module_inst_t module_inst, const char *func_name)
 {
-    wasm_application_execute_func(module_inst, func_name, app_argc - 1,
-                                  app_argv + 1);
+    wasm_application_execute_func(module_inst, wasm_name_of(func_name),
+                                  app_argc - 1, app_argv + 1);
     /* The result of wasm function or exception info was output inside
        wasm_application_execute_func(), here we don't output them again. */
     return wasm_runtime_get_exception(module_inst);
@@ -200,8 +200,8 @@ app_instance_repl(wasm_module_inst_t module_inst)
            written as a backslash because the line is split on spaces */
         if (!strncmp(cmd, GET_GLOBAL_CMD, strlen(GET_GLOBAL_CMD))) {
             const char *exception;
-            wasm_application_get_global(module_inst,
-                                        cmd + strlen(GET_GLOBAL_CMD));
+            wasm_application_get_global(
+                module_inst, wasm_name_of(cmd + strlen(GET_GLOBAL_CMD)));
             if ((exception = wasm_runtime_get_exception(module_inst)))
                 printf("%s\n", exception);
             continue;
@@ -213,7 +213,8 @@ app_instance_repl(wasm_module_inst_t module_inst)
         }
         if (app_argc != 0) {
             const char *exception;
-            wasm_application_execute_func(module_inst, app_argv[0],
+            wasm_application_execute_func(module_inst,
+                                          wasm_name_of(app_argv[0]),
                                           app_argc - 1, app_argv + 1);
             if ((exception = wasm_runtime_get_exception(module_inst)))
                 printf("%s\n", exception);
@@ -284,8 +285,9 @@ load_native_lib(const char *name)
 
     /* register native symbols */
     if (!(lib->n_native_symbols > 0 && lib->module_name && lib->native_symbols
-          && wasm_runtime_register_natives(
-              lib->module_name, lib->native_symbols, lib->n_native_symbols))) {
+          && wasm_runtime_register_natives(wasm_name_of(lib->module_name),
+                                           lib->native_symbols,
+                                           lib->n_native_symbols))) {
         LOG_WARNING("warning: failed to register native lib %s", name);
         if (lib->deinit_native_lib) {
             lib->deinit_native_lib();
@@ -331,7 +333,7 @@ unregister_and_unload_native_libs(uint32 native_lib_count,
         struct native_lib *lib = native_lib_loaded_list[i];
 
         /* unregister native symbols */
-        if (!wasm_runtime_unregister_natives(lib->module_name,
+        if (!wasm_runtime_unregister_natives(wasm_name_of(lib->module_name),
                                              lib->native_symbols)) {
             LOG_WARNING("warning: failed to unregister native lib %p",
                         lib->handle);
@@ -404,22 +406,22 @@ handle_module_path(const char *module_path)
 static char *module_search_path = ".";
 
 static bool
-module_reader_callback(package_type_t module_type, const char *module_name,
+module_reader_callback(package_type_t module_type, WASMName module_name,
                        uint8 **p_buffer, uint32 *p_size)
 {
     char *file_format = NULL;
     if (module_type == Wasm_Module_Bytecode)
         file_format = ".wasm";
     bh_assert(file_format);
-    const char *format = "%s/%s%s";
-    int sz = strlen(module_search_path) + strlen("/") + strlen(module_name)
+    const char *format = "%s/%.*s%s";
+    int sz = strlen(module_search_path) + strlen("/") + module_name.size
              + strlen(file_format) + 1;
     char *wasm_file_name = wasm_runtime_malloc(sz);
     if (!wasm_file_name) {
         return false;
     }
-    snprintf(wasm_file_name, sz, format, module_search_path, module_name,
-             file_format);
+    snprintf(wasm_file_name, sz, format, module_search_path,
+             WASM_NAME_ARGS(module_name), file_format);
     *p_buffer = (uint8_t *)bh_read_file_to_buffer(wasm_file_name, p_size);
 
     wasm_runtime_free(wasm_file_name);

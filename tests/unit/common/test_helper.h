@@ -207,7 +207,8 @@ class DummyExecEnv
     {
         wasm_function_inst_t func;
 
-        if (!(func = wasm_runtime_lookup_function(inst_->get(), func_name))) {
+        if (!(func = wasm_runtime_lookup_function(inst_->get(),
+                                                  wasm_name_of(func_name)))) {
             return false;
         }
 

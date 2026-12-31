@@ -56,7 +56,8 @@ class BlockParamsTest : public testing::Test
         if (!exec_env)
             result = error_buf;
         else if (wasm_runtime_call_wasm(
-                     exec_env, wasm_runtime_lookup_function(inst, "run"), 1,
+                     exec_env,
+                     wasm_runtime_lookup_function(inst, wasm_name_of("run")), 1,
                      &param))
             result = std::to_string(param);
         else

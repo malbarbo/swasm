@@ -153,7 +153,8 @@ class LazyTranslationTest : public testing::Test
               uint64 *result)
     {
         wasm_module_inst_t inst = wasm_runtime_get_module_inst(exec_env);
-        wasm_function_inst_t func = wasm_runtime_lookup_function(inst, name);
+        wasm_function_inst_t func =
+            wasm_runtime_lookup_function(inst, wasm_name_of(name));
         uint32 argv[2] = { arg, 0 };
 
         EXPECT_NE(func, nullptr) << name;
@@ -331,7 +332,8 @@ TEST_F(LazyTranslationTest, a_failed_translation_traps_and_is_retried)
     ASSERT_NE(inst, nullptr) << error_buf;
     wasm_exec_env_t exec_env = wasm_runtime_create_exec_env(inst, 8192);
     ASSERT_NE(exec_env, nullptr);
-    wasm_function_inst_t add = wasm_runtime_lookup_function(inst, "add");
+    wasm_function_inst_t add =
+        wasm_runtime_lookup_function(inst, wasm_name_of("add"));
     ASSERT_NE(add, nullptr);
 
     int64 blocks = live_blocks;
@@ -376,7 +378,8 @@ TEST_F(LazyTranslationTest, a_failed_translation_in_a_tail_call)
     EXPECT_NE(function(module, 1)->code_compiled, nullptr);
     EXPECT_EQ(function(module, 2)->code_compiled, nullptr);
 
-    wasm_function_inst_t f = wasm_runtime_lookup_function(inst, "f");
+    wasm_function_inst_t f =
+        wasm_runtime_lookup_function(inst, wasm_name_of("f"));
     uint32 argv[2] = { 1, 0 };
     /* the translation of h, not the dump of the call stack */
     fail_next = 1;
@@ -446,7 +449,8 @@ TEST_F(LazyTranslationTest, a_failed_translation_leaves_no_old_frames)
     ASSERT_NE(inst, nullptr) << error_buf;
     wasm_exec_env_t exec_env = wasm_runtime_create_exec_env(inst, 8192);
     ASSERT_NE(exec_env, nullptr);
-    wasm_function_inst_t f = wasm_runtime_lookup_function(inst, "f");
+    wasm_function_inst_t f =
+        wasm_runtime_lookup_function(inst, wasm_name_of("f"));
     ASSERT_NE(f, nullptr);
 
     /* the host's call fails to translate f, after a trap with frames */
@@ -817,7 +821,8 @@ TEST_F(LazyTranslationTest, a_function_that_fits_only_unaligned)
         uint32 argv[1] = { 0 };
 
         EXPECT_TRUE(wasm_runtime_call_wasm(
-            exec_env, wasm_runtime_lookup_function(inst, "run"), 1, argv))
+            exec_env, wasm_runtime_lookup_function(inst, wasm_name_of("run")),
+            1, argv))
             << wasm_runtime_get_exception(inst);
         EXPECT_EQ(argv[0], count);
         wasm_runtime_destroy_exec_env(exec_env);
@@ -967,7 +972,8 @@ run_chain(void *arg)
     if (!thread_env)
         return NULL;
     wasm_exec_env_t exec_env = wasm_runtime_create_exec_env(t->inst, 8192);
-    wasm_function_inst_t run = wasm_runtime_lookup_function(t->inst, "run");
+    wasm_function_inst_t run =
+        wasm_runtime_lookup_function(t->inst, wasm_name_of("run"));
     pthread_barrier_wait(t->barrier);
     if (exec_env && run && wasm_runtime_call_wasm(exec_env, run, 1, argv)) {
         memcpy(&t->result, argv, sizeof(uint64));

@@ -1244,8 +1244,9 @@ wasm_interp_call_func_native(WASMModuleInstance *module_inst,
 
     if (!native_func_pointer) {
         snprintf(buf, sizeof(buf),
-                 "failed to call unlinked import function (%s, %s)",
-                 func_import->module_name, func_import->field_name);
+                 "failed to call unlinked import function (%.*s, %.*s)",
+                 WASM_NAME_ARGS(func_import->module_name),
+                 WASM_NAME_ARGS(func_import->field_name));
         wasm_set_exception(module_inst, buf);
         return;
     }
@@ -1403,8 +1404,9 @@ wasm_interp_call_func_import(WASMModuleInstance *module_inst,
         char buf[128];
 
         snprintf(buf, sizeof(buf),
-                 "failed to call unlinked import function (%s, %s)",
-                 func_import->module_name, func_import->field_name);
+                 "failed to call unlinked import function (%.*s, %.*s)",
+                 WASM_NAME_ARGS(func_import->module_name),
+                 WASM_NAME_ARGS(func_import->field_name));
         wasm_set_exception(module_inst, buf);
         return;
     }

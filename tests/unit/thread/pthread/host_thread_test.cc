@@ -19,7 +19,8 @@ read_flag(wasm_exec_env_t exec_env, void *arg)
 {
     Seen *seen = (Seen *)arg;
     wasm_module_inst_t inst = wasm_runtime_get_module_inst(exec_env);
-    wasm_function_inst_t flag = wasm_runtime_lookup_function(inst, "flag");
+    wasm_function_inst_t flag =
+        wasm_runtime_lookup_function(inst, wasm_name_of("flag"));
 
     if (!wasm_runtime_init_thread_env())
         return NULL;

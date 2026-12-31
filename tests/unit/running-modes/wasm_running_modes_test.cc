@@ -108,7 +108,7 @@ class wasm_running_modes_test_suite : public testing::TestWithParam<RunningMode>
         }
 
         wasm_function_inst_t echo2xback_func =
-            wasm_runtime_lookup_function(module_inst, "echo");
+            wasm_runtime_lookup_function(module_inst, wasm_name_of("echo"));
         ASSERT_TRUE(echo2xback_func != NULL);
 
         wasm_argv[0] = 5;
@@ -138,7 +138,8 @@ class wasm_running_modes_test_suite : public testing::TestWithParam<RunningMode>
 
         ASSERT_EQ(default_running_mode,
                   wasm_runtime_get_running_mode(module_inst));
-        echo2xback_func = wasm_runtime_lookup_function(module_inst, "echo");
+        echo2xback_func =
+            wasm_runtime_lookup_function(module_inst, wasm_name_of("echo"));
         ASSERT_TRUE(echo2xback_func != NULL);
         wasm_argv[0] = 5;
         ret = wasm_runtime_call_wasm(exec_env, echo2xback_func, 1, wasm_argv);
@@ -156,7 +157,8 @@ class wasm_running_modes_test_suite : public testing::TestWithParam<RunningMode>
         ret = wasm_runtime_set_running_mode(module_inst, running_mode);
         ASSERT_TRUE(ret);
         ASSERT_EQ(running_mode, wasm_runtime_get_running_mode(module_inst));
-        main = wasm_runtime_lookup_function(module_inst, "__main_argc_argv");
+        main = wasm_runtime_lookup_function(module_inst,
+                                            wasm_name_of("__main_argc_argv"));
         ASSERT_TRUE(main != NULL);
         ret = wasm_runtime_call_wasm(exec_env, main, 2, wasm_argv);
         ASSERT_TRUE(ret);

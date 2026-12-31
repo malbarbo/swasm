@@ -57,7 +57,7 @@
 typedef struct LoadingModule {
     bh_list_link l;
     /* point to a string pool */
-    const char *module_name;
+    WASMName module_name;
 } LoadingModule;
 
 static bh_list loading_module_list_head;
@@ -723,24 +723,39 @@ wasm_runtime_find_module_registered_by_reference(WASMModuleCommon *module)
     return reg_module;
 }
 
-/* It copies module_name, which can be NULL */
+static bool
+copy_name(WASMName from, WASMName *to)
+{
+    char *bytes = wasm_runtime_malloc(from.size ? from.size : 1);
+
+    if (!bytes)
+        return false;
+    if (from.size)
+        memcpy(bytes, from.bytes, from.size);
+    to->bytes = bytes;
+    to->size = from.size;
+    return true;
+}
+
+/* It copies module_name, which can be no name */
 bool
-wasm_runtime_register_module_internal(const char *module_name,
+wasm_runtime_register_module_internal(WASMName module_name,
                                       WASMModuleCommon *module,
                                       uint8 *orig_file_buf,
                                       uint32 orig_file_buf_size,
                                       char *error_buf, uint32 error_buf_size)
 {
     WASMRegisteredModule *node = NULL;
-    char *name = NULL;
+    WASMName name = { 0 };
 
     node = wasm_runtime_find_module_registered_by_reference(module);
-    if (node) {                  /* module has been registered */
-        if (node->module_name) { /* module has name */
-            if (!module_name || strcmp(node->module_name, module_name)) {
+    if (node) {                        /* module has been registered */
+        if (node->module_name.bytes) { /* module has name */
+            if (!module_name.bytes
+                || !wasm_name_equal(node->module_name, module_name)) {
                 /* module has different name */
-                LOG_DEBUG("module(%p) has been registered with name %s", module,
-                          node->module_name);
+                LOG_DEBUG("module(%p) has been registered with name %.*s",
+                          module, WASM_NAME_ARGS(node->module_name));
                 set_error_buf(error_buf, error_buf_size,
                               "Register module failed: "
                               "failed to rename the module");
@@ -749,12 +764,12 @@ wasm_runtime_register_module_internal(const char *module_name,
             else {
                 /* module has the same name */
                 LOG_DEBUG(
-                    "module(%p) has been registered with the same name %s",
-                    module, node->module_name);
+                    "module(%p) has been registered with the same name %.*s",
+                    module, WASM_NAME_ARGS(node->module_name));
                 return true;
             }
         }
-        else if (module_name && !(name = bh_strdup(module_name))) {
+        else if (module_name.bytes && !copy_name(module_name, &name)) {
             goto no_memory;
         }
         else {
@@ -764,7 +779,7 @@ wasm_runtime_register_module_internal(const char *module_name,
         }
     }
 
-    if (module_name && !(name = bh_strdup(module_name)))
+    if (module_name.bytes && !copy_name(module_name, &name))
         goto no_memory;
 
     /* module hasn't been registered */
@@ -788,15 +803,15 @@ wasm_runtime_register_module_internal(const char *module_name,
     return true;
 
 no_memory:
-    if (name)
-        wasm_runtime_free(name);
+    if (name.bytes)
+        wasm_runtime_free((void *)name.bytes);
     set_error_buf(error_buf, error_buf_size,
                   "Register module failed: allocate memory failed");
     return false;
 }
 
 bool
-wasm_runtime_register_module(const char *module_name, WASMModuleCommon *module,
+wasm_runtime_register_module(WASMName module_name, WASMModuleCommon *module,
                              char *error_buf, uint32 error_buf_size)
 {
     if (!error_buf || !error_buf_size) {
@@ -804,7 +819,7 @@ wasm_runtime_register_module(const char *module_name, WASMModuleCommon *module,
         return false;
     }
 
-    if (!module_name || !module) {
+    if (!module_name.bytes || !module) {
         LOG_DEBUG("module_name and module are required");
         set_error_buf(error_buf, error_buf_size,
                       "Register module failed: "
@@ -813,7 +828,8 @@ wasm_runtime_register_module(const char *module_name, WASMModuleCommon *module,
     }
 
     if (wasm_runtime_is_built_in_module(module_name)) {
-        LOG_DEBUG("%s is a built-in module name", module_name);
+        LOG_DEBUG("%.*s is a built-in module name",
+                  WASM_NAME_ARGS(module_name));
         set_error_buf(error_buf, error_buf_size,
                       "Register module failed: "
                       "can not register as a built-in module");
@@ -844,8 +860,8 @@ remove_registered_module(const WASMModuleCommon *module)
 static void
 free_registered_module_entry(WASMRegisteredModule *reg_module)
 {
-    if (reg_module->module_name)
-        wasm_runtime_free((void *)reg_module->module_name);
+    if (reg_module->module_name.bytes)
+        wasm_runtime_free((void *)reg_module->module_name.bytes);
     wasm_runtime_free(reg_module);
 }
 
@@ -860,7 +876,7 @@ wasm_runtime_unregister_module(const WASMModuleCommon *module)
 }
 
 WASMModuleCommon *
-wasm_runtime_find_module_registered(const char *module_name)
+wasm_runtime_find_module_registered(WASMName module_name)
 {
     WASMRegisteredModule *module = NULL, *module_next;
 
@@ -868,7 +884,8 @@ wasm_runtime_find_module_registered(const char *module_name)
     module = bh_list_first_elem(registered_module_list);
     while (module) {
         module_next = bh_list_elem_next(module);
-        if (module->module_name && !strcmp(module_name, module->module_name)) {
+        if (module->module_name.bytes
+            && wasm_name_equal(module_name, module->module_name)) {
             break;
         }
         module = module_next;
@@ -941,10 +958,10 @@ wasm_runtime_destroy_registered_module_list()
 }
 
 bool
-wasm_runtime_add_loading_module(const char *module_name, char *error_buf,
+wasm_runtime_add_loading_module(WASMName module_name, char *error_buf,
                                 uint32 error_buf_size)
 {
-    LOG_DEBUG("add %s into a loading list", module_name);
+    LOG_DEBUG("add %.*s into a loading list", WASM_NAME_ARGS(module_name));
     LoadingModule *loadingModule =
         runtime_malloc(sizeof(LoadingModule), NULL, error_buf, error_buf_size);
 
@@ -964,15 +981,15 @@ wasm_runtime_add_loading_module(const char *module_name, char *error_buf,
 }
 
 void
-wasm_runtime_delete_loading_module(const char *module_name)
+wasm_runtime_delete_loading_module(WASMName module_name)
 {
-    LOG_DEBUG("delete %s from a loading list", module_name);
+    LOG_DEBUG("delete %.*s from a loading list", WASM_NAME_ARGS(module_name));
 
     LoadingModule *module = NULL;
 
     os_mutex_lock(&loading_module_list_lock);
     module = bh_list_first_elem(loading_module_list);
-    while (module && strcmp(module->module_name, module_name)) {
+    while (module && !wasm_name_equal(module->module_name, module_name)) {
         module = bh_list_elem_next(module);
     }
 
@@ -985,15 +1002,15 @@ wasm_runtime_delete_loading_module(const char *module_name)
 }
 
 bool
-wasm_runtime_is_loading_module(const char *module_name)
+wasm_runtime_is_loading_module(WASMName module_name)
 {
-    LOG_DEBUG("find %s in a loading list", module_name);
+    LOG_DEBUG("find %.*s in a loading list", WASM_NAME_ARGS(module_name));
 
     LoadingModule *module = NULL;
 
     os_mutex_lock(&loading_module_list_lock);
     module = bh_list_first_elem(loading_module_list);
-    while (module && strcmp(module_name, module->module_name)) {
+    while (module && !wasm_name_equal(module_name, module->module_name)) {
         module = bh_list_elem_next(module);
     }
     os_mutex_unlock(&loading_module_list_lock);
@@ -1026,17 +1043,18 @@ wasm_runtime_destroy_loading_module_list()
 #endif /* WASM_ENABLE_MULTI_MODULE */
 
 bool
-wasm_runtime_is_built_in_module(const char *module_name)
+wasm_runtime_is_built_in_module(WASMName module_name)
 {
-    return (!strcmp("env", module_name) || !strcmp("wasi_unstable", module_name)
-            || !strcmp("wasi_snapshot_preview1", module_name)
+    return (wasm_name_is(module_name, "env")
+            || wasm_name_is(module_name, "wasi_unstable")
+            || wasm_name_is(module_name, "wasi_snapshot_preview1")
 #if WASM_ENABLE_SPEC_TEST != 0
-            || !strcmp("spectest", module_name)
+            || wasm_name_is(module_name, "spectest")
 #endif
 #if WASM_ENABLE_WASI_TEST != 0
-            || !strcmp("foo", module_name)
+            || wasm_name_is(module_name, "foo")
 #endif
-            || !strcmp("", module_name));
+            || wasm_name_is(module_name, ""));
 }
 
 #if WASM_ENABLE_THREAD_MGR != 0
@@ -1077,7 +1095,8 @@ register_module_with_null_name(WASMModuleCommon *module_common, char *error_buf,
 {
 #if WASM_ENABLE_MULTI_MODULE != 0
     if (module_common) {
-        if (!wasm_runtime_register_module_internal(NULL, module_common, NULL, 0,
+        if (!wasm_runtime_register_module_internal(wasm_name_of(NULL),
+                                                   module_common, NULL, 0,
                                                    error_buf, error_buf_size)) {
             /* wasm_runtime_unload leaves it to the list, where it is not */
             wasm_unload((WASMModule *)module_common);
@@ -1739,7 +1758,7 @@ wasm_runtime_sum_wasm_exec_time(WASMModuleInstanceCommon *inst)
 
 double
 wasm_runtime_get_wasm_func_exec_time(WASMModuleInstanceCommon *inst,
-                                     const char *func_name)
+                                     WASMName func_name)
 {
     if (inst->module_type == Wasm_Module_Bytecode)
         return wasm_get_wasm_func_exec_time((WASMModuleInstance *)inst,
@@ -1764,7 +1783,7 @@ wasm_runtime_set_module_inst(WASMExecEnv *exec_env,
 
 bool
 wasm_runtime_get_export_global_inst(WASMModuleInstanceCommon *const module_inst,
-                                    char const *name,
+                                    WASMName name,
                                     wasm_global_inst_t *global_inst)
 {
     if (module_inst->module_type == Wasm_Module_Bytecode) {
@@ -1775,7 +1794,7 @@ wasm_runtime_get_export_global_inst(WASMModuleInstanceCommon *const module_inst,
         for (i = 0; i < wasm_module->export_count; i++) {
             const WASMExport *wasm_export = &wasm_module->exports[i];
             if ((wasm_export->kind == WASM_IMPORT_EXPORT_KIND_GLOBAL)
-                && !strcmp(wasm_export->name, name)) {
+                && wasm_name_equal(wasm_export->name, name)) {
                 const WASMModuleInstanceExtra *e =
                     (WASMModuleInstanceExtra *)wasm_module_inst->e;
                 const WASMGlobalInstance *global =
@@ -1802,8 +1821,7 @@ wasm_runtime_get_export_global_inst(WASMModuleInstanceCommon *const module_inst,
 
 bool
 wasm_runtime_get_export_table_inst(WASMModuleInstanceCommon *const module_inst,
-                                   char const *name,
-                                   wasm_table_inst_t *table_inst)
+                                   WASMName name, wasm_table_inst_t *table_inst)
 {
     if (module_inst->module_type == Wasm_Module_Bytecode) {
         const WASMModuleInstance *wasm_module_inst =
@@ -1813,7 +1831,7 @@ wasm_runtime_get_export_table_inst(WASMModuleInstanceCommon *const module_inst,
         for (i = 0; i < wasm_module->export_count; i++) {
             const WASMExport *wasm_export = &wasm_module->exports[i];
             if ((wasm_export->kind == WASM_IMPORT_EXPORT_KIND_TABLE)
-                && !strcmp(wasm_export->name, name)) {
+                && wasm_name_equal(wasm_export->name, name)) {
                 const WASMTableInstance *wasm_table_inst =
                     wasm_module_inst->tables[wasm_export->index];
                 table_inst->elem_kind =
@@ -2015,7 +2033,7 @@ wasm_runtime_get_function_type(const WASMFunctionInstanceCommon *function,
 
 WASMFunctionInstanceCommon *
 wasm_runtime_lookup_function(WASMModuleInstanceCommon *const module_inst,
-                             const char *name)
+                             WASMName name)
 {
     if (module_inst->module_type == Wasm_Module_Bytecode)
         return (WASMFunctionInstanceCommon *)wasm_lookup_function(
@@ -3470,7 +3488,8 @@ wasm_runtime_lookup_wasi_start_function(WASMModuleInstanceCommon *module_inst)
 {
     if (module_inst->module_type == Wasm_Module_Bytecode) {
         WASMModuleInstance *wasm_inst = (WASMModuleInstance *)module_inst;
-        WASMFunctionInstance *func = wasm_lookup_function(wasm_inst, "_start");
+        WASMFunctionInstance *func =
+            wasm_lookup_function(wasm_inst, wasm_name_of("_start"));
         if (func) {
             WASMFuncType *func_type =
                 wasm_runtime_get_function_type(func, Wasm_Module_Bytecode);
@@ -3564,7 +3583,7 @@ wasm_exec_env_get_module(WASMExecEnv *exec_env)
 #if WASM_ENABLE_LOAD_CUSTOM_SECTION != 0
 const uint8 *
 wasm_runtime_get_custom_section(WASMModuleCommon *const module_comm,
-                                const char *name, uint32 *len)
+                                WASMName name, uint32 *len)
 {
     if (module_comm->module_type == Wasm_Module_Bytecode)
         return wasm_loader_get_custom_section((WASMModule *)module_comm, name,
@@ -3951,7 +3970,7 @@ wasm_table_type_get_max_size(WASMTableType *const table_type)
 }
 
 bool
-wasm_runtime_register_natives(const char *module_name,
+wasm_runtime_register_natives(WASMName module_name,
                               NativeSymbol *native_symbols,
                               uint32 n_native_symbols)
 {
@@ -3960,7 +3979,7 @@ wasm_runtime_register_natives(const char *module_name,
 }
 
 bool
-wasm_runtime_register_natives_raw(const char *module_name,
+wasm_runtime_register_natives_raw(WASMName module_name,
                                   NativeSymbol *native_symbols,
                                   uint32 n_native_symbols)
 {
@@ -3969,7 +3988,7 @@ wasm_runtime_register_natives_raw(const char *module_name,
 }
 
 bool
-wasm_runtime_unregister_natives(const char *module_name,
+wasm_runtime_unregister_natives(WASMName module_name,
                                 NativeSymbol *native_symbols)
 {
     return wasm_native_unregister_natives(module_name, native_symbols);
@@ -6497,16 +6516,14 @@ wasm_runtime_get_version(uint32_t *major, uint32_t *minor, uint32_t *patch)
 }
 
 bool
-wasm_runtime_is_import_func_linked(const char *module_name,
-                                   const char *func_name)
+wasm_runtime_is_import_func_linked(WASMName module_name, WASMName func_name)
 {
     return wasm_native_resolve_symbol(module_name, func_name, NULL, NULL, NULL,
                                       NULL);
 }
 
 bool
-wasm_runtime_is_import_global_linked(const char *module_name,
-                                     const char *global_name)
+wasm_runtime_is_import_global_linked(WASMName module_name, WASMName global_name)
 {
 #if WASM_ENABLE_LIBC_BUILTIN != 0
     WASMGlobalImport global = { 0 };
@@ -6519,8 +6536,8 @@ wasm_runtime_is_import_global_linked(const char *module_name,
 
 #if WASM_ENABLE_LIBC_WASI != 0 || WASM_ENABLE_MULTI_MODULE != 0
 WASMExport *
-loader_find_export(const WASMModuleCommon *module, const char *module_name,
-                   const char *field_name, uint8 export_kind, char *error_buf,
+loader_find_export(const WASMModuleCommon *module, WASMName module_name,
+                   WASMName field_name, uint8 export_kind, char *error_buf,
                    uint32 error_buf_size)
 {
     WASMExport *exports = NULL, *result = NULL, *export;
@@ -6531,14 +6548,16 @@ loader_find_export(const WASMModuleCommon *module, const char *module_name,
         export_count = wasm_module->export_count;
     }
     for (i = 0, export = exports; i < export_count; ++i, ++export) {
-        if (export->kind == export_kind && !strcmp(field_name, export->name)) {
+        if (export->kind == export_kind
+            && wasm_name_equal(field_name, export->name)) {
             result = export;
             goto exit;
         }
     }
     if (i == export_count) {
-        LOG_DEBUG("can not find an export %d named %s in the module %s",
-                  export_kind, field_name, module_name);
+        LOG_DEBUG("can not find an export %d named %.*s in the module %.*s",
+                  export_kind, WASM_NAME_ARGS(field_name),
+                  WASM_NAME_ARGS(module_name));
         set_error_buf(error_buf, error_buf_size,
                       "unknown import or incompatible import type");
     }
@@ -6550,14 +6569,14 @@ exit:
 #if WASM_ENABLE_MULTI_MODULE != 0
 WASMModuleCommon *
 wasm_runtime_search_sub_module(const WASMModuleCommon *parent_module,
-                               const char *sub_module_name)
+                               WASMName sub_module_name)
 {
     WASMRegisteredModule *node = NULL;
     if (parent_module->module_type == Wasm_Module_Bytecode) {
         node = bh_list_first_elem(
             ((WASMModule *)parent_module)->import_module_list);
     }
-    while (node && strcmp(sub_module_name, node->module_name)) {
+    while (node && !wasm_name_equal(sub_module_name, node->module_name)) {
         node = bh_list_elem_next(node);
     }
     return node ? node->module : NULL;
@@ -6565,7 +6584,7 @@ wasm_runtime_search_sub_module(const WASMModuleCommon *parent_module,
 
 bool
 wasm_runtime_register_sub_module(const WASMModuleCommon *parent_module,
-                                 const char *sub_module_name,
+                                 WASMName sub_module_name,
                                  WASMModuleCommon *sub_module)
 {
     /* register sub_module into its parent sub module list */
@@ -6573,7 +6592,8 @@ wasm_runtime_register_sub_module(const WASMModuleCommon *parent_module,
     bh_list_status ret = BH_LIST_ERROR;
 
     if (wasm_runtime_search_sub_module(parent_module, sub_module_name)) {
-        LOG_DEBUG("%s has been registered in its parent", sub_module_name);
+        LOG_DEBUG("%.*s has been registered in its parent",
+                  WASM_NAME_ARGS(sub_module_name));
         return true;
     }
 
@@ -6595,7 +6615,7 @@ wasm_runtime_register_sub_module(const WASMModuleCommon *parent_module,
 
 WASMModuleCommon *
 wasm_runtime_load_depended_module(const WASMModuleCommon *parent_module,
-                                  const char *sub_module_name, char *error_buf,
+                                  WASMName sub_module_name, char *error_buf,
                                   uint32 error_buf_size)
 {
     WASMModuleCommon *sub_module = NULL;
@@ -6607,50 +6627,55 @@ wasm_runtime_load_depended_module(const WASMModuleCommon *parent_module,
     /* check the registered module list of the parent */
     sub_module = wasm_runtime_search_sub_module(parent_module, sub_module_name);
     if (sub_module) {
-        LOG_DEBUG("%s has been loaded before", sub_module_name);
+        LOG_DEBUG("%.*s has been loaded before",
+                  WASM_NAME_ARGS(sub_module_name));
         return sub_module;
     }
 
     /* check the global registered module list */
     sub_module = wasm_runtime_find_module_registered(sub_module_name);
     if (sub_module) {
-        LOG_DEBUG("%s has been loaded", sub_module_name);
+        LOG_DEBUG("%.*s has been loaded", WASM_NAME_ARGS(sub_module_name));
         goto wasm_runtime_register_sub_module;
     }
-    LOG_VERBOSE("loading %s", sub_module_name);
+    LOG_VERBOSE("loading %.*s", WASM_NAME_ARGS(sub_module_name));
     if (!reader) {
         set_error_buf_v(parent_module, error_buf, error_buf_size,
-                        "no sub module reader to load %s", sub_module_name);
+                        "no sub module reader to load %.*s",
+                        WASM_NAME_ARGS(sub_module_name));
         return NULL;
     }
     /* start to maintain a loading module list */
     ret = wasm_runtime_is_loading_module(sub_module_name);
     if (ret) {
         set_error_buf_v(parent_module, error_buf, error_buf_size,
-                        "found circular dependency on %s", sub_module_name);
+                        "found circular dependency on %.*s",
+                        WASM_NAME_ARGS(sub_module_name));
         return NULL;
     }
     ret = wasm_runtime_add_loading_module(sub_module_name, error_buf,
                                           error_buf_size);
     if (!ret) {
-        LOG_DEBUG("can not add %s into loading module list\n", sub_module_name);
+        LOG_DEBUG("can not add %.*s into loading module list\n",
+                  WASM_NAME_ARGS(sub_module_name));
         return NULL;
     }
 
     ret = reader(parent_module->module_type, sub_module_name, &buffer,
                  &buffer_size);
     if (!ret) {
-        LOG_DEBUG("read the file of %s failed", sub_module_name);
+        LOG_DEBUG("read the file of %.*s failed",
+                  WASM_NAME_ARGS(sub_module_name));
         set_error_buf_v(parent_module, error_buf, error_buf_size,
-                        "unknown import %s", sub_module_name);
+                        "unknown import %.*s", WASM_NAME_ARGS(sub_module_name));
         goto delete_loading_module;
     }
     if (get_package_type(buffer, buffer_size) != parent_module->module_type) {
-        LOG_DEBUG("module %s type error", sub_module_name);
+        LOG_DEBUG("module %.*s type error", WASM_NAME_ARGS(sub_module_name));
         goto destroy_file_buffer;
     }
 
-    args.name = (char *)sub_module_name;
+    args.name = "";
     if (get_package_type(buffer, buffer_size) == Wasm_Module_Bytecode) {
         sub_module = (WASMModuleCommon *)wasm_load(
             buffer, buffer_size, false, &args, error_buf, error_buf_size);
@@ -6658,7 +6683,8 @@ wasm_runtime_load_depended_module(const WASMModuleCommon *parent_module,
     else if (get_package_type(buffer, buffer_size) == Wasm_Module_AoT) {
     }
     if (!sub_module) {
-        LOG_DEBUG("error: can not load the sub_module %s", sub_module_name);
+        LOG_DEBUG("error: can not load the sub_module %.*s",
+                  WASM_NAME_ARGS(sub_module_name));
         /* others will be destroyed in runtime_destroy() */
         goto destroy_file_buffer;
     }
@@ -6672,8 +6698,8 @@ wasm_runtime_load_depended_module(const WASMModuleCommon *parent_module,
         sub_module_name, (WASMModuleCommon *)sub_module, buffer, buffer_size,
         error_buf, error_buf_size);
     if (!ret) {
-        LOG_DEBUG("error: can not register module %s globally\n",
-                  sub_module_name);
+        LOG_DEBUG("error: can not register module %.*s globally\n",
+                  WASM_NAME_ARGS(sub_module_name));
         goto unload_module;
     }
 
@@ -6683,7 +6709,8 @@ wasm_runtime_register_sub_module:
                                            sub_module);
     if (!ret) {
         set_error_buf_v(parent_module, error_buf, error_buf_size,
-                        "failed to register sub module %s", sub_module_name);
+                        "failed to register sub module %.*s",
+                        WASM_NAME_ARGS(sub_module_name));
         /* since it is in the global module list, no need to
          * unload the module. the runtime_destroy() will do it
          */
@@ -6701,8 +6728,8 @@ destroy_file_buffer:
         destroyer(buffer, buffer_size);
     }
     else {
-        LOG_WARNING("need to release the reading buffer of %s manually",
-                    sub_module_name);
+        LOG_WARNING("need to release the reading buffer of %.*s manually",
+                    WASM_NAME_ARGS(sub_module_name));
     }
 
 delete_loading_module:
@@ -6814,8 +6841,8 @@ wasm_runtime_sub_module_instantiate(WASMModuleCommon *module,
         sub_module_inst =
             get_linked_inst(sub_module, args, error_buf, error_buf_size);
         if (!sub_module_inst) {
-            LOG_DEBUG("instantiate %s failed",
-                      sub_module_list_node->module_name);
+            LOG_DEBUG("instantiate %.*s failed",
+                      WASM_NAME_ARGS(sub_module_list_node->module_name));
             wasm_runtime_free(sub_module_inst_list_node);
             return false;
         }
@@ -6937,7 +6964,7 @@ wasm_runtime_get_context(WASMModuleInstanceCommon *inst, void *key)
 #endif /* WASM_ENABLE_MODULE_INST_CONTEXT != 0 */
 
 bool
-wasm_runtime_set_module_name(wasm_module_t module, const char *name,
+wasm_runtime_set_module_name(wasm_module_t module, WASMName name,
                              char *error_buf, uint32_t error_buf_size)
 {
     if (!module)
@@ -6950,16 +6977,16 @@ wasm_runtime_set_module_name(wasm_module_t module, const char *name,
     return false;
 }
 
-const char *
+WASMName
 wasm_runtime_get_module_name(wasm_module_t module)
 {
     if (!module)
-        return "";
+        return wasm_name_of("");
 
     if (module->module_type == Wasm_Module_Bytecode)
         return wasm_get_module_name((WASMModule *)module);
 
-    return "";
+    return wasm_name_of("");
 }
 
 #if defined(__GNUC__) || defined(__clang__)

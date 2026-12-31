@@ -89,7 +89,8 @@ class WasmGCTest : public testing::Test
         uint32_t argv[1] = { 0 };
         bool ret;
 
-        func_inst = wasm_runtime_lookup_function(module_inst, name);
+        func_inst =
+            wasm_runtime_lookup_function(module_inst, wasm_name_of(name));
         if (!func_inst)
             return false;
 
@@ -419,7 +420,7 @@ TEST_F(WasmGCTest, Test_get_table_func_inst_rejects_non_func_ref)
 
     exec_env = wasm_runtime_create_exec_env(module_inst, 8192);
     ASSERT_NE(exec_env, nullptr);
-    func_inst = wasm_runtime_lookup_function(module_inst, "init");
+    func_inst = wasm_runtime_lookup_function(module_inst, wasm_name_of("init"));
     ASSERT_NE(func_inst, nullptr);
     ASSERT_TRUE(wasm_runtime_call_wasm(exec_env, func_inst, 0, NULL));
 
@@ -450,12 +451,13 @@ watch(wasm_exec_env_t exec_env, wasm_obj_t obj)
 
 TEST_F(WasmGCTest, Test_func_finalizers)
 {
-    static NativeSymbol symbols[] = { { "watch", (void *)watch, "(r)", NULL } };
+    static NativeSymbol symbols[] = { { WASM_NAME("watch"), (void *)watch,
+                                        "(r)", NULL } };
     int32_t result = -1;
 
     /* The host sets a finalizer on what each of two ref.func of the same
        function gives: the second may not cancel the first */
-    ASSERT_TRUE(wasm_runtime_register_natives("env", symbols, 1));
+    ASSERT_TRUE(wasm_runtime_register_natives(wasm_name_of("env"), symbols, 1));
     ASSERT_TRUE(load_wasm_file("func_finalizers.wasm"));
     ASSERT_TRUE(instantiate());
     ASSERT_TRUE(call_i32("go", &result));

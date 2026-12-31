@@ -69,7 +69,7 @@ class LibcBuiltinPrintErrTest : public testing::Test
     void *find(const char *name) const
     {
         for (uint32_t i = 0; i < n_native_symbols_; i++) {
-            if (strcmp(native_symbols_[i].symbol, name) == 0) {
+            if (wasm_name_is(native_symbols_[i].symbol, name)) {
                 return native_symbols_[i].func_ptr;
             }
         }

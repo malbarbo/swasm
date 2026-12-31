@@ -1068,8 +1068,7 @@ wasm_enlarge_memory_with_idx(WASMModuleInstance *module, uint32 inc_page_count,
 }
 
 WASMMemoryInstance *
-wasm_runtime_lookup_memory(WASMModuleInstanceCommon *module_inst,
-                           const char *name)
+wasm_runtime_lookup_memory(WASMModuleInstanceCommon *module_inst, WASMName name)
 {
     if (module_inst->module_type == Wasm_Module_Bytecode)
         return wasm_lookup_memory((WASMModuleInstance *)module_inst, name);

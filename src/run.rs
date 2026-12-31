@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::error::{Error, Trap, TrapKind, UNCAUGHT};
-use crate::ffi::{self, CallFrame, ExecEnv};
+use crate::ffi::{self, CallFrame, ExecEnv, Name};
 use crate::frames::{Call, NameSections, frames};
 use crate::host::{Bound, Exit};
 use crate::instance::{Env, exception};
@@ -195,7 +195,7 @@ unsafe fn memory<'a>(env: *mut ExecEnv) -> &'a mut [u8] {
     // are those of its memory.
     unsafe {
         let instance = ffi::wasm_runtime_get_module_inst(env);
-        let memory = ffi::wasm_runtime_lookup_memory(instance, c"memory".as_ptr());
+        let memory = ffi::wasm_runtime_lookup_memory(instance, Name::of(b"memory"));
         if memory.is_null() {
             return &mut [];
         }

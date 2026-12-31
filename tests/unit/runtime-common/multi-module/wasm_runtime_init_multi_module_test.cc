@@ -71,8 +71,9 @@ TEST_F(wasm_runtime_init_test_suite, wasm_runtime_full_init)
     init_args.mem_alloc_option.pool.heap_size = sizeof(global_heap_buf);
     EXPECT_EQ(true, wasm_runtime_full_init(&init_args));
     wasm_runtime_destroy();
-    NativeSymbol symbol = { "nothing", (void *)abort, "()", nullptr };
-    init_args.native_module_name = "env";
+    NativeSymbol symbol = { WASM_NAME("nothing"), (void *)abort, "()",
+                            nullptr };
+    init_args.native_module_name = wasm_name_of("env");
     init_args.native_symbols = &symbol;
     init_args.n_native_symbols = 1;
     EXPECT_EQ(true, wasm_runtime_full_init(&init_args));
@@ -98,9 +99,9 @@ TEST_F(wasm_runtime_init_test_suite, wasm_runtime_full_init)
     EXPECT_NE(nullptr, wasm_file_buf);
     module = wasm_runtime_load(wasm_file_buf, wasm_file_size, nullptr, 0);
     EXPECT_NE(nullptr, module);
-    EXPECT_EQ(true,
-              wasm_runtime_register_module_internal(
-                  "module", module, wasm_file_buf, wasm_file_size, nullptr, 0));
+    EXPECT_EQ(true, wasm_runtime_register_module_internal(
+                        wasm_name_of("module"), module, wasm_file_buf,
+                        wasm_file_size, nullptr, 0));
     wasm_runtime_destroy();
     /* the module used it until now, and the allocator was os_malloc */
     os_free(wasm_file_buf);

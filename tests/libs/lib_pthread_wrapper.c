@@ -1460,7 +1460,7 @@ sem_unlink_wrapper(wasm_exec_env_t exec_env, const char *name)
 
 /* clang-format off */
 #define REG_NATIVE_FUNC(func_name, signature) \
-    { #func_name, func_name##_wrapper, signature, NULL }
+    { WASM_NAME(#func_name), func_name##_wrapper, signature, NULL }
 /* clang-format on */
 
 static NativeSymbol native_symbols_lib_pthread[] = {

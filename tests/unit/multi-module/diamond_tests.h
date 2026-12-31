@@ -59,7 +59,8 @@ class TrapTest : public DiamondTest
     void check_call_after(const char *func, const char *message)
     {
         EXPECT_FALSE(wasm_runtime_call_wasm(
-            exec_env, wasm_runtime_lookup_function(inst, func), 0, NULL));
+            exec_env, wasm_runtime_lookup_function(inst, wasm_name_of(func)), 0,
+            NULL));
         EXPECT_STREQ(wasm_runtime_get_exception(inst), message);
         ASSERT_EQ(wasm_runtime_get_module_inst(exec_env), inst);
         wasm_runtime_clear_exception(inst);
@@ -88,7 +89,8 @@ class StartTest : public DIAMOND_TEST_BASE
         uint8_t *bad_buf;
         uint32_t size;
 
-        ASSERT_TRUE(read_module(Wasm_Module_Bytecode, name, &bad_buf, &size));
+        ASSERT_TRUE(read_module(Wasm_Module_Bytecode, wasm_name_of(name),
+                                &bad_buf, &size));
         wasm_module_t bad =
             wasm_runtime_load(bad_buf, size, error_buf, sizeof(error_buf));
         ASSERT_NE(bad, nullptr) << error_buf;

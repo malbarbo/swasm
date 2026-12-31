@@ -2264,7 +2264,7 @@ wasi_sched_yield(wasm_exec_env_t exec_env)
 
 /* clang-format off */
 #define REG_NATIVE_FUNC(func_name, signature) \
-    { #func_name, wasi_##func_name, signature, NULL }
+    { WASM_NAME(#func_name), wasi_##func_name, signature, NULL }
 /* clang-format on */
 
 static NativeSymbol native_symbols_libc_wasi[] = {

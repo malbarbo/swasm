@@ -78,7 +78,7 @@ class ThreadModuleFixture : public testing::Test
     int32 CallI32(const char *name, std::vector<uint32> args)
     {
         wasm_function_inst_t func =
-            wasm_runtime_lookup_function(module_inst, name);
+            wasm_runtime_lookup_function(module_inst, wasm_name_of(name));
         uint32 argv[4] = { 0 };
 
         EXPECT_NE(func, nullptr) << "export " << name << " not found";

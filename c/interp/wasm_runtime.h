@@ -321,28 +321,28 @@ wasm_is_same_tag(const WASMTagInstance *tag1, const WASMTagInstance *tag2)
 }
 #endif
 typedef struct WASMExportFuncInstance {
-    char *name;
+    WASMName name;
     WASMFunctionInstance *function;
 } WASMExportFuncInstance;
 
 typedef struct WASMExportGlobInstance {
-    char *name;
+    WASMName name;
     WASMGlobalInstance *global;
 } WASMExportGlobInstance;
 
 typedef struct WASMExportTabInstance {
-    char *name;
+    WASMName name;
     WASMTableInstance *table;
 } WASMExportTabInstance;
 
 typedef struct WASMExportMemInstance {
-    char *name;
+    WASMName name;
     WASMMemoryInstance *memory;
 } WASMExportMemInstance;
 
 #if WASM_ENABLE_TAGS != 0
 typedef struct WASMExportTagInstance {
-    char *name;
+    WASMName name;
     WASMTagInstance *tag;
 } WASMExportTagInstance;
 #endif
@@ -579,7 +579,7 @@ typedef struct WASMInterpFrame WASMRuntimeFrame;
 typedef struct WASMSubModInstNode {
     bh_list_link l;
     /* point to a string pool */
-    const char *module_name;
+    WASMName module_name;
     WASMModuleInstance *module_inst;
 } WASMSubModInstNode;
 #endif
@@ -656,7 +656,7 @@ wasm_summarize_wasm_execute_time(const WASMModuleInstance *inst);
 
 double
 wasm_get_wasm_func_exec_time(const WASMModuleInstance *inst,
-                             const char *func_name);
+                             WASMName func_name);
 
 void
 wasm_deinstantiate(WASMModuleInstance *module_inst, bool is_sub_inst);
@@ -666,21 +666,21 @@ wasm_set_running_mode(WASMModuleInstance *module_inst,
                       RunningMode running_mode);
 
 WASMFunctionInstance *
-wasm_lookup_function(const WASMModuleInstance *module_inst, const char *name);
+wasm_lookup_function(const WASMModuleInstance *module_inst, WASMName name);
 
 WASMMemoryInstance *
-wasm_lookup_memory(const WASMModuleInstance *module_inst, const char *name);
+wasm_lookup_memory(const WASMModuleInstance *module_inst, WASMName name);
 
 #if WASM_ENABLE_MULTI_MODULE != 0
 WASMGlobalInstance *
-wasm_lookup_global(const WASMModuleInstance *module_inst, const char *name);
+wasm_lookup_global(const WASMModuleInstance *module_inst, WASMName name);
 
 WASMTableInstance *
-wasm_lookup_table(const WASMModuleInstance *module_inst, const char *name);
+wasm_lookup_table(const WASMModuleInstance *module_inst, WASMName name);
 
 #if WASM_ENABLE_TAGS != 0
 WASMTagInstance *
-wasm_lookup_tag(const WASMModuleInstance *module_inst, const char *name,
+wasm_lookup_tag(const WASMModuleInstance *module_inst, WASMName name,
                 const char *signature);
 #endif
 
@@ -1105,8 +1105,7 @@ wasm_interp_report_failed_call(struct WASMExecEnv *exec_env);
 #endif
 
 const uint8 *
-wasm_loader_get_custom_section(WASMModule *module, const char *name,
-                               uint32 *len);
+wasm_loader_get_custom_section(WASMModule *module, WASMName name, uint32 *len);
 
 #if WASM_ENABLE_GC != 0
 /* array.init_data and array.init_elem, for the interpreters and for the code
@@ -1140,10 +1139,10 @@ exception_unlock(WASMModuleInstance *module_inst);
 #endif
 
 bool
-wasm_set_module_name(WASMModule *module, const char *name, char *error_buf,
+wasm_set_module_name(WASMModule *module, WASMName name, char *error_buf,
                      uint32_t error_buf_size);
 
-const char *
+WASMName
 wasm_get_module_name(WASMModule *module);
 
 #if WASM_ENABLE_STRINGREF != 0

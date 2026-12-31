@@ -50,7 +50,8 @@ TEST_F(BlockEndsTest, BranchesOutOfLargeBlocks)
     wasm_module_inst_t inst =
         wasm_runtime_instantiate(module, 64 * 1024, 0, error, sizeof(error));
     ASSERT_NE(inst, nullptr) << error;
-    wasm_function_inst_t func = wasm_runtime_lookup_function(inst, "run");
+    wasm_function_inst_t func =
+        wasm_runtime_lookup_function(inst, wasm_name_of("run"));
     wasm_exec_env_t exec_env = wasm_runtime_create_exec_env(inst, 64 * 1024);
     uint32_t argv[1] = { turns };
 

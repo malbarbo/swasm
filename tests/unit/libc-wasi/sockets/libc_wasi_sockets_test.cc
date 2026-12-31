@@ -296,7 +296,8 @@ class Guest
     std::string trap_of(const char *name, std::vector<uint32_t> args,
                         uint32_t *result = nullptr)
     {
-        wasm_function_inst_t func = wasm_runtime_lookup_function(inst_, name);
+        wasm_function_inst_t func =
+            wasm_runtime_lookup_function(inst_, wasm_name_of(name));
         if (!func)
             return std::string("no export ") + name;
 

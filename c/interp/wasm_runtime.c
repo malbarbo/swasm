@@ -120,8 +120,8 @@ resolve_import_func(const WASMModule *module, WASMFunctionImport *function,
    the load, is resolved first, unless resolving already started there or
    went through MAX_RESOLVING_DEPTH imports. */
 static bool
-wasm_resolve_function(const WASMModule *parent_module, const char *module_name,
-                      const char *function_name,
+wasm_resolve_function(const WASMModule *parent_module, WASMName module_name,
+                      WASMName function_name,
                       const WASMFuncType *expected_function_type,
                       const ResolvingImport *resolving,
                       WASMFunction **p_function,
@@ -138,8 +138,8 @@ wasm_resolve_function(const WASMModule *parent_module, const char *module_name,
 
     module_reg = wasm_runtime_find_module_registered(module_name);
     if (!module_reg || module_reg->module_type != Wasm_Module_Bytecode) {
-        LOG_DEBUG("can not find a module named %s for function %s", module_name,
-                  function_name);
+        LOG_DEBUG("can not find a module named %.*s for function %.*s",
+                  WASM_NAME_ARGS(module_name), WASM_NAME_ARGS(function_name));
         set_error_buf(error_buf, error_buf_size, "unknown import");
         return false;
     }
@@ -212,7 +212,8 @@ wasm_resolve_function(const WASMModule *parent_module, const char *module_name,
                          (WASMType *)target_function_type, module->types,
                          module->type_count)) {
 #endif
-        LOG_DEBUG("%s.%s failed the type check", module_name, function_name);
+        LOG_DEBUG("%.*s.%.*s failed the type check",
+                  WASM_NAME_ARGS(module_name), WASM_NAME_ARGS(function_name));
         set_error_buf(error_buf, error_buf_size, "incompatible import type");
         return false;
     }
@@ -294,8 +295,9 @@ resolve_import_func(const WASMModule *module, WASMFunctionImport *function,
             module, resolved.module_name, resolved.field_name,
             resolved.func_type, &resolving_function, &linked, &native,
             &defining_module, error_buf, sizeof(error_buf))) {
-        LOG_WARNING("failed to link function (%s, %s): %s",
-                    resolved.module_name, resolved.field_name, error_buf);
+        LOG_WARNING("failed to link function (%.*s, %.*s): %s",
+                    WASM_NAME_ARGS(resolved.module_name),
+                    WASM_NAME_ARGS(resolved.field_name), error_buf);
         return false;
     }
 
@@ -2247,8 +2249,8 @@ wasm_resolve_elem_segments(WASMModuleInstance *module_inst,
 
 static void
 set_unlinked_import_error(char *error_buf, uint32 error_buf_size,
-                          const char *kind, const char *module_name,
-                          const char *field_name)
+                          const char *kind, WASMName module_name,
+                          WASMName field_name)
 {
 #if WASM_ENABLE_SPEC_TEST != 0
     (void)kind;
@@ -2258,8 +2260,8 @@ set_unlinked_import_error(char *error_buf, uint32 error_buf_size,
                   "unknown import or incompatible import type");
 #else
     set_error_buf_v(error_buf, error_buf_size,
-                    "failed to link import %s (%s, %s)", kind, module_name,
-                    field_name);
+                    "failed to link import %s (%.*s, %.*s)", kind,
+                    WASM_NAME_ARGS(module_name), WASM_NAME_ARGS(field_name));
 #endif
 }
 
@@ -2420,7 +2422,7 @@ cmp_export_func_inst(const void *a, const void *b)
     const WASMExportFuncInstance *export_func2 =
         (const WASMExportFuncInstance *)b;
 
-    return strcmp(export_func1->name, export_func2->name);
+    return wasm_name_cmp(export_func1->name, export_func2->name);
 }
 
 /**
@@ -2580,7 +2582,7 @@ export_globals_instantiate(const WASMModule *module,
 
 static WASMFunctionInstance *
 lookup_post_instantiate_func(WASMModuleInstance *module_inst,
-                             const char *func_name)
+                             WASMName func_name)
 {
     WASMFunctionInstance *func;
     WASMFuncType *func_type;
@@ -2622,16 +2624,16 @@ execute_post_instantiate_functions(WASMModuleInstance *module_inst,
      * are accessed before that call.
      */
     if (!is_sub_inst && module->import_wasi_api) {
-        initialize_func =
-            lookup_post_instantiate_func(module_inst, "_initialize");
+        initialize_func = lookup_post_instantiate_func(
+            module_inst, wasm_name_of("_initialize"));
     }
 #endif
 
     /* Execute possible "__post_instantiate" function if wasm app is
        compiled by emsdk's early version */
     if (!is_sub_inst) {
-        post_inst_func =
-            lookup_post_instantiate_func(module_inst, "__post_instantiate");
+        post_inst_func = lookup_post_instantiate_func(
+            module_inst, wasm_name_of("__post_instantiate"));
     }
 
 #if WASM_ENABLE_BULK_MEMORY != 0
@@ -2642,8 +2644,8 @@ execute_post_instantiate_functions(WASMModuleInstance *module_inst,
         && !module->import_wasi_api
 #endif
     ) {
-        call_ctors_func =
-            lookup_post_instantiate_func(module_inst, "__wasm_call_ctors");
+        call_ctors_func = lookup_post_instantiate_func(
+            module_inst, wasm_name_of("__wasm_call_ctors"));
     }
 #endif
 
@@ -2931,8 +2933,9 @@ check_linked_symbol(WASMModuleInstance *module_inst, char *error_buf,
             && !func->import_func_linked
 #endif
         ) {
-            LOG_WARNING("warning: failed to link import function (%s, %s)",
-                        func->module_name, func->field_name);
+            LOG_WARNING("warning: failed to link import function (%.*s, %.*s)",
+                        WASM_NAME_ARGS(func->module_name),
+                        WASM_NAME_ARGS(func->field_name));
         }
     }
 
@@ -4078,9 +4081,9 @@ wasm_deinstantiate(WASMModuleInstance *module_inst, bool is_sub_inst)
 }
 
 WASMFunctionInstance *
-wasm_lookup_function(const WASMModuleInstance *module_inst, const char *name)
+wasm_lookup_function(const WASMModuleInstance *module_inst, WASMName name)
 {
-    WASMExportFuncInstance key = { .name = (char *)name };
+    WASMExportFuncInstance key = { .name = name };
     WASMExportFuncInstance *export_func_inst;
 
     if (!module_inst->export_functions)
@@ -4097,12 +4100,12 @@ wasm_lookup_function(const WASMModuleInstance *module_inst, const char *name)
 }
 
 WASMMemoryInstance *
-wasm_lookup_memory(const WASMModuleInstance *module_inst, const char *name)
+wasm_lookup_memory(const WASMModuleInstance *module_inst, WASMName name)
 {
 #if WASM_ENABLE_MULTI_MEMORY != 0
     uint32 i;
     for (i = 0; i < module_inst->export_memory_count; i++)
-        if (!strcmp(module_inst->export_memories[i].name, name))
+        if (wasm_name_equal(module_inst->export_memories[i].name, name))
             return module_inst->export_memories[i].memory;
     return NULL;
 #else
@@ -4115,33 +4118,33 @@ wasm_lookup_memory(const WASMModuleInstance *module_inst, const char *name)
 
 #if WASM_ENABLE_MULTI_MODULE != 0
 WASMGlobalInstance *
-wasm_lookup_global(const WASMModuleInstance *module_inst, const char *name)
+wasm_lookup_global(const WASMModuleInstance *module_inst, WASMName name)
 {
     uint32 i;
     for (i = 0; i < module_inst->export_global_count; i++)
-        if (!strcmp(module_inst->export_globals[i].name, name))
+        if (wasm_name_equal(module_inst->export_globals[i].name, name))
             return module_inst->export_globals[i].global;
     return NULL;
 }
 
 WASMTableInstance *
-wasm_lookup_table(const WASMModuleInstance *module_inst, const char *name)
+wasm_lookup_table(const WASMModuleInstance *module_inst, WASMName name)
 {
     const WASMExport *export =
-        loader_find_export((WASMModuleCommon *)module_inst->module, "", name,
-                           EXPORT_KIND_TABLE, NULL, 0);
+        loader_find_export((WASMModuleCommon *)module_inst->module,
+                           wasm_name_of(""), name, EXPORT_KIND_TABLE, NULL, 0);
 
     return export ? module_inst->tables[export->index] : NULL;
 }
 
 #if WASM_ENABLE_TAGS != 0
 WASMTagInstance *
-wasm_lookup_tag(const WASMModuleInstance *module_inst, const char *name,
+wasm_lookup_tag(const WASMModuleInstance *module_inst, WASMName name,
                 const char *signature)
 {
     uint32 i;
     for (i = 0; i < module_inst->e->export_tag_count; i++)
-        if (!strcmp(module_inst->e->export_tags[i].name, name))
+        if (wasm_name_equal(module_inst->e->export_tags[i].name, name))
             return module_inst->e->export_tags[i].tag;
     (void)signature;
     return NULL;
@@ -4297,10 +4300,10 @@ wasm_call_function(WASMExecEnv *exec_env, WASMFunctionInstance *function,
 
 #if WASM_ENABLE_PERF_PROFILING != 0 || WASM_ENABLE_DUMP_CALL_STACK != 0
 /* look for the function name */
-static char *
+static WASMName
 get_func_name_from_index(const WASMModuleInstance *inst, uint32 func_index)
 {
-    char *func_name = NULL;
+    WASMName func_name = { 0 };
     WASMFunctionInstance *func_inst = inst->e->functions + func_index;
 
     if (func_inst->is_import_func) {
@@ -4312,7 +4315,7 @@ get_func_name_from_index(const WASMModuleInstance *inst, uint32 func_index)
 #endif
         /* if custom name section is not generated,
             search symbols from export table */
-        if (!func_name) {
+        if (!func_name.bytes) {
             unsigned j;
             for (j = 0; j < inst->export_func_count; j++) {
                 WASMExportFuncInstance *export_func =
@@ -4334,7 +4337,7 @@ void
 wasm_dump_perf_profiling(const WASMModuleInstance *module_inst)
 {
     WASMFunctionInstance *func_inst;
-    char *func_name;
+    WASMName func_name;
     uint32 i;
 
     os_printf("Performance profiler data:\n");
@@ -4345,13 +4348,13 @@ wasm_dump_perf_profiling(const WASMModuleInstance *module_inst)
             continue;
 
         func_name = get_func_name_from_index(module_inst, i);
-        if (func_name)
-            os_printf(
-                "  func %s, execution time: %.3f ms, execution count: %" PRIu32
-                " times, children execution time: %.3f ms\n",
-                func_name, func_inst->total_exec_time / 1000.0,
-                func_inst->total_exec_cnt,
-                func_inst->children_exec_time / 1000.0);
+        if (func_name.bytes)
+            os_printf("  func %.*s, execution time: %.3f ms, execution count: "
+                      "%" PRIu32 " times, children execution time: %.3f ms\n",
+                      WASM_NAME_ARGS(func_name),
+                      func_inst->total_exec_time / 1000.0,
+                      func_inst->total_exec_cnt,
+                      func_inst->children_exec_time / 1000.0);
         else
             os_printf("  func %" PRIu32
                       ", execution time: %.3f ms, execution count: %" PRIu32
@@ -4377,13 +4380,12 @@ wasm_summarize_wasm_execute_time(const WASMModuleInstance *inst)
 }
 
 double
-wasm_get_wasm_func_exec_time(const WASMModuleInstance *inst,
-                             const char *func_name)
+wasm_get_wasm_func_exec_time(const WASMModuleInstance *inst, WASMName func_name)
 {
     unsigned i;
     for (i = 0; i < inst->e->function_count; i++) {
-        char *name_in_wasm = get_func_name_from_index(inst, i);
-        if (name_in_wasm && strcmp(name_in_wasm, func_name) == 0) {
+        WASMName name_in_wasm = get_func_name_from_index(inst, i);
+        if (name_in_wasm.bytes && wasm_name_equal(name_in_wasm, func_name)) {
             WASMFunctionInstance *func = inst->e->functions + i;
             return (func->total_exec_time - func->children_exec_time) / 1000.0;
         }
@@ -4841,8 +4843,9 @@ wasm_get_module_mem_consumption(const WASMModule *module,
         StringNode *node = module->const_str_list, *node_next;
         while (node) {
             node_next = node->next;
+            /* with the 0 that ends the copy */
             mem_conspn->const_strs_size +=
-                sizeof(StringNode) + strlen(node->str) + 1;
+                sizeof(StringNode) + node->str.size + 1;
             node = node_next;
         }
     }
@@ -5013,7 +5016,7 @@ wasm_interp_create_call_stack(struct WASMExecEnv *exec_env)
         WASMFunctionInstance *func_inst = cur_frame->function;
         /* the instance the function is in */
         WASMModuleInstance *frame_inst = module_inst;
-        const char *func_name = NULL;
+        WASMName func_name = { 0 };
         const uint8 *func_code_base = NULL;
         uint32 max_local_cell_num, max_stack_cell_num;
         uint32 all_cell_num, lp_size;
@@ -5156,7 +5159,7 @@ wasm_interp_dump_call_stack(struct WASMExecEnv *exec_env, bool print, char *buf,
 
         {
             /* function name not exported, print number instead */
-            if (frame.func_name_wp == NULL) {
+            if (!frame.func_name_wp.bytes) {
                 line_length =
                     snprintf(line_buf, sizeof(line_buf),
                              "#%02" PRIu32 ": 0x%04x - $f%" PRIu32 "\n", n,
@@ -5164,8 +5167,9 @@ wasm_interp_dump_call_stack(struct WASMExecEnv *exec_env, bool print, char *buf,
             }
             else {
                 line_length = snprintf(line_buf, sizeof(line_buf),
-                                       "#%02" PRIu32 ": 0x%04x - %s\n", n,
-                                       frame.func_offset, frame.func_name_wp);
+                                       "#%02" PRIu32 ": 0x%04x - %.*s\n", n,
+                                       frame.func_offset,
+                                       WASM_NAME_ARGS(frame.func_name_wp));
             }
         }
 

@@ -149,10 +149,12 @@ execute_main(WASMModuleInstanceCommon *module_inst, int32 argc, char *argv[])
     }
 #endif /* end of WASM_ENABLE_LIBC_WASI */
 
-    if (!(func = wasm_runtime_lookup_function(module_inst, "main"))
-        && !(func =
-                 wasm_runtime_lookup_function(module_inst, "__main_argc_argv"))
-        && !(func = wasm_runtime_lookup_function(module_inst, "_main"))) {
+    if (!(func =
+              wasm_runtime_lookup_function(module_inst, wasm_name_of("main")))
+        && !(func = wasm_runtime_lookup_function(
+                 module_inst, wasm_name_of("__main_argc_argv")))
+        && !(func = wasm_runtime_lookup_function(module_inst,
+                                                 wasm_name_of("_main")))) {
 #if WASM_ENABLE_LIBC_WASI != 0
         wasm_runtime_set_exception(
             module_inst, "lookup the entry point symbol (like _start, main, "
@@ -544,8 +546,8 @@ print_wasm_value(WASMModuleInstanceCommon *module_inst, uint8 value_type,
 }
 
 static bool
-execute_func(WASMModuleInstanceCommon *module_inst, const char *name,
-             int32 argc, char *argv[])
+execute_func(WASMModuleInstanceCommon *module_inst, WASMName name, int32 argc,
+             char *argv[])
 {
     WASMFunctionInstanceCommon *target_func;
     WASMFuncType *type = NULL;
@@ -564,10 +566,12 @@ execute_func(WASMModuleInstanceCommon *module_inst, const char *name,
     char buf[128];
 
     bh_assert(argc >= 0);
-    LOG_DEBUG("call a function \"%s\" with %d arguments", name, argc);
+    LOG_DEBUG("call a function \"%.*s\" with %d arguments",
+              WASM_NAME_ARGS(name), argc);
 
     if (!(target_func = wasm_runtime_lookup_function(module_inst, name))) {
-        snprintf(buf, sizeof(buf), "lookup function %s failed", name);
+        snprintf(buf, sizeof(buf), "lookup function %.*s failed",
+                 WASM_NAME_ARGS(name));
         wasm_runtime_set_exception(module_inst, buf);
         goto fail;
     }
@@ -913,7 +917,7 @@ fail:
 
 bool
 wasm_application_execute_func(WASMModuleInstanceCommon *module_inst,
-                              const char *name, int32 argc, char *argv[])
+                              WASMName name, int32 argc, char *argv[])
 {
     bool ret;
 #if WASM_ENABLE_MEMORY_PROFILING != 0
@@ -948,7 +952,7 @@ wasm_application_execute_func(WASMModuleInstanceCommon *module_inst,
  * `print_wasm_value` falls back to what the value type alone says.
  */
 static bool
-lookup_export_global(WASMModuleInstanceCommon *module_inst, const char *name,
+lookup_export_global(WASMModuleInstanceCommon *module_inst, WASMName name,
                      uint8 *p_value_type,
 #if WASM_ENABLE_GC != 0
                      WASMRefType **p_ref_type,
@@ -970,7 +974,7 @@ lookup_export_global(WASMModuleInstanceCommon *module_inst, const char *name,
             WASMGlobalInstance *global;
 
             if (wasm_export->kind != WASM_IMPORT_EXPORT_KIND_GLOBAL
-                || strcmp(wasm_export->name, name))
+                || !wasm_name_equal(wasm_export->name, name))
                 continue;
 
             global = inst->e->globals + wasm_export->index;
@@ -995,7 +999,7 @@ lookup_export_global(WASMModuleInstanceCommon *module_inst, const char *name,
 
 bool
 wasm_application_get_global(WASMModuleInstanceCommon *module_inst,
-                            const char *name)
+                            WASMName name)
 {
     uint8 value_type = 0;
 #if WASM_ENABLE_GC != 0
@@ -1009,7 +1013,8 @@ wasm_application_get_global(WASMModuleInstanceCommon *module_inst,
                               &ref_type,
 #endif
                               &data)) {
-        snprintf(buf, sizeof(buf), "lookup global %s failed", name);
+        snprintf(buf, sizeof(buf), "lookup global %.*s failed",
+                 WASM_NAME_ARGS(name));
         wasm_runtime_set_exception(module_inst, buf);
         return false;
     }

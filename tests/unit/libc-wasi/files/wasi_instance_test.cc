@@ -159,15 +159,16 @@ TEST_F(WasiInstanceTest, ExitEndsTheProgramWithItsCode)
     wasm_function_inst_t start_func =
         wasm_runtime_lookup_wasi_start_function(inst);
     ASSERT_NE(nullptr, start_func);
-    EXPECT_EQ(wasm_runtime_lookup_function(inst, "_start"), start_func);
+    EXPECT_EQ(wasm_runtime_lookup_function(inst, wasm_name_of("_start")),
+              start_func);
 
     EXPECT_TRUE(wasm_application_execute_main(inst, 0, nullptr));
     EXPECT_EQ(nullptr, wasm_runtime_get_exception(inst));
     EXPECT_EQ(42u, wasm_runtime_get_wasi_exit_code(inst));
 
     wasm_global_inst_t global;
-    ASSERT_TRUE(
-        wasm_runtime_get_export_global_inst(inst, "after_exit", &global));
+    ASSERT_TRUE(wasm_runtime_get_export_global_inst(
+        inst, wasm_name_of("after_exit"), &global));
     EXPECT_EQ(0, *(int32_t *)global.global_data);
 }
 
@@ -195,7 +196,8 @@ TEST_F(WasiInstanceTest, AModuleWithoutWasiRunsWithoutMemory)
 
         EXPECT_TRUE(wasm_application_execute_main(inst, 0, nullptr)) << name;
         wasm_global_inst_t global;
-        ASSERT_TRUE(wasm_runtime_get_export_global_inst(inst, "ran", &global));
+        ASSERT_TRUE(wasm_runtime_get_export_global_inst(
+            inst, wasm_name_of("ran"), &global));
         EXPECT_EQ(1, *(int32_t *)global.global_data) << name;
         unload();
     }
@@ -211,9 +213,9 @@ started(wasm_exec_env_t exec_env)
 
 TEST_F(WasiInstanceTest, StartMayBeAnImportWithoutWasi)
 {
-    static NativeSymbol symbols[] = { { "started", (void *)started, "()",
-                                        nullptr } };
-    ASSERT_TRUE(wasm_runtime_register_natives("env", symbols, 1));
+    static NativeSymbol symbols[] = { { WASM_NAME("started"), (void *)started,
+                                        "()", nullptr } };
+    ASSERT_TRUE(wasm_runtime_register_natives(wasm_name_of("env"), symbols, 1));
     started_count = 0;
     ASSERT_NO_FATAL_FAILURE(start(InstanceOptions(), "no_wasi_import.wasm"));
 

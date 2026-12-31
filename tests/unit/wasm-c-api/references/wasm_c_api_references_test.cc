@@ -428,7 +428,7 @@ class WasmCApiGlobalsTest : public CApiTestBase
         EXPECT_TRUE(wasm_runtime_call_wasm(
             exec_env,
             wasm_runtime_lookup_function(wasm_runtime_get_module_inst(exec_env),
-                                         "read"),
+                                         wasm_name_of("read")),
             0, cells));
         memcpy(&infinity, cells + 1, sizeof(infinity));
         return std::isinf(infinity) ? (int32_t)cells[0] : -1;

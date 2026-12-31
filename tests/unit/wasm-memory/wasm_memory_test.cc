@@ -458,9 +458,9 @@ TEST_F(wasm_memory_test, memory_lookup_and_getters)
     EXPECT_EQ(m, wasm_runtime_get_memory(inst_, 0));
     EXPECT_EQ(nullptr, wasm_runtime_get_memory(inst_, 1));
     EXPECT_EQ(nullptr, wasm_get_memory_with_idx(mi(), 1));
-    EXPECT_EQ(m, wasm_runtime_lookup_memory(inst_, "memory"));
+    EXPECT_EQ(m, wasm_runtime_lookup_memory(inst_, wasm_name_of("memory")));
     /* without multi-memory the name is not looked at */
-    EXPECT_EQ(m, wasm_runtime_lookup_memory(inst_, "any-name"));
+    EXPECT_EQ(m, wasm_runtime_lookup_memory(inst_, wasm_name_of("any-name")));
 
     EXPECT_EQ(1u, wasm_memory_get_cur_page_count(m));
     EXPECT_EQ(65536u, wasm_memory_get_max_page_count(m));

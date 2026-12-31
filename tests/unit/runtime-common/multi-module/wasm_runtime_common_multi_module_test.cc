@@ -63,8 +63,8 @@ class wasm_runtime_common_test_suite : public testing::Test
 };
 
 static bool
-reader_test(package_type_t module_type, const char *module_name,
-            uint8 **p_buffer, uint32 *p_size)
+reader_test(package_type_t module_type, WASMName module_name, uint8 **p_buffer,
+            uint32 *p_size)
 {
     return true;
 }
@@ -100,32 +100,37 @@ TEST_F(wasm_runtime_common_test_suite, wasm_runtime_register_module)
     wasm_module = wasm_runtime_load(wasm_file_buf, wasm_file_size, error_buf,
                                     sizeof(error_buf));
     EXPECT_NE(wasm_module, nullptr);
-    EXPECT_NE(false,
-              wasm_runtime_register_module("module_test", wasm_module,
-                                           error_buf, sizeof(error_buf)));
-
-    // Abnormal situation.
-    EXPECT_EQ(false,
-              wasm_runtime_register_module(nullptr, nullptr, nullptr, 0));
-    EXPECT_EQ(false, wasm_runtime_register_module(
-                         "module_test", nullptr, error_buf, sizeof(error_buf)));
-    EXPECT_EQ(false, wasm_runtime_register_module("module_test", wasm_module,
-                                                  nullptr, sizeof(error_buf)));
-    EXPECT_EQ(false, wasm_runtime_register_module("module_test", wasm_module,
-                                                  error_buf, 0));
-    EXPECT_EQ(false, wasm_runtime_register_module(
-                         nullptr, wasm_module, error_buf, sizeof(error_buf)));
-    EXPECT_EQ(false, wasm_runtime_register_module(nullptr, nullptr, error_buf,
+    EXPECT_NE(false, wasm_runtime_register_module(wasm_name_of("module_test"),
+                                                  wasm_module, error_buf,
                                                   sizeof(error_buf)));
 
-    EXPECT_EQ(true, wasm_runtime_register_module(module_name, wasm_module,
-                                                 error_buf, sizeof(error_buf)));
-    EXPECT_EQ(false, wasm_runtime_register_module_internal(nullptr, wasm_module,
-                                                           NULL, 0, error_buf,
-                                                           sizeof(error_buf)));
+    // Abnormal situation.
+    EXPECT_EQ(false, wasm_runtime_register_module(wasm_name_of(nullptr),
+                                                  nullptr, nullptr, 0));
+    EXPECT_EQ(false,
+              wasm_runtime_register_module(wasm_name_of("module_test"), nullptr,
+                                           error_buf, sizeof(error_buf)));
+    EXPECT_EQ(false, wasm_runtime_register_module(wasm_name_of("module_test"),
+                                                  wasm_module, nullptr,
+                                                  sizeof(error_buf)));
+    EXPECT_EQ(false, wasm_runtime_register_module(wasm_name_of("module_test"),
+                                                  wasm_module, error_buf, 0));
+    EXPECT_EQ(false,
+              wasm_runtime_register_module(wasm_name_of(nullptr), wasm_module,
+                                           error_buf, sizeof(error_buf)));
+    EXPECT_EQ(false,
+              wasm_runtime_register_module(wasm_name_of(nullptr), nullptr,
+                                           error_buf, sizeof(error_buf)));
+
+    EXPECT_EQ(true, wasm_runtime_register_module(wasm_name_of(module_name),
+                                                 wasm_module, error_buf,
+                                                 sizeof(error_buf)));
     EXPECT_EQ(false, wasm_runtime_register_module_internal(
-                         module_name_1, wasm_module, NULL, 0, error_buf,
+                         wasm_name_of(nullptr), wasm_module, NULL, 0, error_buf,
                          sizeof(error_buf)));
+    EXPECT_EQ(false, wasm_runtime_register_module_internal(
+                         wasm_name_of(module_name_1), wasm_module, NULL, 0,
+                         error_buf, sizeof(error_buf)));
 }
 
 TEST_F(wasm_runtime_common_test_suite, wasm_runtime_unregister_module)
@@ -135,17 +140,19 @@ TEST_F(wasm_runtime_common_test_suite, wasm_runtime_unregister_module)
 
 TEST_F(wasm_runtime_common_test_suite, wasm_runtime_find_module_registered)
 {
-    EXPECT_EQ(nullptr, wasm_runtime_find_module_registered("module_test"));
+    EXPECT_EQ(nullptr,
+              wasm_runtime_find_module_registered(wasm_name_of("module_test")));
 }
 
 TEST_F(wasm_runtime_common_test_suite, wasm_runtime_is_module_registered)
 {
-    EXPECT_EQ(nullptr, wasm_runtime_find_module_registered(""));
+    EXPECT_EQ(nullptr, wasm_runtime_find_module_registered(wasm_name_of("")));
 }
 
 TEST_F(wasm_runtime_common_test_suite, wasm_runtime_add_loading_module)
 {
-    EXPECT_EQ(true, wasm_runtime_add_loading_module(nullptr, nullptr, 0));
+    EXPECT_EQ(true, wasm_runtime_add_loading_module(wasm_name_of(nullptr),
+                                                    nullptr, 0));
 }
 
 TEST_F(wasm_runtime_common_test_suite, wasm_runtime_destroy_loading_module_list)
@@ -200,10 +207,11 @@ TEST_F(wasm_runtime_common_test_suite, functions_on_wasm_module)
     EXPECT_NE(exec_env, nullptr);
 
     // Operations on exec_env.
-    EXPECT_EQ(true, wasm_runtime_register_module_internal("test", wasm_module,
-                                                          nullptr, 0, error_buf,
-                                                          sizeof(error_buf)));
-    EXPECT_NE(nullptr, wasm_runtime_find_module_registered("test"));
+    EXPECT_EQ(true, wasm_runtime_register_module_internal(
+                        wasm_name_of("test"), wasm_module, nullptr, 0,
+                        error_buf, sizeof(error_buf)));
+    EXPECT_NE(nullptr,
+              wasm_runtime_find_module_registered(wasm_name_of("test")));
     EXPECT_EQ(wasm_module_inst, wasm_runtime_get_module_inst(exec_env));
     EXPECT_EQ(exec_env->attachment,
               wasm_runtime_get_function_attachment(exec_env));
@@ -212,7 +220,8 @@ TEST_F(wasm_runtime_common_test_suite, functions_on_wasm_module)
     wasm_runtime_set_user_data(exec_env, (void *)user_data);
     EXPECT_EQ((void *)user_data, wasm_runtime_get_user_data(exec_env));
 
-    func = wasm_runtime_lookup_function(wasm_module_inst, "on_timer_event");
+    func = wasm_runtime_lookup_function(wasm_module_inst,
+                                        wasm_name_of("on_timer_event"));
     func_type =
         wasm_runtime_get_function_type(func, wasm_module_inst->module_type);
     EXPECT_NE(func_type, nullptr);

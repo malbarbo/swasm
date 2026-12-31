@@ -55,10 +55,10 @@ class LinkedModules
         return modules;
     }
 
-    static bool read(package_type_t, const char *name, uint8_t **p_buffer,
+    static bool read(package_type_t, WASMName name, uint8_t **p_buffer,
                      uint32_t *p_size)
     {
-        auto module = served().find(name);
+        auto module = served().find(std::string(name.bytes, name.size));
 
         if (module == served().end())
             return false;

@@ -171,8 +171,8 @@ TEST_P(memory64_test_suite, memory_8GB)
     ASSERT_TRUE(ret);
     ASSERT_EQ(running_mode, wasm_runtime_get_running_mode(module_inst));
 
-    touch_every_page_func =
-        wasm_runtime_lookup_function(module_inst, "touch_every_page");
+    touch_every_page_func = wasm_runtime_lookup_function(
+        module_inst, wasm_name_of("touch_every_page"));
     ASSERT_TRUE(touch_every_page_func != NULL);
     ret = wasm_runtime_call_wasm(exec_env, touch_every_page_func, 0, wasm_argv);
     ASSERT_TRUE(ret);
@@ -189,14 +189,14 @@ TEST_P(memory64_test_suite, memory_8GB)
     // store at 0x100001000, with value 0xbeefdead
     PUT_I64_TO_ADDR(wasm_argv, 0x1000);
     PUT_I64_TO_ADDR(wasm_argv + 2, 0xbeefdead);
-    i64_store_offset_4GB =
-        wasm_runtime_lookup_function(module_inst, "i64_store_offset_4GB");
+    i64_store_offset_4GB = wasm_runtime_lookup_function(
+        module_inst, wasm_name_of("i64_store_offset_4GB"));
     ASSERT_TRUE(i64_store_offset_4GB != NULL);
     ret = wasm_runtime_call_wasm(exec_env, i64_store_offset_4GB, 4, wasm_argv);
     ASSERT_TRUE(ret);
 
-    i64_load_offset_4GB =
-        wasm_runtime_lookup_function(module_inst, "i64_load_offset_4GB");
+    i64_load_offset_4GB = wasm_runtime_lookup_function(
+        module_inst, wasm_name_of("i64_load_offset_4GB"));
     ASSERT_TRUE(i64_load_offset_4GB != NULL);
     ret = wasm_runtime_call_wasm(exec_env, i64_load_offset_4GB, 2, wasm_argv);
     ASSERT_TRUE(ret);
@@ -223,7 +223,7 @@ TEST_P(memory64_test_suite, mem64_from_clang)
     ASSERT_TRUE(ret);
     ASSERT_EQ(running_mode, wasm_runtime_get_running_mode(module_inst));
 
-    test_func = wasm_runtime_lookup_function(module_inst, "test");
+    test_func = wasm_runtime_lookup_function(module_inst, wasm_name_of("test"));
     ASSERT_TRUE(test_func != NULL);
     ret = wasm_runtime_call_wasm(exec_env, test_func, 0, wasm_argv);
     ASSERT_TRUE(ret);

@@ -78,13 +78,14 @@ class FrameAlignmentTest : public testing::Test
   protected:
     void SetUp() override
     {
-        ASSERT_TRUE(wasm_runtime_register_natives("env", natives, 2));
+        ASSERT_TRUE(
+            wasm_runtime_register_natives(wasm_name_of("env"), natives, 2));
     }
 
     WasmRuntimeRAII<4 * 1024 * 1024> runtime;
     NativeSymbol natives[2] = {
-        { "probe", (void *)probe, "()", nullptr },
-        { "probe_i64", (void *)probe_i64, "()I", nullptr },
+        { WASM_NAME("probe"), (void *)probe, "()", nullptr },
+        { WASM_NAME("probe_i64"), (void *)probe_i64, "()I", nullptr },
     };
 };
 

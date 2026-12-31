@@ -44,11 +44,17 @@ host_raw_native(wasm_exec_env_t exec_env, uint64_t *args)
 {
 }
 
-NativeSymbol host_symbols[] = { { "host_add", (void *)host_add_native, "(ii)i",
-                                  nullptr } };
+static std::string
+text_of(WASMName name)
+{
+    return std::string(name.bytes, name.size);
+}
+
+NativeSymbol host_symbols[] = { { WASM_NAME("host_add"),
+                                  (void *)host_add_native, "(ii)i", nullptr } };
 NativeSymbol host_raw_symbols[] = {
-    { "host_raw", (void *)host_raw_native, "(ii)i", nullptr },
-    { "host_raw_ptr", (void *)host_raw_native, "(*)i", nullptr }
+    { WASM_NAME("host_raw"), (void *)host_raw_native, "(ii)i", nullptr },
+    { WASM_NAME("host_raw_ptr"), (void *)host_raw_native, "(*)i", nullptr }
 };
 
 } // namespace
@@ -93,15 +99,16 @@ class wasm_runtime_common_type_api_suite : public testing::Test
     void SetUp() override
     {
         /* The imports of api.wasm; they are only resolved, never called. */
-        ASSERT_TRUE(wasm_runtime_register_natives("env", host_symbols, 1));
-        ASSERT_TRUE(
-            wasm_runtime_register_natives_raw("env", host_raw_symbols, 2));
+        ASSERT_TRUE(wasm_runtime_register_natives(wasm_name_of("env"),
+                                                  host_symbols, 1));
+        ASSERT_TRUE(wasm_runtime_register_natives_raw(wasm_name_of("env"),
+                                                      host_raw_symbols, 2));
     }
 
     void TearDown() override
     {
-        wasm_runtime_unregister_natives("env", host_raw_symbols);
-        wasm_runtime_unregister_natives("env", host_symbols);
+        wasm_runtime_unregister_natives(wasm_name_of("env"), host_raw_symbols);
+        wasm_runtime_unregister_natives(wasm_name_of("env"), host_symbols);
     }
 
     WasmRuntimeRAII<512 * 1024> runtime;
@@ -233,13 +240,13 @@ TEST_F(wasm_runtime_common_type_api_suite, import_descriptors)
         for (int32_t i = 0; i < 3; i++) {
             wasm_import_t each = {};
             wasm_runtime_get_import_type(loaded.get(), i, &each);
-            EXPECT_TRUE(each.linked) << each.name;
+            EXPECT_TRUE(each.linked) << text_of(each.name);
         }
 
         wasm_import_t import = {};
         wasm_runtime_get_import_type(loaded.get(), 0, &import);
-        EXPECT_STREQ("env", import.module_name);
-        EXPECT_STREQ("host_add", import.name);
+        EXPECT_EQ("env", text_of(import.module_name));
+        EXPECT_EQ("host_add", text_of(import.name));
         EXPECT_EQ(WASM_IMPORT_EXPORT_KIND_FUNC, import.kind);
         EXPECT_TRUE(import.linked);
 
@@ -258,7 +265,7 @@ TEST_F(wasm_runtime_common_type_api_suite, import_descriptors)
 TEST_F(wasm_runtime_common_type_api_suite, import_not_linked_without_natives)
 {
     /* The linked flag is decided when the module is loaded. */
-    wasm_runtime_unregister_natives("env", host_symbols);
+    wasm_runtime_unregister_natives(wasm_name_of("env"), host_symbols);
     LoadedModule loaded(get_test_binary_dir() + "/api.wasm");
     ASSERT_NE(nullptr, loaded.get()) << loaded.error();
 
@@ -269,7 +276,8 @@ TEST_F(wasm_runtime_common_type_api_suite, import_not_linked_without_natives)
 
 TEST_F(wasm_runtime_common_type_api_suite, import_global_not_linked)
 {
-    EXPECT_FALSE(wasm_runtime_is_import_global_linked("env", "no_such_global"));
+    EXPECT_FALSE(wasm_runtime_is_import_global_linked(
+        wasm_name_of("env"), wasm_name_of("no_such_global")));
 }
 
 TEST_F(wasm_runtime_common_type_api_suite, export_descriptors)
@@ -287,7 +295,7 @@ TEST_F(wasm_runtime_common_type_api_suite, export_descriptors)
         for (int32_t i = 0; i < 12; i++) {
             wasm_export_t export_type = {};
             wasm_runtime_get_export_type(loaded.get(), i, &export_type);
-            std::string name = export_type.name;
+            std::string name = text_of(export_type.name);
 
             switch (export_type.kind) {
                 case WASM_IMPORT_EXPORT_KIND_FUNC:

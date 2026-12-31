@@ -164,8 +164,8 @@ check_execute_func_output(const std::string &fixture_name,
        Nothing between CaptureStdout() and GetCapturedStdout() may return
        early, so the call itself is not asserted here. */
     testing::internal::CaptureStdout();
-    bool ret = wasm_application_execute_func(fixture.get_inst(), func_name,
-                                             argc, argv);
+    bool ret = wasm_application_execute_func(
+        fixture.get_inst(), wasm_name_of(func_name), argc, argv);
     std::string output = testing::internal::GetCapturedStdout();
 
     EXPECT_TRUE(ret);
@@ -186,8 +186,8 @@ check_execute_func_failure(const std::string &fixture_name,
         return;
     }
 
-    EXPECT_FALSE(wasm_application_execute_func(fixture.get_inst(), func_name,
-                                               argc, argv));
+    EXPECT_FALSE(wasm_application_execute_func(
+        fixture.get_inst(), wasm_name_of(func_name), argc, argv));
     expect_exception(fixture.get_inst(), expected_exception);
 }
 
@@ -604,8 +604,8 @@ TEST_F(wasm_application_execute_func_suite, long_function_name_is_truncated)
 
     std::string long_name(200, 'a');
 
-    EXPECT_FALSE(wasm_application_execute_func(fixture.get_inst(),
-                                               long_name.c_str(), 0, NULL));
+    EXPECT_FALSE(wasm_application_execute_func(
+        fixture.get_inst(), wasm_name_of(long_name.c_str()), 0, NULL));
 
     const char *exc = wasm_runtime_get_exception(fixture.get_inst());
     ASSERT_NE(nullptr, exc);
@@ -662,8 +662,8 @@ TEST_F(wasm_application_execute_func_suite, unlinked_import_call)
 
     char *argv[] = { (char *)"7" };
 
-    EXPECT_FALSE(wasm_application_execute_func(fixture.get_inst(),
-                                               "call_import", 1, argv));
+    EXPECT_FALSE(wasm_application_execute_func(
+        fixture.get_inst(), wasm_name_of("call_import"), 1, argv));
 
     const char *exc = wasm_runtime_get_exception(fixture.get_inst());
     ASSERT_NE(nullptr, exc);
@@ -688,7 +688,8 @@ TEST_F(wasm_application_execute_func_suite, existing_exception_is_cleared)
     /* Unlike wasm_application_execute_main(), wasm_application_execute_func()
        clears an exception set before the call. */
     testing::internal::CaptureStdout();
-    bool ret = wasm_application_execute_func(inst, "void_func", 0, NULL);
+    bool ret =
+        wasm_application_execute_func(inst, wasm_name_of("void_func"), 0, NULL);
     std::string output = testing::internal::GetCapturedStdout();
 
     EXPECT_TRUE(ret);

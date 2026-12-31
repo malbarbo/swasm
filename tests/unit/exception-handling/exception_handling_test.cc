@@ -129,7 +129,8 @@ TEST_F(ExceptionHandlingTest, try_table_catches_a_throw)
         module, 8192, 8192, error_buf, sizeof(error_buf));
     ASSERT_NE(inst, nullptr) << "Instantiation failed: " << error_buf;
 
-    wasm_function_inst_t func = wasm_runtime_lookup_function(inst, "f");
+    wasm_function_inst_t func =
+        wasm_runtime_lookup_function(inst, wasm_name_of("f"));
     ASSERT_NE(func, nullptr) << "Function 'f' should be found";
 
     wasm_exec_env_t exec_env = wasm_runtime_create_exec_env(inst, 8192);
@@ -229,7 +230,8 @@ TEST_F(ExceptionHandlingTest, load_module_with_exception_handling)
         module, 8192, 8192, error_buf, sizeof(error_buf));
     ASSERT_NE(inst, nullptr) << "Instantiation failed: " << error_buf;
 
-    wasm_function_inst_t func = wasm_runtime_lookup_function(inst, "f");
+    wasm_function_inst_t func =
+        wasm_runtime_lookup_function(inst, wasm_name_of("f"));
     ASSERT_NE(func, nullptr) << "Function 'f' should be found";
 
     wasm_exec_env_t exec_env = wasm_runtime_create_exec_env(inst, 8192);
@@ -299,7 +301,8 @@ struct LoadedModule {
     {
         uint32 argv[1] = { 0 };
         bool ok = wasm_runtime_call_wasm(
-            exec_env, wasm_runtime_lookup_function(inst, func), 0, argv);
+            exec_env, wasm_runtime_lookup_function(inst, wasm_name_of(func)), 0,
+            argv);
 
         *result = argv[0];
         return ok;
@@ -325,9 +328,9 @@ reenter(wasm_exec_env_t exec_env)
 {
     wasm_module_inst_t inst = wasm_runtime_get_module_inst(exec_env);
     wasm_function_inst_t throw_inner =
-        wasm_runtime_lookup_function(inst, "throw_inner");
+        wasm_runtime_lookup_function(inst, wasm_name_of("throw_inner"));
     wasm_function_inst_t churn =
-        wasm_runtime_lookup_function(inst, reenter_calls);
+        wasm_runtime_lookup_function(inst, wasm_name_of(reenter_calls));
     char exception[128];
 
     if (wasm_runtime_call_wasm(exec_env, throw_inner, 0, NULL))
@@ -346,11 +349,11 @@ static uint32
 outer_after(const char *inner)
 {
     static NativeSymbol natives[] = {
-        { "reenter", (void *)reenter, "()", NULL },
+        { WASM_NAME("reenter"), (void *)reenter, "()", NULL },
     };
     uint32 result = 0;
 
-    EXPECT_TRUE(wasm_runtime_register_natives("env", natives, 1));
+    EXPECT_TRUE(wasm_runtime_register_natives(wasm_name_of("env"), natives, 1));
     LoadedModule m("pending_exception_gc.wasm");
     EXPECT_NE(m.exec_env, nullptr) << m.error_buf;
     reenter_calls = inner;
@@ -386,7 +389,8 @@ convert(wasm_exec_env_t exec_env)
     wasm_module_inst_t inst = wasm_runtime_get_module_inst(exec_env);
 
     wasm_runtime_call_wasm(
-        exec_env, wasm_runtime_lookup_function(inst, "throw2"), 0, NULL);
+        exec_env, wasm_runtime_lookup_function(inst, wasm_name_of("throw2")), 0,
+        NULL);
     wasm_runtime_set_exception(inst, "converted");
 }
 
@@ -397,13 +401,16 @@ hold(wasm_exec_env_t exec_env)
     char exception[128];
 
     if (wasm_runtime_call_wasm(
-            exec_env, wasm_runtime_lookup_function(inst, "throw1"), 0, NULL))
+            exec_env,
+            wasm_runtime_lookup_function(inst, wasm_name_of("throw1")), 0,
+            NULL))
         return;
     snprintf(exception, sizeof(exception), "%s",
              wasm_runtime_get_exception(inst));
     wasm_runtime_clear_exception(inst);
     wasm_runtime_call_wasm(
-        exec_env, wasm_runtime_lookup_function(inst, "trap_via_native"), 0,
+        exec_env,
+        wasm_runtime_lookup_function(inst, wasm_name_of("trap_via_native")), 0,
         NULL);
     wasm_runtime_clear_exception(inst);
     set_exception_again(inst, exception);
@@ -414,10 +421,10 @@ hold(wasm_exec_env_t exec_env)
 TEST_F(ExceptionHandlingTest, pending_exception_outlives_a_trap)
 {
     static NativeSymbol natives[] = {
-        { "hold", (void *)hold, "()", NULL },
-        { "convert", (void *)convert, "()", NULL },
+        { WASM_NAME("hold"), (void *)hold, "()", NULL },
+        { WASM_NAME("convert"), (void *)convert, "()", NULL },
     };
-    ASSERT_TRUE(wasm_runtime_register_natives("env", natives, 2));
+    ASSERT_TRUE(wasm_runtime_register_natives(wasm_name_of("env"), natives, 2));
 
     LoadedModule m("held_after_trap.wasm");
     ASSERT_NE(m.exec_env, nullptr) << m.error_buf;
@@ -438,7 +445,8 @@ call_in_other(wasm_exec_env_t exec_env, const char *func)
 
     wasm_runtime_set_module_inst(exec_env, other);
     ok = wasm_runtime_call_wasm(
-        exec_env, wasm_runtime_lookup_function(other, func), 0, NULL);
+        exec_env, wasm_runtime_lookup_function(other, wasm_name_of(func)), 0,
+        NULL);
     wasm_runtime_set_module_inst(exec_env, inst);
     if (ok)
         return;
@@ -462,9 +470,9 @@ throw_in_other(wasm_exec_env_t exec_env)
 TEST_F(ExceptionHandlingTest, tags_of_another_instance_differ)
 {
     static NativeSymbol natives[] = {
-        { "throw_in_other", (void *)throw_in_other, "()", NULL },
+        { WASM_NAME("throw_in_other"), (void *)throw_in_other, "()", NULL },
     };
-    ASSERT_TRUE(wasm_runtime_register_natives("env", natives, 1));
+    ASSERT_TRUE(wasm_runtime_register_natives(wasm_name_of("env"), natives, 1));
 
     LoadedModule m("tag_per_instance.wasm");
     ASSERT_NE(m.exec_env, nullptr) << m.error_buf;
@@ -482,9 +490,9 @@ TEST_F(ExceptionHandlingTest, tags_of_another_instance_differ)
 TEST_F(ExceptionHandlingTest, no_exnref_of_another_heap)
 {
     static NativeSymbol natives[] = {
-        { "throw_in_other", (void *)throw_in_other, "()", NULL },
+        { WASM_NAME("throw_in_other"), (void *)throw_in_other, "()", NULL },
     };
-    ASSERT_TRUE(wasm_runtime_register_natives("env", natives, 1));
+    ASSERT_TRUE(wasm_runtime_register_natives(wasm_name_of("env"), natives, 1));
 
     LoadedModule m("exnref_other_heap.wasm");
     ASSERT_NE(m.exec_env, nullptr) << m.error_buf;
@@ -574,9 +582,9 @@ call_other(wasm_exec_env_t exec_env, int32_t pass)
 TEST_F(ExceptionHandlingTest, legacy_rethrow_of_another_instance)
 {
     static NativeSymbol natives[] = {
-        { "call_other", (void *)call_other, "(i)", NULL },
+        { WASM_NAME("call_other"), (void *)call_other, "(i)", NULL },
     };
-    ASSERT_TRUE(wasm_runtime_register_natives("env", natives, 1));
+    ASSERT_TRUE(wasm_runtime_register_natives(wasm_name_of("env"), natives, 1));
 
     LoadedModule m("legacy_rethrow_other.wasm");
     ASSERT_NE(m.exec_env, nullptr) << m.error_buf;
@@ -595,7 +603,8 @@ TEST_F(ExceptionHandlingTest, legacy_deep_handlers)
 {
     LoadedModule m("legacy_deep_handlers.wasm");
     ASSERT_NE(m.exec_env, nullptr) << m.error_buf;
-    wasm_function_inst_t deep = wasm_runtime_lookup_function(m.inst, "deep");
+    wasm_function_inst_t deep =
+        wasm_runtime_lookup_function(m.inst, wasm_name_of("deep"));
     uint32 argv[1] = { 5 };
     ASSERT_TRUE(wasm_runtime_call_wasm(m.exec_env, deep, 1, argv))
         << wasm_runtime_get_exception(m.inst);

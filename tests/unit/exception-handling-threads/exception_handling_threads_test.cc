@@ -47,7 +47,9 @@ pass_on(wasm_exec_env_t exec_env)
     wasm_module_inst_t inst = wasm_runtime_get_module_inst(exec_env);
 
     wasm_runtime_call_wasm(
-        exec_env, wasm_runtime_lookup_function(inst, "throw_inner"), 0, NULL);
+        exec_env,
+        wasm_runtime_lookup_function(inst, wasm_name_of("throw_inner")), 0,
+        NULL);
     if (wasm_runtime_get_exception(sibling_inst))
         sibling_saw_exception = true;
 }
@@ -59,12 +61,12 @@ pass_on(wasm_exec_env_t exec_env)
 TEST_F(ExceptionHandlingThreadsTest, caught_exception_leaves_other_threads)
 {
     static NativeSymbol natives[] = {
-        { "pass_on", (void *)pass_on, "()", NULL },
+        { WASM_NAME("pass_on"), (void *)pass_on, "()", NULL },
     };
     uint32 size;
     uint8 *buf;
 
-    ASSERT_TRUE(wasm_runtime_register_natives("env", natives, 1));
+    ASSERT_TRUE(wasm_runtime_register_natives(wasm_name_of("env"), natives, 1));
     buf = (uint8 *)bh_read_file_to_buffer("catch_through_native.wasm", &size);
     ASSERT_NE(buf, nullptr);
 
@@ -91,7 +93,9 @@ TEST_F(ExceptionHandlingThreadsTest, caught_exception_leaves_other_threads)
 
     uint32_t argv[1] = { 0 };
     EXPECT_TRUE(wasm_runtime_call_wasm(
-        exec_env, wasm_runtime_lookup_function(inst, "catch_many"), 0, argv))
+        exec_env,
+        wasm_runtime_lookup_function(inst, wasm_name_of("catch_many")), 0,
+        argv))
         << wasm_runtime_get_exception(inst);
     EXPECT_EQ(argv[0], 10000u);
     EXPECT_FALSE(sibling_saw_exception);
@@ -117,12 +121,12 @@ started(wasm_exec_env_t exec_env)
 TEST_F(ExceptionHandlingThreadsTest, terminate_a_loop_of_throws)
 {
     static NativeSymbol natives[] = {
-        { "started", (void *)started, "()", NULL },
+        { WASM_NAME("started"), (void *)started, "()", NULL },
     };
     uint32 size;
     uint8 *buf;
 
-    ASSERT_TRUE(wasm_runtime_register_natives("env", natives, 1));
+    ASSERT_TRUE(wasm_runtime_register_natives(wasm_name_of("env"), natives, 1));
     buf = (uint8 *)bh_read_file_to_buffer("throw_loop.wasm", &size);
     ASSERT_NE(buf, nullptr);
     wasm_module_t module =
@@ -141,7 +145,8 @@ TEST_F(ExceptionHandlingThreadsTest, terminate_a_loop_of_throws)
         wasm_runtime_terminate(inst);
     });
     EXPECT_FALSE(wasm_runtime_call_wasm(
-        exec_env, wasm_runtime_lookup_function(inst, "f"), 0, NULL));
+        exec_env, wasm_runtime_lookup_function(inst, wasm_name_of("f")), 0,
+        NULL));
     terminator.join();
 
     wasm_runtime_destroy_exec_env(exec_env);
@@ -158,7 +163,8 @@ TEST_F(ExceptionHandlingThreadsTest, terminate_a_loop_of_throws)
 TEST_F(ExceptionHandlingThreadsTest, start_function_trap_leaves_the_cluster)
 {
     static NativeSymbol natives[] = {
-        { "instantiate", (void *)instantiate_trapping_start, "()i", NULL },
+        { WASM_NAME("instantiate"), (void *)instantiate_trapping_start, "()i",
+          NULL },
     };
     /* (module
          (import "env" "instantiate" (func $i (result i32)))
@@ -171,7 +177,7 @@ TEST_F(ExceptionHandlingThreadsTest, start_function_trap_leaves_the_cluster)
                               0x07, 0x06, 0x01, 0x02, 'g',  'o',  0x00, 0x01,
                               0x0a, 0x06, 0x01, 0x04, 0x00, 0x10, 0x00, 0x0b };
 
-    ASSERT_TRUE(wasm_runtime_register_natives("env", natives, 1));
+    ASSERT_TRUE(wasm_runtime_register_natives(wasm_name_of("env"), natives, 1));
     wasm_module_t module =
         wasm_runtime_load(host, sizeof(host), error_buf, sizeof(error_buf));
     ASSERT_NE(module, nullptr) << error_buf;
@@ -194,7 +200,8 @@ TEST_F(ExceptionHandlingThreadsTest, start_function_trap_leaves_the_cluster)
 
     uint32_t argv[1] = { 0 };
     EXPECT_TRUE(wasm_runtime_call_wasm(
-        exec_env, wasm_runtime_lookup_function(inst, "go"), 0, argv))
+        exec_env, wasm_runtime_lookup_function(inst, wasm_name_of("go")), 0,
+        argv))
         << wasm_runtime_get_exception(inst);
     EXPECT_EQ(argv[0], 7u);
     EXPECT_EQ(wasm_runtime_get_exception(sibling_inst), nullptr);

@@ -14,12 +14,14 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "wasm_name.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
 
 typedef struct NativeSymbol {
-    const char *symbol;
+    WASMName symbol;
     void *func_ptr;
     const char *signature;
     /* attachment which can be retrieved in native API by
@@ -29,19 +31,19 @@ typedef struct NativeSymbol {
 
 /* clang-format off */
 #define EXPORT_WASM_API(symbol) \
-    { #symbol, (void *)symbol, NULL, NULL }
+    { WASM_NAME(#symbol), (void *)symbol, NULL, NULL }
 #define EXPORT_WASM_API2(symbol) \
-    { #symbol, (void *)symbol##_wrapper, NULL, NULL }
+    { WASM_NAME(#symbol), (void *)symbol##_wrapper, NULL, NULL }
 
 #define EXPORT_WASM_API_WITH_SIG(symbol, signature) \
-    { #symbol, (void *)symbol, signature, NULL }
+    { WASM_NAME(#symbol), (void *)symbol, signature, NULL }
 #define EXPORT_WASM_API_WITH_SIG2(symbol, signature) \
-    { #symbol, (void *)symbol##_wrapper, signature, NULL }
+    { WASM_NAME(#symbol), (void *)symbol##_wrapper, signature, NULL }
 
 #define EXPORT_WASM_API_WITH_ATT(symbol, signature, attachment) \
-    { #symbol, (void *)symbol, signature, attachment }
+    { WASM_NAME(#symbol), (void *)symbol, signature, attachment }
 #define EXPORT_WASM_API_WITH_ATT2(symbol, signature, attachment) \
-    { #symbol, (void *)symbol##_wrapper, signature, attachment }
+    { WASM_NAME(#symbol), (void *)symbol##_wrapper, signature, attachment }
 /* clang-format on */
 
 /**

@@ -2,7 +2,7 @@
 #![expect(unsafe_code, reason = "calls the C functions")]
 
 use std::cell::{RefCell, RefMut};
-use std::ffi::{CStr, CString};
+use std::ffi::CString;
 use std::fs::File;
 use std::ptr::null_mut;
 use std::rc::Rc;
@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use crate::error::{Error, StartError, Trap};
-use crate::ffi::{self, ExportType, ImportType, Instance, KIND_FUNC, Module};
+use crate::ffi::{self, ExportType, ImportType, Instance, KIND_FUNC, Module, Name};
 use crate::frames::NameSections;
 use crate::host::{Exit, HostFunction};
 use crate::instance::{Env, Failure, InstanceArgs, exception};
@@ -258,7 +258,7 @@ impl<T: 'static> Session<T> {
             (0..ffi::wasm_runtime_get_export_count(module)).any(|index| {
                 let mut export = ExportType::default();
                 ffi::wasm_runtime_get_export_type(module, index, &mut export);
-                CStr::from_ptr(export.name) == name.as_c_str()
+                export.name.is(name.as_bytes())
             })
         };
         found.then_some(Export { instance, name })
@@ -268,8 +268,9 @@ impl<T: 'static> Session<T> {
     pub fn call(&mut self, func: &Export) -> Result<(), Error> {
         let instance = self.module(func.instance).instance;
         let instance = instance.expect("an instance that started");
-        // SAFETY: the instance is alive, and the name ends in a 0.
-        let function = unsafe { ffi::wasm_runtime_lookup_function(instance, func.name.as_ptr()) };
+        // SAFETY: the instance is alive, and so is the name.
+        let function =
+            unsafe { ffi::wasm_runtime_lookup_function(instance, Name::of(func.name.as_bytes())) };
         if function.is_null() {
             return Err(Error::Invalid("a call of what is not a function".into()));
         }

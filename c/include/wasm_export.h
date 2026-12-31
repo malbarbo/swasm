@@ -86,8 +86,8 @@ typedef struct WASMMemory WASMMemoryType;
 typedef WASMMemoryType *wasm_memory_type_t;
 
 typedef struct wasm_import_t {
-    const char *module_name;
-    const char *name;
+    WASMName module_name;
+    WASMName name;
     wasm_import_export_kind_t kind;
     bool linked;
     union {
@@ -99,7 +99,7 @@ typedef struct wasm_import_t {
 } wasm_import_t;
 
 typedef struct wasm_export_t {
-    const char *name;
+    WASMName name;
     wasm_import_export_kind_t kind;
     union {
         wasm_func_type_t func_type;
@@ -127,7 +127,8 @@ typedef struct wasm_frame_t {
     uint32_t module_offset;
     uint32_t func_index;
     uint32_t func_offset;
-    const char *func_name_wp;
+    /* No name if the function has none */
+    WASMName func_name_wp;
 
     uint32_t *sp;
     uint8_t *frame_ref;
@@ -219,7 +220,7 @@ typedef struct RuntimeInitArgs {
     mem_alloc_type_t mem_alloc_type;
     MemAllocOption mem_alloc_option;
 
-    const char *native_module_name;
+    WASMName native_module_name;
     NativeSymbol *native_symbols;
     uint32_t n_native_symbols;
 
@@ -549,9 +550,8 @@ wasm_runtime_is_xip_file(const uint8_t *buf, uint32_t size);
 /**
  * Callback to load a module file into a buffer in multi-module feature
  */
-typedef bool (*module_reader)(package_type_t module_type,
-                              const char *module_name, uint8_t **p_buffer,
-                              uint32_t *p_size);
+typedef bool (*module_reader)(package_type_t module_type, WASMName module_name,
+                              uint8_t **p_buffer, uint32_t *p_size);
 
 /**
  * Callback to release the buffer loaded by module_reader callback
@@ -579,7 +579,7 @@ wasm_runtime_set_module_reader(const module_reader reader,
  * @return true means success, false means failed
  */
 WASM_RUNTIME_API_EXTERN bool
-wasm_runtime_register_module(const char *module_name, wasm_module_t module,
+wasm_runtime_register_module(WASMName module_name, wasm_module_t module,
                              char *error_buf, uint32_t error_buf_size);
 
 /**
@@ -591,7 +591,7 @@ wasm_runtime_register_module(const char *module_name, wasm_module_t module,
  * @return return WASM module loaded, NULL if failed
  */
 WASM_RUNTIME_API_EXTERN wasm_module_t
-wasm_runtime_find_module_registered(const char *module_name);
+wasm_runtime_find_module_registered(WASMName module_name);
 
 /**
  * Unload a module in a build with SWASM_BUILD_MULTI_MODULE, where the runtime
@@ -950,7 +950,7 @@ wasm_runtime_get_wasi_exit_code(wasm_module_inst_t module_inst);
  */
 WASM_RUNTIME_API_EXTERN wasm_function_inst_t
 wasm_runtime_lookup_function(const wasm_module_inst_t module_inst,
-                             const char *name);
+                             WASMName name);
 
 /**
  * Get parameter count of the function instance
@@ -1145,8 +1145,7 @@ wasm_runtime_set_module_inst(wasm_exec_env_t exec_env,
  * @return The memory instance if found, NULL otherwise
  */
 WASM_RUNTIME_API_EXTERN wasm_memory_inst_t
-wasm_runtime_lookup_memory(const wasm_module_inst_t module_inst,
-                           const char *name);
+wasm_runtime_lookup_memory(const wasm_module_inst_t module_inst, WASMName name);
 
 /**
  * @brief Get the default memory instance: the memory exported as "memory",
@@ -1357,7 +1356,7 @@ wasm_application_execute_main(wasm_module_inst_t module_inst, int32_t argc,
  *   to get the exception info.
  */
 WASM_RUNTIME_API_EXTERN bool
-wasm_application_execute_func(wasm_module_inst_t module_inst, const char *name,
+wasm_application_execute_func(wasm_module_inst_t module_inst, WASMName name,
                               int32_t argc, char *argv[]);
 
 /**
@@ -1373,7 +1372,7 @@ wasm_application_execute_func(wasm_module_inst_t module_inst, const char *name,
  *   to get the exception info.
  */
 WASM_RUNTIME_API_EXTERN bool
-wasm_application_get_global(wasm_module_inst_t module_inst, const char *name);
+wasm_application_get_global(wasm_module_inst_t module_inst, WASMName name);
 
 /**
  * Get exception info of the WASM module instance.
@@ -1855,7 +1854,7 @@ wasm_table_type_get_max_size(const wasm_table_type_t table_type);
  * @return true if success, false otherwise
  */
 WASM_RUNTIME_API_EXTERN bool
-wasm_runtime_register_natives(const char *module_name,
+wasm_runtime_register_natives(WASMName module_name,
                               NativeSymbol *native_symbols,
                               uint32_t n_native_symbols);
 
@@ -1870,7 +1869,7 @@ wasm_runtime_register_natives(const char *module_name,
  *   native_raw_return_type and native_raw_set_return
  */
 WASM_RUNTIME_API_EXTERN bool
-wasm_runtime_register_natives_raw(const char *module_name,
+wasm_runtime_register_natives_raw(WASMName module_name,
                                   NativeSymbol *native_symbols,
                                   uint32_t n_native_symbols);
 
@@ -1888,7 +1887,7 @@ wasm_runtime_register_natives_raw(const char *module_name,
  * @return true if success, false otherwise
  */
 WASM_RUNTIME_API_EXTERN bool
-wasm_runtime_unregister_natives(const char *module_name,
+wasm_runtime_unregister_natives(WASMName module_name,
                                 NativeSymbol *native_symbols);
 
 /**
@@ -1903,7 +1902,7 @@ wasm_runtime_unregister_natives(const char *module_name,
  */
 WASM_RUNTIME_API_EXTERN bool
 wasm_runtime_get_export_global_inst(const wasm_module_inst_t module_inst,
-                                    const char *name,
+                                    WASMName name,
                                     wasm_global_inst_t *global_inst);
 
 /**
@@ -1918,7 +1917,7 @@ wasm_runtime_get_export_global_inst(const wasm_module_inst_t module_inst,
  */
 WASM_RUNTIME_API_EXTERN bool
 wasm_runtime_get_export_table_inst(const wasm_module_inst_t module_inst,
-                                   const char *name,
+                                   WASMName name,
                                    wasm_table_inst_t *table_inst);
 
 /**
@@ -2037,7 +2036,7 @@ wasm_runtime_sum_wasm_exec_time(wasm_module_inst_t module_inst);
  */
 WASM_RUNTIME_API_EXTERN double
 wasm_runtime_get_wasm_func_exec_time(wasm_module_inst_t inst,
-                                     const char *func_name);
+                                     WASMName func_name);
 
 /* wasm thread callback function type */
 typedef void *(*wasm_thread_callback_t)(wasm_exec_env_t, void *);
@@ -2209,8 +2208,8 @@ wasm_runtime_dump_call_stack_to_buf(wasm_exec_env_t exec_env, char *buf,
  *         and name string) if found, NULL otherwise
  */
 WASM_RUNTIME_API_EXTERN const uint8_t *
-wasm_runtime_get_custom_section(const wasm_module_t module_comm,
-                                const char *name, uint32_t *len);
+wasm_runtime_get_custom_section(const wasm_module_t module_comm, WASMName name,
+                                uint32_t *len);
 
 /**
  * Get the semantic version of swasm
@@ -2223,16 +2222,15 @@ wasm_runtime_get_version(uint32_t *major, uint32_t *minor, uint32_t *patch);
  * is linked or not with runtime registered native functions
  */
 WASM_RUNTIME_API_EXTERN bool
-wasm_runtime_is_import_func_linked(const char *module_name,
-                                   const char *func_name);
+wasm_runtime_is_import_func_linked(WASMName module_name, WASMName func_name);
 
 /**
  * Check whether an import global `(import <module_name> <global_name>
  * (global ...))` is linked or not with runtime registered native globals
  */
 WASM_RUNTIME_API_EXTERN bool
-wasm_runtime_is_import_global_linked(const char *module_name,
-                                     const char *global_name);
+wasm_runtime_is_import_global_linked(WASMName module_name,
+                                     WASMName global_name);
 
 /**
  * Enlarge the memory region for a module instance
@@ -2379,11 +2377,11 @@ WASM_RUNTIME_API_EXTERN void
 wasm_runtime_end_blocking_op(wasm_exec_env_t exec_env);
 
 WASM_RUNTIME_API_EXTERN bool
-wasm_runtime_set_module_name(wasm_module_t module, const char *name,
+wasm_runtime_set_module_name(wasm_module_t module, WASMName name,
                              char *error_buf, uint32_t error_buf_size);
 
 /* return the most recently set module name or "" if never set before */
-WASM_RUNTIME_API_EXTERN const char *
+WASM_RUNTIME_API_EXTERN WASMName
 wasm_runtime_get_module_name(wasm_module_t module);
 
 /*

@@ -165,10 +165,10 @@ globals_module(uint32_t globals)
 static Bytes lib_bytes;
 
 static bool
-read_module(package_type_t module_type, const char *module_name,
+read_module(package_type_t module_type, WASMName module_name,
             uint8_t **p_buffer, uint32_t *p_size)
 {
-    if (strcmp(module_name, "lib") != 0)
+    if (!wasm_name_is(module_name, "lib"))
         return false;
     *p_buffer = lib_bytes.data();
     *p_size = (uint32_t)lib_bytes.size();
@@ -293,7 +293,8 @@ class GCHeapGrowthTest : public testing::Test
     /* Call the export func with argc i32 arguments in argv */
     bool call(const char *func, uint32_t argc, uint32_t argv[])
     {
-        wasm_function_inst_t f = wasm_runtime_lookup_function(inst, func);
+        wasm_function_inst_t f =
+            wasm_runtime_lookup_function(inst, wasm_name_of(func));
 
         EXPECT_NE(f, nullptr) << func;
         return f && wasm_runtime_call_wasm(exec_env, f, argc, argv);

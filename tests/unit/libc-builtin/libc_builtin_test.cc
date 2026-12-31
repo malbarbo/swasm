@@ -21,8 +21,8 @@ extern uint32_t
 get_libc_builtin_export_apis(NativeSymbol **p_libc_builtin_apis);
 
 extern bool
-wasm_native_lookup_libc_builtin_global(const char *module_name,
-                                       const char *global_name,
+wasm_native_lookup_libc_builtin_global(WASMName module_name,
+                                       WASMName global_name,
                                        WASMGlobalImport *global);
 }
 
@@ -68,7 +68,7 @@ class LibcBuiltinTest : public testing::Test
         int32_t i;
 
         for (i = 0; i < n_native_symbols; i++) {
-            if (strcmp(native_symbols[i].symbol, name) == 0) {
+            if (wasm_name_is(native_symbols[i].symbol, name)) {
                 return native_symbols[i].func_ptr;
             }
         }
@@ -1604,20 +1604,20 @@ TEST_F(LibcBuiltinTest, wasm_native_lookup_libc_builtin_global)
     const char *global_name2 = "Infinity";
     WASMGlobalImport *global = &glb;
 
-    EXPECT_FALSE(
-        wasm_native_lookup_libc_builtin_global(NULL, global_name, global));
-    EXPECT_FALSE(
-        wasm_native_lookup_libc_builtin_global(module_name, NULL, global));
-    EXPECT_FALSE(
-        wasm_native_lookup_libc_builtin_global(module_name, global_name, NULL));
-    EXPECT_FALSE(wasm_native_lookup_libc_builtin_global(module_name,
-                                                        global_name, global));
-    EXPECT_FALSE(wasm_native_lookup_libc_builtin_global(module_name,
-                                                        global_name1, global));
+    EXPECT_FALSE(wasm_native_lookup_libc_builtin_global(
+        wasm_name_of(NULL), wasm_name_of(global_name), global));
+    EXPECT_FALSE(wasm_native_lookup_libc_builtin_global(
+        wasm_name_of(module_name), wasm_name_of(NULL), global));
+    EXPECT_FALSE(wasm_native_lookup_libc_builtin_global(
+        wasm_name_of(module_name), wasm_name_of(global_name), NULL));
+    EXPECT_FALSE(wasm_native_lookup_libc_builtin_global(
+        wasm_name_of(module_name), wasm_name_of(global_name), global));
+    EXPECT_FALSE(wasm_native_lookup_libc_builtin_global(
+        wasm_name_of(module_name), wasm_name_of(global_name1), global));
 
-    EXPECT_TRUE(wasm_native_lookup_libc_builtin_global(module_name1,
-                                                       global_name1, global));
+    EXPECT_TRUE(wasm_native_lookup_libc_builtin_global(
+        wasm_name_of(module_name1), wasm_name_of(global_name1), global));
 
-    EXPECT_TRUE(wasm_native_lookup_libc_builtin_global(module_name1,
-                                                       global_name2, global));
+    EXPECT_TRUE(wasm_native_lookup_libc_builtin_global(
+        wasm_name_of(module_name1), wasm_name_of(global_name2), global));
 }

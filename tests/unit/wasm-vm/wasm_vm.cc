@@ -87,18 +87,21 @@ TEST_F(WasmVMTest, Test_app1)
     ASSERT_TRUE(exec_env != NULL);
 
     /* _on_init() function doesn't exist */
-    func_inst = wasm_runtime_lookup_function(module_inst, "_on_init");
+    func_inst =
+        wasm_runtime_lookup_function(module_inst, wasm_name_of("_on_init"));
     ASSERT_TRUE(func_inst == NULL);
 
     /* on_init() function exists */
-    func_inst = wasm_runtime_lookup_function(module_inst, "on_init");
+    func_inst =
+        wasm_runtime_lookup_function(module_inst, wasm_name_of("on_init"));
     ASSERT_TRUE(func_inst != NULL);
 
     ASSERT_TRUE(wasm_runtime_call_wasm(exec_env, func_inst, 0, NULL) == true);
     ASSERT_TRUE(wasm_runtime_get_exception(module_inst) == NULL);
 
     /* call my_malloc */
-    func_inst = wasm_runtime_lookup_function(module_inst, "my_malloc");
+    func_inst =
+        wasm_runtime_lookup_function(module_inst, wasm_name_of("my_malloc"));
     ASSERT_TRUE(func_inst != NULL);
 
     /* malloc with very large size */
@@ -124,7 +127,8 @@ TEST_F(WasmVMTest, Test_app1)
     /* call memcpy */
     char *buf1 = buf + 100;
     memcpy(buf1, "123456", 7);
-    func_inst = wasm_runtime_lookup_function(module_inst, "my_memcpy");
+    func_inst =
+        wasm_runtime_lookup_function(module_inst, wasm_name_of("my_memcpy"));
     ASSERT_TRUE(func_inst != NULL);
     argv[0] = buf_offset;
     argv[1] = buf_offset + 100;
@@ -133,7 +137,8 @@ TEST_F(WasmVMTest, Test_app1)
     ASSERT_TRUE(strcmp(buf, buf1) == 0);
 
     /* call strdup */
-    func_inst = wasm_runtime_lookup_function(module_inst, "my_strdup");
+    func_inst =
+        wasm_runtime_lookup_function(module_inst, wasm_name_of("my_strdup"));
     ASSERT_TRUE(func_inst != NULL);
     argv[0] = buf_offset;
     wasm_runtime_call_wasm(exec_env, func_inst, 1, argv);
@@ -168,18 +173,21 @@ TEST_F(WasmVMTest, Test_app2)
     ASSERT_TRUE(exec_env != NULL);
 
     /* _on_init() function doesn't exist */
-    func_inst = wasm_runtime_lookup_function(module_inst, "_on_init");
+    func_inst =
+        wasm_runtime_lookup_function(module_inst, wasm_name_of("_on_init"));
     ASSERT_TRUE(func_inst == NULL);
 
     /* on_init() function exists */
-    func_inst = wasm_runtime_lookup_function(module_inst, "on_init");
+    func_inst =
+        wasm_runtime_lookup_function(module_inst, wasm_name_of("on_init"));
     ASSERT_TRUE(func_inst != NULL);
 
     ASSERT_TRUE(wasm_runtime_call_wasm(exec_env, func_inst, 0, NULL) == true);
     ASSERT_TRUE(wasm_runtime_get_exception(module_inst) == NULL);
 
     /* call my_malloc */
-    func_inst = wasm_runtime_lookup_function(module_inst, "my_malloc");
+    func_inst =
+        wasm_runtime_lookup_function(module_inst, wasm_name_of("my_malloc"));
     ASSERT_TRUE(func_inst != NULL);
 
     /* malloc 1K, should success */
@@ -198,7 +206,8 @@ TEST_F(WasmVMTest, Test_app2)
     /* call memcpy */
     char *buf1 = buf + 100;
     memcpy(buf1, "123456", 7);
-    func_inst = wasm_runtime_lookup_function(module_inst, "my_memcpy");
+    func_inst =
+        wasm_runtime_lookup_function(module_inst, wasm_name_of("my_memcpy"));
     ASSERT_TRUE(func_inst != NULL);
     argv[0] = buf_offset;
     argv[1] = buf_offset + 100;
@@ -207,7 +216,8 @@ TEST_F(WasmVMTest, Test_app2)
     ASSERT_TRUE(strcmp(buf, buf1) == 0);
 
     /* call memcmp */
-    func_inst = wasm_runtime_lookup_function(module_inst, "my_memcmp");
+    func_inst =
+        wasm_runtime_lookup_function(module_inst, wasm_name_of("my_memcmp"));
     ASSERT_TRUE(func_inst != NULL);
     argv[0] = buf_offset;
     argv[1] = buf_offset + 100;
@@ -219,7 +229,8 @@ TEST_F(WasmVMTest, Test_app2)
     /* call printf */
     char *format = buf + 200;
     memcpy(format, "string0 is %s", 13);
-    func_inst = wasm_runtime_lookup_function(module_inst, "my_printf");
+    func_inst =
+        wasm_runtime_lookup_function(module_inst, wasm_name_of("my_printf"));
     ASSERT_TRUE(func_inst != NULL);
     argv[0] = wasm_runtime_addr_native_to_app(module_inst, format);
     argv[1] = buf_offset;
@@ -228,7 +239,8 @@ TEST_F(WasmVMTest, Test_app2)
 
     /* call sprintf */
     memcpy(format, "string1 is %s", 13);
-    func_inst = wasm_runtime_lookup_function(module_inst, "my_sprintf");
+    func_inst =
+        wasm_runtime_lookup_function(module_inst, wasm_name_of("my_sprintf"));
     ASSERT_TRUE(func_inst != NULL);
     argv[0] = buf_offset + 300;
     int32 argv0_tmp = argv[0];
@@ -244,7 +256,8 @@ TEST_F(WasmVMTest, Test_app2)
 
     /* call snprintf */
     memcpy(format, "string2 is %s", 13);
-    func_inst = wasm_runtime_lookup_function(module_inst, "my_snprintf");
+    func_inst =
+        wasm_runtime_lookup_function(module_inst, wasm_name_of("my_snprintf"));
     ASSERT_TRUE(func_inst != NULL);
     argv[0] = buf_offset + 400;
     argv0_tmp = argv[0];
@@ -260,7 +273,8 @@ TEST_F(WasmVMTest, Test_app2)
     ASSERT_TRUE(argv[0] == 17);
 
     /* call puts */
-    func_inst = wasm_runtime_lookup_function(module_inst, "my_puts");
+    func_inst =
+        wasm_runtime_lookup_function(module_inst, wasm_name_of("my_puts"));
     ASSERT_TRUE(func_inst != NULL);
     argv[0] = buf_offset;
     wasm_runtime_call_wasm(exec_env, func_inst, 1, argv);
@@ -268,7 +282,8 @@ TEST_F(WasmVMTest, Test_app2)
     ASSERT_TRUE(argv[0] != (uint32)EOF);
 
     /* call putchar */
-    func_inst = wasm_runtime_lookup_function(module_inst, "my_putchar");
+    func_inst =
+        wasm_runtime_lookup_function(module_inst, wasm_name_of("my_putchar"));
     ASSERT_TRUE(func_inst != NULL);
     argv[0] = buf_offset;
     wasm_runtime_call_wasm(exec_env, func_inst, 1, argv);
@@ -276,7 +291,8 @@ TEST_F(WasmVMTest, Test_app2)
     ASSERT_TRUE(argv[0] != (uint32)EOF);
 
     /* call memmove without memory coverage*/
-    func_inst = wasm_runtime_lookup_function(module_inst, "my_memmove");
+    func_inst =
+        wasm_runtime_lookup_function(module_inst, wasm_name_of("my_memmove"));
     ASSERT_TRUE(func_inst != NULL);
     argv[0] = buf_offset + 10;
     argv[1] = buf_offset + 100;
@@ -288,7 +304,8 @@ TEST_F(WasmVMTest, Test_app2)
     ASSERT_TRUE(memcmp(buf1, "123456", 6) == 0);
 
     /* call memmove with memory coverage*/
-    func_inst = wasm_runtime_lookup_function(module_inst, "my_memmove");
+    func_inst =
+        wasm_runtime_lookup_function(module_inst, wasm_name_of("my_memmove"));
     ASSERT_TRUE(func_inst != NULL);
     argv[0] = buf_offset + 95;
     argv[1] = buf_offset + 100;
@@ -301,7 +318,8 @@ TEST_F(WasmVMTest, Test_app2)
     ASSERT_TRUE(memcmp(buf + 100, "623456", 6) == 0);
 
     /* call memset*/
-    func_inst = wasm_runtime_lookup_function(module_inst, "my_memset");
+    func_inst =
+        wasm_runtime_lookup_function(module_inst, wasm_name_of("my_memset"));
     ASSERT_TRUE(func_inst != NULL);
     argv[0] = buf_offset + 100;
     argv[1] = 48;
@@ -310,7 +328,8 @@ TEST_F(WasmVMTest, Test_app2)
     ASSERT_TRUE(memcmp(buf + 100, "000056", 6) == 0);
 
     /* call strchr*/
-    func_inst = wasm_runtime_lookup_function(module_inst, "my_strchr");
+    func_inst =
+        wasm_runtime_lookup_function(module_inst, wasm_name_of("my_strchr"));
     ASSERT_TRUE(func_inst != NULL);
     argv[0] = buf_offset;
     argv[1] = 49; // asc2 for char "1"
@@ -320,7 +339,8 @@ TEST_F(WasmVMTest, Test_app2)
     ASSERT_TRUE(buf1 - buf == 0);
 
     /* call strcmp */
-    func_inst = wasm_runtime_lookup_function(module_inst, "my_strcmp");
+    func_inst =
+        wasm_runtime_lookup_function(module_inst, wasm_name_of("my_strcmp"));
     ASSERT_TRUE(func_inst != NULL);
     argv[0] = buf_offset;
     argv[1] = buf_offset;
@@ -335,7 +355,8 @@ TEST_F(WasmVMTest, Test_app2)
     ASSERT_TRUE(argv[0] != 0);
 
     /* call strcpy */
-    func_inst = wasm_runtime_lookup_function(module_inst, "my_strcpy");
+    func_inst =
+        wasm_runtime_lookup_function(module_inst, wasm_name_of("my_strcpy"));
     ASSERT_TRUE(func_inst != NULL);
     argv[0] = buf_offset + 110;
     argv[1] = buf_offset;
@@ -345,7 +366,8 @@ TEST_F(WasmVMTest, Test_app2)
     /* call strlen */
     buf1 = buf + 110;
     memcpy(buf1, "123456\0", 7);
-    func_inst = wasm_runtime_lookup_function(module_inst, "my_strlen");
+    func_inst =
+        wasm_runtime_lookup_function(module_inst, wasm_name_of("my_strlen"));
     ASSERT_TRUE(func_inst != NULL);
     argv[0] = buf_offset + 110;
     wasm_runtime_call_wasm(exec_env, func_inst, 1, argv);
@@ -355,7 +377,8 @@ TEST_F(WasmVMTest, Test_app2)
     /* call strncmp */
     buf1 = buf + 110;
     memcpy(buf1, "123457", 6);
-    func_inst = wasm_runtime_lookup_function(module_inst, "my_strncmp");
+    func_inst =
+        wasm_runtime_lookup_function(module_inst, wasm_name_of("my_strncmp"));
     ASSERT_TRUE(func_inst != NULL);
     argv[0] = buf_offset;
     argv[1] = buf_offset + 110;
@@ -372,7 +395,8 @@ TEST_F(WasmVMTest, Test_app2)
     ASSERT_TRUE(argv[0] != 0);
 
     /* call strncpy */
-    func_inst = wasm_runtime_lookup_function(module_inst, "my_strncpy");
+    func_inst =
+        wasm_runtime_lookup_function(module_inst, wasm_name_of("my_strncpy"));
     ASSERT_TRUE(func_inst != NULL);
     argv[0] = buf_offset + 130;
     argv[1] = buf_offset;
@@ -384,7 +408,8 @@ TEST_F(WasmVMTest, Test_app2)
     ASSERT_TRUE(memcmp(buf, buf1, 6) != 0);
 
     /* call _my_calloc */
-    func_inst = wasm_runtime_lookup_function(module_inst, "my_calloc");
+    func_inst =
+        wasm_runtime_lookup_function(module_inst, wasm_name_of("my_calloc"));
     ASSERT_TRUE(func_inst != NULL);
     /* calloc, should success */
     argv[0] = 10;
@@ -402,7 +427,8 @@ TEST_F(WasmVMTest, Test_app2)
 
     /* call _my_free */
     memcpy(buf2, "123456", 6);
-    func_inst = wasm_runtime_lookup_function(module_inst, "my_free");
+    func_inst =
+        wasm_runtime_lookup_function(module_inst, wasm_name_of("my_free"));
     ASSERT_TRUE(func_inst != NULL);
     argv[0] = buf_offset1;
     wasm_runtime_call_wasm(exec_env, func_inst, 1, argv);
@@ -433,18 +459,21 @@ TEST_F(WasmVMTest, Test_app3)
     ASSERT_TRUE(exec_env != NULL);
 
     /* _on_init() function doesn't exist */
-    func_inst = wasm_runtime_lookup_function(module_inst, "_on_init");
+    func_inst =
+        wasm_runtime_lookup_function(module_inst, wasm_name_of("_on_init"));
     ASSERT_TRUE(func_inst == NULL);
 
     /* on_init() function exists */
-    func_inst = wasm_runtime_lookup_function(module_inst, "on_init");
+    func_inst =
+        wasm_runtime_lookup_function(module_inst, wasm_name_of("on_init"));
     ASSERT_TRUE(func_inst != NULL);
 
     ASSERT_TRUE(wasm_runtime_call_wasm(exec_env, func_inst, 0, NULL) == true);
     ASSERT_TRUE(wasm_runtime_get_exception(module_inst) == NULL);
 
     /* call my_malloc */
-    func_inst = wasm_runtime_lookup_function(module_inst, "my_malloc");
+    func_inst =
+        wasm_runtime_lookup_function(module_inst, wasm_name_of("my_malloc"));
     ASSERT_TRUE(func_inst != NULL);
 
     /* malloc with very large size */
@@ -467,7 +496,8 @@ TEST_F(WasmVMTest, Test_app3)
     ASSERT_EQ(wasm_runtime_addr_native_to_app(module_inst, buf), argv[0]);
 
     /* call my_malloc */
-    func_inst = wasm_runtime_lookup_function(module_inst, "my_malloc");
+    func_inst =
+        wasm_runtime_lookup_function(module_inst, wasm_name_of("my_malloc"));
     ASSERT_TRUE(func_inst != NULL);
 
     /* malloc, should success */
@@ -491,18 +521,19 @@ TEST_F(WasmVMTest, Test_app3)
 static const char *module_search_path = ".";
 static bool call_destroyer = false;
 static bool
-module_reader_callback(package_type_t module_type, const char *module_name,
+module_reader_callback(package_type_t module_type, WASMName module_name,
                        uint8 **p_buffer, uint32 *p_size)
 {
-    const char *format = "%s/%s.wasm";
-    int sz = strlen(module_search_path) + strlen("/") + strlen(module_name)
+    const char *format = "%s/%.*s.wasm";
+    int sz = strlen(module_search_path) + strlen("/") + module_name.size
              + strlen(".wasm") + 1;
     char *wasm_file_name = (char *)BH_MALLOC(sz);
     if (!wasm_file_name) {
         return false;
     }
 
-    snprintf(wasm_file_name, sz, format, module_search_path, module_name);
+    snprintf(wasm_file_name, sz, format, module_search_path,
+             WASM_NAME_ARGS(module_name));
     printf("going to open %s\n", wasm_file_name);
 
     call_destroyer = false;
@@ -530,8 +561,8 @@ TEST_F(WasmVMTest, Test_app4_single)
                                    &module_destroyer_callback);
 
     /* m1 only  */
-    ret = module_reader_callback(Wasm_Module_Bytecode, "m1", &buffer,
-                                 &buffer_size);
+    ret = module_reader_callback(Wasm_Module_Bytecode, wasm_name_of("m1"),
+                                 &buffer, &buffer_size);
     ASSERT_TRUE(ret);
     ASSERT_TRUE(buffer_size > 0);
     ASSERT_TRUE(buffer != NULL);
@@ -540,11 +571,12 @@ TEST_F(WasmVMTest, Test_app4_single)
         wasm_runtime_load(buffer, buffer_size, error_buf, sizeof(error_buf));
     ASSERT_TRUE(module != NULL);
 
-    ASSERT_FALSE(wasm_runtime_find_module_registered("m1"));
+    ASSERT_FALSE(wasm_runtime_find_module_registered(wasm_name_of("m1")));
 
-    wasm_runtime_register_module("m1", module, error_buf, sizeof(error_buf));
+    wasm_runtime_register_module(wasm_name_of("m1"), module, error_buf,
+                                 sizeof(error_buf));
 
-    ASSERT_TRUE(wasm_runtime_find_module_registered("m1"));
+    ASSERT_TRUE(wasm_runtime_find_module_registered(wasm_name_of("m1")));
 
     module_inst = wasm_runtime_instantiate(module, EightK, EightK, error_buf,
                                            sizeof(error_buf));
@@ -553,7 +585,7 @@ TEST_F(WasmVMTest, Test_app4_single)
     exec_env = wasm_runtime_create_exec_env(module_inst, EightK);
     ASSERT_TRUE(exec_env != NULL);
 
-    func_inst = wasm_runtime_lookup_function(module_inst, "f1");
+    func_inst = wasm_runtime_lookup_function(module_inst, wasm_name_of("f1"));
     ASSERT_TRUE(func_inst != NULL);
     ASSERT_FALSE(((WASMFunctionInstance *)func_inst)->is_import_func);
     ASSERT_TRUE(((WASMFunctionInstance *)func_inst)->param_cell_num == 0);
@@ -588,8 +620,8 @@ TEST_F(WasmVMTest, Test_app4_plus_one)
                                    &module_destroyer_callback);
 
     /* m2 -> m1 */
-    ret = module_reader_callback(Wasm_Module_Bytecode, "m2", &buffer,
-                                 &buffer_size);
+    ret = module_reader_callback(Wasm_Module_Bytecode, wasm_name_of("m2"),
+                                 &buffer, &buffer_size);
     ASSERT_TRUE(ret);
     ASSERT_TRUE(buffer_size > 0);
     ASSERT_TRUE(buffer != NULL);
@@ -606,7 +638,8 @@ TEST_F(WasmVMTest, Test_app4_plus_one)
     ASSERT_TRUE(exec_env != NULL);
 
     printf("------------------- m1-f1 ---------------------\n");
-    func_inst = wasm_runtime_lookup_function(module_inst, "m1-f1");
+    func_inst =
+        wasm_runtime_lookup_function(module_inst, wasm_name_of("m1-f1"));
     ASSERT_TRUE(func_inst != NULL);
     ASSERT_TRUE(((WASMFunctionInstance *)func_inst)->is_import_func);
     ASSERT_TRUE(((WASMFunctionInstance *)func_inst)->param_cell_num == 0);
@@ -619,7 +652,7 @@ TEST_F(WasmVMTest, Test_app4_plus_one)
     ASSERT_TRUE(argv[0] == 1);
 
     printf("------------------- f2 ---------------------\n");
-    func_inst = wasm_runtime_lookup_function(module_inst, "f2");
+    func_inst = wasm_runtime_lookup_function(module_inst, wasm_name_of("f2"));
     ASSERT_TRUE(func_inst != NULL);
     ASSERT_FALSE(((WASMFunctionInstance *)func_inst)->is_import_func);
     ASSERT_TRUE(((WASMFunctionInstance *)func_inst)->param_cell_num == 1);
@@ -633,7 +666,7 @@ TEST_F(WasmVMTest, Test_app4_plus_one)
     ASSERT_TRUE(argv[0] == 3);
 
     printf("------------------- f3 ---------------------\n");
-    func_inst = wasm_runtime_lookup_function(module_inst, "f3");
+    func_inst = wasm_runtime_lookup_function(module_inst, wasm_name_of("f3"));
     ASSERT_TRUE(func_inst != NULL);
     ASSERT_FALSE(((WASMFunctionInstance *)func_inst)->is_import_func);
     ASSERT_TRUE(((WASMFunctionInstance *)func_inst)->param_cell_num == 2);
@@ -664,8 +697,8 @@ TEST_F(WasmVMTest, Test_app4_family)
                                    &module_destroyer_callback);
 
     /* m3 -> m2[->m1], m1 */
-    ret = module_reader_callback(Wasm_Module_Bytecode, "m3", &buffer,
-                                 &buffer_size);
+    ret = module_reader_callback(Wasm_Module_Bytecode, wasm_name_of("m3"),
+                                 &buffer, &buffer_size);
     ASSERT_TRUE(ret);
     ASSERT_TRUE(buffer_size > 0);
     ASSERT_TRUE(buffer != NULL);
@@ -682,7 +715,7 @@ search_sub_module(const WASMModule *parent_module, const char *sub_module_name)
 {
     WASMRegisteredModule *node = (WASMRegisteredModule *)bh_list_first_elem(
         parent_module->import_module_list);
-    while (node && strcmp(node->module_name, sub_module_name)) {
+    while (node && !wasm_name_is(node->module_name, sub_module_name)) {
         node = (WASMRegisteredModule *)bh_list_elem_next(node);
     }
     return node ? (WASMModule *)node->module : NULL;
@@ -698,8 +731,8 @@ TEST_F(WasmVMTest, Test_app4_reuse)
                                    &module_destroyer_callback);
 
     /* m3 -> m2[->m1], m1 */
-    ret = module_reader_callback(Wasm_Module_Bytecode, "m3", &buffer,
-                                 &buffer_size);
+    ret = module_reader_callback(Wasm_Module_Bytecode, wasm_name_of("m3"),
+                                 &buffer, &buffer_size);
     ASSERT_TRUE(buffer != NULL);
 
     WASMModule *m3 = (WASMModule *)wasm_runtime_load(
