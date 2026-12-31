@@ -6,8 +6,15 @@ closes an item deletes its line; the commit that opens an item adds it.
 ## Next
 
 - **A valid module with a NUL in a name is refused**, with "invalid UTF-8 encoding":
-  of an import, an export or a custom section (`wasm_check_utf8_str`). The runtime keeps
-  the names as strings of C, so it has to keep their length too.
+  `plans/006-nul-in-names.md`, reviewed. In the crate, only one with the NUL in the name
+  of a custom section, and a `HostFunction` with such a name.
+- **A link error of the crate can be told as another one**, as `Failure::of`
+  (`src/instance.rs`) reads the text of the C. With `Exception: ` in the name of the
+  export, an import of another type gives a `Trap`. When the C cuts a long name inside a
+  character, the text of the C comes out in place of "the import has another type".
+- **`wasm_runtime_is_underlying_binary_freeable` does not look at the custom sections**,
+  which point to the bytes of the module: in the fast interpreter with
+  `LOAD_CUSTOM_SECTION` it says that they can be freed. The crate has no such build.
 - **A fault that no handler takes can call `signal_callback` without end**: each thread
   saves the handler of before, and the second one saves `signal_callback` itself
   (`os_thread_signal_init`). Only a build with the hardware bound check has it, and the
