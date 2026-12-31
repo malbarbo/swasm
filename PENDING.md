@@ -5,8 +5,6 @@ closes an item deletes its line; the commit that opens an item adds it.
 
 ## Next
 
-- **`wasm_table_copy(NULL)` reads the null**, where the copies of a memory and of a
-  global give `NULL`. Read in the code, as the next two.
 - **`wasm_global_copy` does not copy the `store`**, so a copy, such as each global of
   `wasm_instance_exports`, gives no reference and no host info.
 - **The C API loses the type of the elements of a table with the GC**: what

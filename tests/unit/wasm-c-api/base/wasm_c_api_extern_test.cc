@@ -126,11 +126,7 @@ TEST_F(WasmCApiExternTest, table_reports_its_shape_and_bounds_grow)
     EXPECT_EQ(wasm_table_size(table), wasm_table_size(copy));
     wasm_table_delete(copy);
 
-    /* wasm_table_copy(nullptr) is not called here: unlike wasm_memory_copy()
-       and wasm_global_copy(), wasm_table_copy() dereferences its argument
-       before any null check and would segfault.  TODO: guard wasm_table_copy()
-       in c/capi/wasm_c_api.c and cover the null case once it
-       returns NULL. */
+    EXPECT_EQ(nullptr, wasm_table_copy(nullptr));
     EXPECT_EQ(nullptr, wasm_table_type(nullptr));
     EXPECT_EQ(0u, wasm_table_size(nullptr));
 }

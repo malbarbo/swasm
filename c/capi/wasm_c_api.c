@@ -3792,6 +3792,10 @@ wasm_table_copy(const wasm_table_t *src)
 {
     wasm_table_t *table;
 
+    if (!src) {
+        return NULL;
+    }
+
     if (!(table = wasm_table_new_basic(src->store, src->type))) {
         return NULL;
     }
