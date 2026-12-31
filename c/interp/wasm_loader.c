@@ -252,8 +252,8 @@ check_buf1(const uint8 *buf, const uint8 *buf_end, uint32 length,
 #define read_leb_memarg(p, p_end, res) read_leb_uint32(p, p_end, res)
 #endif
 
-static char *
-type2str(uint8 type)
+const char *
+wasm_loader_type_name(uint8 type)
 {
     char *type_str[] = { "v128", "f64", "f32", "i64", "i32" };
 #if WASM_ENABLE_GC != 0
@@ -809,7 +809,7 @@ pop_const_expr_stack(ConstExprContext *ctx, uint8 *p_flag, uint8 type,
                                     ref_type, ctx->module->types,
                                     ctx->module->type_count)) {
         set_error_buf_v(error_buf, error_buf_size, "%s%s%s",
-                        "type mismatch: expect ", type2str(type),
+                        "type mismatch: expect ", wasm_loader_type_name(type),
                         " but got other");
         return false;
     }
@@ -9525,8 +9525,8 @@ check_stack_top_values(WASMLoaderContext *ctx, uint8 *frame_ref,
     for (i = 0; i < type_cell_num; i++) {
         if (*(frame_ref - 1 - i) != type) {
             set_error_buf_v(error_buf, error_buf_size, "%s%s%s",
-                            "type mismatch: expect ", type2str(type),
-                            " but got other");
+                            "type mismatch: expect ",
+                            wasm_loader_type_name(type), " but got other");
             return false;
         }
     }
@@ -9539,15 +9539,15 @@ check_stack_top_values(WASMLoaderContext *ctx, uint8 *frame_ref,
                                     ref_type, ctx->module->types,
                                     ctx->module->type_count)) {
         set_error_buf_v(error_buf, error_buf_size, "%s%s%s",
-                        "type mismatch: expect ", type2str(type),
+                        "type mismatch: expect ", wasm_loader_type_name(type),
                         " but got other");
         return false;
     }
     for (i = 0; i < type_cell_num - 1; i++) {
         if (*(frame_ref - 2 - i) != *(frame_ref - 1)) {
             set_error_buf_v(error_buf, error_buf_size, "%s%s%s",
-                            "type mismatch: expect ", type2str(type),
-                            " but got other");
+                            "type mismatch: expect ",
+                            wasm_loader_type_name(type), " but got other");
             return false;
         }
     }
@@ -9578,8 +9578,8 @@ check_stack_pop(WASMLoaderContext *ctx, uint8 type, char *error_buf,
             if (type == VALUE_TYPE_ANY_REF || wasm_is_type_reftype(type))
                 return true;
             set_error_buf_v(error_buf, error_buf_size, "%s%s%s",
-                            "type mismatch: expect ", type2str(type),
-                            " but got other");
+                            "type mismatch: expect ",
+                            wasm_loader_type_name(type), " but got other");
             return false;
         }
 #endif
@@ -13216,8 +13216,8 @@ check_tail_call_results(const WASMModule *module, const WASMFuncType *callee,
 
         if (callee->types[callee->param_count + i] != type) {
             set_error_buf_v(error_buf, error_buf_size, "%s%s%s",
-                            "type mismatch: expect ", type2str(type),
-                            " but got other");
+                            "type mismatch: expect ",
+                            wasm_loader_type_name(type), " but got other");
             return false;
         }
     }
@@ -13608,10 +13608,11 @@ check_block_stack(WASMLoaderContext *loader_ctx, BranchBlock *block,
                         && return_cell_num > 0)
                 ? "instruction"
                 : "block",
-            return_cell_num > 0 ? type2str(return_types[0]) : "",
+            return_cell_num > 0 ? wasm_loader_type_name(return_types[0]) : "",
             " but stack has ",
-            available_stack_cell > 0 ? type2str(*(loader_ctx->frame_ref - 1))
-                                     : "");
+            available_stack_cell > 0
+                ? wasm_loader_type_name(*(loader_ctx->frame_ref - 1))
+                : "");
         goto fail;
 #else
         set_error_buf(error_buf, error_buf_size,
@@ -14809,10 +14810,10 @@ re_scan:
                         snprintf(error_buf, error_buf_size,
                                  "type mismatch: instruction requires [%s] "
                                  "but stack has [%s]",
-                                 type2str(tag_type->types[tti]),
-                                 stack_empty
-                                     ? ""
-                                     : type2str(*(loader_ctx->frame_ref - 1)));
+                                 wasm_loader_type_name(tag_type->types[tti]),
+                                 stack_empty ? ""
+                                             : wasm_loader_type_name(*(
+                                                   loader_ctx->frame_ref - 1)));
                         goto fail;
                     }
                 }

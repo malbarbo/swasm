@@ -104,6 +104,10 @@ wasm_loader_find_block_addr(WASMExecEnv *exec_env, BlockAddr *block_addr_cache,
                             const uint8 *code_end_addr, uint8 block_type,
                             uint8 **p_else_addr, uint8 **p_end_addr);
 
+/* The name of a value type, for a message */
+const char *
+wasm_loader_type_name(uint8 type);
+
 #ifdef __cplusplus
 }
 #endif
