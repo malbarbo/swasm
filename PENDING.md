@@ -12,9 +12,9 @@ closes an item deletes its line; the commit that opens an item adds it.
   delete ignore.
 - **A warning of GCC in `wasm_loader.c`**: with the GC, the assignment of
   `linked_type_module` discards a `const`.
-- **Functions of the C API that do nothing**: `wasm_runtime_call_func_ref_a` and `_v`
-  give `false` with no exception, `wasm_global_get` does not read a global that the host
-  made, and `wasm_table_grow` and `wasm_memory_grow` always fail. To write or to remove.
+- **Functions of the C API that do nothing**: `wasm_global_get` does not read a global
+  that the host made, and `wasm_table_grow` and `wasm_memory_grow` always fail. To write
+  or to remove.
 - **To end a blocked thread stalls the others**: `set_thread_end_flags` waits, with the
   locks of the clusters, until the thread leaves its blocking operation, and one that no
   signal ends, such as `getaddrinfo` of glibc, keeps every user of the thread manager

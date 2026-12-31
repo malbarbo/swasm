@@ -620,50 +620,6 @@ wasm_runtime_call_func_ref(wasm_exec_env_t exec_env,
                            uint32_t argv[]);
 
 /**
- * Call the given WASM function object with provided results space
- * and arguments (bytecode and AoT).
- *
- * @param exec_env the execution environment to call the function,
- *   which must be created from wasm_create_exec_env()
- * @param func_obj the function object to call
- * @param num_results the number of results
- * @param results the pre-alloced pointer to get the results
- * @param num_args the number of arguments
- * @param args the arguments
- *
- * @return true if success, false otherwise and exception will be thrown,
- *   the caller can call wasm_runtime_get_exception to get the exception
- *   info.
- */
-WASM_RUNTIME_API_EXTERN bool
-wasm_runtime_call_func_ref_a(wasm_exec_env_t exec_env,
-                             const wasm_func_obj_t func_obj,
-                             uint32_t num_results, wasm_val_t results[],
-                             uint32_t num_args, wasm_val_t *args);
-
-/**
- * Call the given WASM function object with provided results space and
- * variant arguments (bytecode and AoT).
- *
- * @param exec_env the execution environment to call the function,
- *   which must be created from wasm_create_exec_env()
- * @param func_obj the function object to call
- * @param num_results the number of results
- * @param results the pre-alloced pointer to get the results
- * @param num_args the number of arguments
- * @param ... the variant arguments
- *
- * @return true if success, false otherwise and exception will be thrown,
- *   the caller can call wasm_runtime_get_exception to get the exception
- *   info.
- */
-WASM_RUNTIME_API_EXTERN bool
-wasm_runtime_call_func_ref_v(wasm_exec_env_t exec_env,
-                             const wasm_func_obj_t func_obj,
-                             uint32_t num_results, wasm_val_t results[],
-                             uint32_t num_args, ...);
-
-/**
  * Create an externref object with host object
  *
  * @param exec_env the execution environment

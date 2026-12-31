@@ -529,26 +529,6 @@ wasm_runtime_call_func_ref(WASMExecEnv *exec_env,
 }
 
 bool
-wasm_runtime_call_func_ref_a(WASMExecEnv *exec_env,
-                             const WASMFuncObjectRef func_obj,
-                             uint32 num_results, wasm_val_t results[],
-                             uint32 num_args, wasm_val_t *args)
-{
-    /* TODO */
-    return false;
-}
-
-bool
-wasm_runtime_call_func_ref_v(wasm_exec_env_t exec_env,
-                             const WASMFuncObjectRef func_obj,
-                             uint32 num_results, wasm_val_t results[],
-                             uint32 num_args, ...)
-{
-    /* TODO */
-    return false;
-}
-
-bool
 wasm_obj_is_instance_of_defined_type(WASMObjectRef obj, WASMType *defined_type,
                                      WASMModuleCommon *const module)
 {
