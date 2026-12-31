@@ -10,6 +10,8 @@ closes an item deletes its line; the commit that opens an item adds it.
   message, as only the exports have it (`check_export_types`).
 - **`wasm_instance_delete` reads a `NULL` instance**, which the other functions that
   delete ignore.
+- **A warning of GCC in `wasm_loader.c`**: with the GC, the assignment of
+  `linked_type_module` discards a `const`.
 - **Functions of the C API that do nothing**: `wasm_runtime_call_func_ref_a` and `_v`
   give `false` with no exception, `wasm_global_get` does not read a global that the host
   made, and `wasm_table_grow` and `wasm_memory_grow` always fail. To write or to remove.
