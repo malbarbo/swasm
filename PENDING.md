@@ -5,8 +5,6 @@ closes an item deletes its line; the commit that opens an item adds it.
 
 ## Next
 
-- **`wasm_global_copy` does not copy the `store`**, so a copy, such as each global of
-  `wasm_instance_exports`, gives no reference and no host info.
 - **The C API loses the type of the elements of a table with the GC**: what
   `wasm_runtime_get_export_table_type` and `wasm_runtime_get_table_inst_elem_type` say
   of a typed reference is thrown away.

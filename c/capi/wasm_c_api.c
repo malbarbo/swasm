@@ -3496,6 +3496,7 @@ wasm_global_copy(const wasm_global_t *src)
         goto failed;
     }
 
+    global->store = src->store;
     global->kind = WASM_EXTERN_GLOBAL;
     global->type = wasm_globaltype_copy(src->type);
     if (!global->type) {
