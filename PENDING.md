@@ -5,10 +5,11 @@ closes an item deletes its line; the commit that opens an item adds it.
 
 ## Next
 
-- **With the GC, the C API has only `funcref` among the references**: a module that
-  exports a table of another type, such as `externref` or `(ref null $t)`, gives no
-  exports in `wasm_module_exports`, and `wasm_instance_new` fails. `wasm_valkind_t` has
-  nothing for the types of the GC, so what the API says of them is to be decided.
+- **With the GC, the C API does not say why an import is not taken**: one with a
+  reference type other than `funcref` leaves `wasm_module_imports` empty, with no
+  message, as only the exports have it (`check_export_types`).
+- **`wasm_instance_delete` reads a `NULL` instance**, which the other functions that
+  delete ignore.
 - **Functions of the C API that do nothing**: `wasm_runtime_call_func_ref_a` and `_v`
   give `false` with no exception, `wasm_global_get` does not read a global that the host
   made, and `wasm_table_grow` and `wasm_memory_grow` always fail. To write or to remove.

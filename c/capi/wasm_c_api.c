@@ -11,6 +11,9 @@
 #include "include/wasm_export.h"
 #include "runtime/wasm_memory.h"
 #include "interp/wasm_runtime.h"
+#if WASM_ENABLE_GC != 0
+#include "interp/wasm_loader.h"
+#endif
 
 #if WASM_ENABLE_THREAD_MGR != 0
 #include "threads/thread_manager.h"
@@ -2660,9 +2663,72 @@ failed_importtype_new:
     wasm_importtype_vec_delete(out);
 }
 
+/* Whether the API has the types of each export, or a message with the first one
+   that it does not have */
+static bool
+check_export_types(const WASMModuleCommon *module_comm, char *error_buf,
+                   uint32 error_buf_size)
+{
+#if WASM_ENABLE_GC != 0
+    const WASMModule *module = (const WASMModule *)module_comm;
+    uint32 i, j;
+
+    for (i = 0; i < module->export_count; i++) {
+        const WASMExport *export = module->exports + i;
+        const uint8 *types;
+        uint32 type_count = 1;
+        uint8 type;
+
+        if (export->kind == EXPORT_KIND_FUNC) {
+            WASMFuncType *func_type;
+
+            wasm_runtime_get_export_func_type(module_comm, export, &func_type);
+            types = func_type->types;
+            type_count = func_type->param_count + func_type->result_count;
+        }
+        else if (export->kind == EXPORT_KIND_GLOBAL) {
+            bool is_mutable;
+
+            wasm_runtime_get_export_global_type(module_comm, export, &type,
+                                                &is_mutable);
+            types = &type;
+        }
+        else if (export->kind == EXPORT_KIND_TABLE) {
+            WASMRefType *ref_type;
+            uint32 min_size, max_size;
+
+            wasm_runtime_get_export_table_type(module_comm, export, &type,
+                                               &ref_type, &min_size, &max_size);
+            types = &type;
+        }
+        else {
+            continue;
+        }
+
+        for (j = 0; j < type_count; j++) {
+            /* funcref has a kind of its own, and the others have this one */
+            if (val_type_rt_2_valkind(types[j]) == WASM_EXTERNREF) {
+                snprintf(error_buf, error_buf_size,
+                         "with the GC, the C API does not have the type %s, "
+                         "of the export \"%.*s\"",
+                         wasm_loader_type_name(types[j]),
+                         WASM_NAME_ARGS(export->name));
+                return false;
+            }
+        }
+    }
+#else
+    (void)module_comm;
+    (void)error_buf;
+    (void)error_buf_size;
+#endif
+    return true;
+}
+
 void
 wasm_module_exports(const wasm_module_t *module, wasm_exporttype_vec_t *out)
 {
+    char error_buf[128] = { 0 };
     uint32 i, export_count = 0;
     wasm_byte_vec_t name = { 0 };
     wasm_externtype_t *extern_type = NULL;
@@ -2679,6 +2745,12 @@ wasm_module_exports(const wasm_module_t *module, wasm_exporttype_vec_t *out)
         return;
     }
     os_mutex_unlock(&module_ex->lock);
+
+    if (!check_export_types(*module, error_buf, sizeof(error_buf))) {
+        LOG_ERROR("%s failed: %s", __FUNCTION__, error_buf);
+        wasm_exporttype_vec_new_empty(out);
+        return;
+    }
 
     if ((*module)->module_type == Wasm_Module_Bytecode) {
         export_count = MODULE_INTERP(module)->export_count;
@@ -4587,6 +4659,10 @@ wasm_instance_new_with_args_ex(wasm_store_t *store, const wasm_module_t *module,
      */
 
     WASM_C_DUMP_PROC_MEM();
+
+    /* before the start function runs */
+    if (!check_export_types(*module, sub_error_buf, sizeof(sub_error_buf)))
+        goto failed;
 
     instance = malloc_internal(sizeof(wasm_instance_t));
     if (!instance) {
