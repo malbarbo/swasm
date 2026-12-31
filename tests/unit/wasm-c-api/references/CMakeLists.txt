@@ -12,6 +12,7 @@ set(SWASM_BUILD_GC 0)
 set(SWASM_BUILD_REF_TYPES 1)
 # The instance of a thread takes the globals that the host gave to its parent
 set(SWASM_BUILD_THREAD_MGR 1)
+set(SWASM_BUILD_DUMP_CALL_STACK 1)
 # It has the globals of the runtime, which a module may import with them
 set(SWASM_BUILD_LIBC_BUILTIN 1)
 

@@ -107,6 +107,7 @@ wasm_exec_env_create_internal(struct WASMModuleInstanceCommon *module_inst,
     if (os_cond_init(&exec_env->wait_cond) != 0)
         goto fail3;
 
+    exec_env->owner_inst = module_inst;
 #endif
 
 #ifdef OS_ENABLE_HW_BOUND_CHECK
@@ -346,7 +347,7 @@ void
 wasm_exec_env_stop(WASMExecEnv *exec_env)
 {
     WASM_SUSPEND_FLAGS_FETCH_OR(exec_env->suspend_flags,
-                                WASM_SUSPEND_FLAG_TERMINATE);
+                                WASM_SUSPEND_FLAG_STOP);
 }
 #endif
 
@@ -359,6 +360,6 @@ wasm_exec_env_is_stopped(WASMExecEnv *exec_env)
     WASM_SUSPEND_FLAGS_LOCK(exec_env->wait_lock);
     flags = WASM_SUSPEND_FLAGS_GET(exec_env->suspend_flags);
     WASM_SUSPEND_FLAGS_UNLOCK(exec_env->wait_lock);
-    return (flags & WASM_SUSPEND_FLAG_TERMINATE) != 0;
+    return (flags & WASM_SUSPEND_FLAG_END_MASK) != 0;
 }
 #endif

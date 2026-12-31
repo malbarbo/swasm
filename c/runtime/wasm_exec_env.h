@@ -90,6 +90,10 @@ typedef struct WASMExecEnv {
     /* pointer to the cluster */
     WASMCluster *cluster;
 
+    /* The instance that it was created for: module_inst is another one during
+       a call to a function of that one */
+    struct WASMModuleInstanceCommon *owner_inst;
+
     /* used to support debugger */
     korp_mutex wait_lock;
     korp_cond wait_cond;
@@ -305,6 +309,13 @@ wasm_exec_env_set_module_inst(
 void
 wasm_exec_env_restore_module_inst(
     WASMExecEnv *exec_env, struct WASMModuleInstanceCommon *const module_inst);
+
+/* The exception of the code that the host stopped */
+#if WASM_ENABLE_THREAD_MGR != 0
+#define WASM_STOP_MESSAGE "terminated by user"
+#else
+#define WASM_STOP_MESSAGE "stopped"
+#endif
 
 #if WASM_ENABLE_STOP != 0 && WASM_ENABLE_THREAD_MGR == 0
 #if WASM_SUSPEND_FLAGS_IS_ATOMIC == 0

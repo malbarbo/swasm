@@ -12,6 +12,10 @@ closes an item deletes its line; the commit that opens an item adds it.
 - **Functions of the C API that do nothing**: `wasm_runtime_call_func_ref_a` and `_v`
   give `false` with no exception, `wasm_global_get` does not read a global that the host
   made, and `wasm_table_grow` and `wasm_memory_grow` always fail. To write or to remove.
+- **To end a blocked thread stalls the others**: `set_thread_end_flags` waits, with the
+  locks of the clusters, until the thread leaves its blocking operation, and one that no
+  signal ends, such as `getaddrinfo` of glibc, keeps every user of the thread manager
+  waiting. To set the flags with the locks, and to wake the threads without them.
 - **The fuzzer has only the features of `c/crate.txt`**: the branch hints, the
   custom name section, SIMD, threads, memory64, multi-memory and stringref are not
   fuzzed.
@@ -74,11 +78,11 @@ closes an item deletes its line; the commit that opens an item adds it.
   which would also end the search through all the modules of the session.
 - **The crate checks again that a function is linked** (`check_functions`,
   `wasi_has`), as the C only warns, and takes `f` for `_f`.
-- **With the thread manager, to clear an exception also clears a stop**
-  (`wasm_set_exception`), of `wasm_runtime_terminate` or of `wasm_cluster_cancel_thread`.
-  The crate does not have it, and nothing clears its stop. A bit of its own in the
-  `ExecEnv` would do, once it is decided whether an instance that was terminated may run
-  again, as it can today after `wasm_runtime_clear_exception`.
+- **The exception is of the instance and the flags that end the code are of the
+  `ExecEnv`**: with the thread manager and two exec_envs that the host made for one
+  instance, the trap of one fails the call of the other, and a function of the runtime
+  that sets an exception marks the first one found (`wasm_clusters_search_exec_env`). An
+  exception in the `ExecEnv` would do.
 - **A call that fails prints its frames if nothing took the callback**, and the C
   API keeps its own copy of them: both could go through the callback.
 - **The directories of WASI are given as `guest::host`**, so some paths are refused.

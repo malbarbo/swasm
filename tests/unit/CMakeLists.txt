@@ -78,6 +78,7 @@ foreach(_suite
     shared-utils
     stop
     stop/legacy
+    stop/threads
     table/general-32
     table/general-64
     thread/pthread

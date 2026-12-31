@@ -703,6 +703,11 @@ wasm_set_exception(WASMModuleInstance *module, const char *exception);
 void
 wasm_set_exception_local(WASMModuleInstance *module, const char *exception);
 
+/* Gives an exception to the instance if the call that failed left none, such as
+   in a thread that was cancelled */
+void
+wasm_explain_failed_call(WASMModuleInstance *module);
+
 void
 wasm_set_exception_with_id(WASMModuleInstance *module_inst, uint32 id);
 

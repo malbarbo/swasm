@@ -2732,6 +2732,30 @@ fail:
     return ret;
 }
 
+#if WASM_ENABLE_THREAD_MGR != 0
+/* Whether exec_env, of this thread, is of another instance and runs no more
+   code: a call in it would leave the exception of that one in this one */
+static bool
+is_ended_elsewhere(WASMExecEnv *exec_env, const WASMModuleInstance *module_inst)
+{
+    return exec_env->module_inst != (WASMModuleInstanceCommon *)module_inst
+           && wasm_cluster_is_ended_for_good(exec_env);
+}
+#endif
+
+/* Gives back the exec_env that was borrowed for a call in module_inst */
+static void
+restore_module_inst(WASMExecEnv *exec_env, WASMModuleInstance *module_inst,
+                    WASMModuleInstanceCommon *module_inst_old)
+{
+    wasm_exec_env_restore_module_inst(exec_env, module_inst_old);
+#if WASM_ENABLE_THREAD_MGR != 0
+    /* The stop came during the call, and its exception is of the other one */
+    if (is_ended_elsewhere(exec_env, module_inst))
+        wasm_set_exception_local(module_inst, NULL);
+#endif
+}
+
 static bool
 execute_malloc_function(WASMModuleInstance *module_inst, WASMExecEnv *exec_env,
                         WASMFunctionInstance *malloc_func,
@@ -2802,6 +2826,10 @@ execute_malloc_function(WASMModuleInstance *module_inst, WASMExecEnv *exec_env,
             }
         }
         else {
+#if WASM_ENABLE_THREAD_MGR != 0
+            if (is_ended_elsewhere(exec_env, module_inst))
+                return false;
+#endif
             /* Temporarily replace exec_env's module inst with current
                module inst to ensure that the exec_env's module inst
                is the correct one. */
@@ -2817,8 +2845,7 @@ execute_malloc_function(WASMModuleInstance *module_inst, WASMExecEnv *exec_env,
         ret = wasm_call_function(exec_env, retain_func, 1, argv.u32);
 
     if (module_inst_old)
-        /* Restore the existing exec_env's module inst */
-        wasm_exec_env_restore_module_inst(exec_env, module_inst_old);
+        restore_module_inst(exec_env, module_inst, module_inst_old);
 
     if (exec_env_created)
         wasm_exec_env_destroy(exec_env_created);
@@ -2892,6 +2919,10 @@ execute_free_function(WASMModuleInstance *module_inst, WASMExecEnv *exec_env,
             }
         }
         else {
+#if WASM_ENABLE_THREAD_MGR != 0
+            if (is_ended_elsewhere(exec_env, module_inst))
+                return false;
+#endif
             /* Temporarily replace exec_env's module inst with current
                module inst to ensure that the exec_env's module inst
                is the correct one. */
@@ -2904,8 +2935,7 @@ execute_free_function(WASMModuleInstance *module_inst, WASMExecEnv *exec_env,
     ret = wasm_call_function(exec_env, free_func, argc, argv.u32);
 
     if (module_inst_old)
-        /* Restore the existing exec_env's module inst */
-        wasm_exec_env_restore_module_inst(exec_env, module_inst_old);
+        restore_module_inst(exec_env, module_inst, module_inst_old);
 
     if (exec_env_created)
         wasm_exec_env_destroy(exec_env_created);
@@ -3939,6 +3969,7 @@ wasm_instantiate(WASMModule *module, WASMModuleInstance *parent,
 #endif
     if (!execute_post_instantiate_functions(module_inst, is_sub_inst,
                                             exec_env_main)) {
+        wasm_explain_failed_call(module_inst);
         set_error_buf(error_buf, error_buf_size, module_inst->cur_exception);
         goto fail;
     }
@@ -4276,6 +4307,22 @@ interp_call_wasm(WASMModuleInstance *module_inst, WASMExecEnv *exec_env,
 #endif
 }
 
+/* Whether the call that ended gave its results */
+static bool
+call_succeeded(WASMModuleInstance *module_inst, WASMExecEnv *exec_env)
+{
+    if (wasm_copy_exception(module_inst, NULL))
+        return false;
+#if WASM_ENABLE_THREAD_MGR != 0
+    /* The code ended before its results also with no exception: the thread was
+       cancelled, or the exception was cleared in another thread */
+    return !wasm_cluster_is_thread_terminated(exec_env);
+#else
+    (void)exec_env;
+    return true;
+#endif
+}
+
 bool
 wasm_call_function(WASMExecEnv *exec_env, WASMFunctionInstance *function,
                    unsigned argc, uint32 argv[])
@@ -4295,7 +4342,7 @@ wasm_call_function(WASMExecEnv *exec_env, WASMFunctionInstance *function,
     module_inst->cur_exec_env = exec_env;
 
     interp_call_wasm(module_inst, exec_env, function, argc, argv);
-    return !wasm_copy_exception(module_inst, NULL);
+    return call_succeeded(module_inst, exec_env);
 }
 
 #if WASM_ENABLE_PERF_PROFILING != 0 || WASM_ENABLE_DUMP_CALL_STACK != 0
@@ -4685,7 +4732,7 @@ call_indirect(WASMExecEnv *exec_env, uint32 tbl_idx, uint32 tbl_elem_idx,
                                                &linked_func)))
             goto got_exception;
         interp_call_wasm(module_inst, exec_env, func_inst, argc, argv);
-        return !wasm_copy_exception(module_inst, NULL);
+        return call_succeeded(module_inst, exec_env);
     }
 #endif
 
@@ -4716,7 +4763,7 @@ call_indirect(WASMExecEnv *exec_env, uint32 tbl_idx, uint32 tbl_elem_idx,
 
     interp_call_wasm(module_inst, exec_env, func_inst, argc, argv);
 
-    return !wasm_copy_exception(module_inst, NULL);
+    return call_succeeded(module_inst, exec_env);
 
 got_exception:
     return false;
@@ -5006,8 +5053,9 @@ wasm_interp_copy_callstack(WASMExecEnv *exec_env, WASMCApiFrame *buffer,
 #endif // WASM_ENABLE_COPY_CALL_STACK
 
 #if WASM_ENABLE_DUMP_CALL_STACK != 0
-bool
-wasm_interp_create_call_stack(struct WASMExecEnv *exec_env)
+/* Assumes that the exception lock of the instance is locked */
+static bool
+create_call_stack(struct WASMExecEnv *exec_env)
 {
     WASMModuleInstance *module_inst =
         (WASMModuleInstance *)wasm_exec_env_get_module_inst(exec_env);
@@ -5136,6 +5184,20 @@ wasm_interp_create_call_stack(struct WASMExecEnv *exec_env)
     return true;
 }
 
+bool
+wasm_interp_create_call_stack(struct WASMExecEnv *exec_env)
+{
+    WASMModuleInstance *module_inst =
+        (WASMModuleInstance *)wasm_exec_env_get_module_inst(exec_env);
+    bool ret;
+
+    /* The threads of the host that run the instance share its frames */
+    exception_lock(module_inst);
+    ret = create_call_stack(exec_env);
+    exception_unlock(module_inst);
+    return ret;
+}
+
 #define PRINT_OR_DUMP()                                                   \
     do {                                                                  \
         total_len +=                                                      \
@@ -5161,12 +5223,13 @@ wasm_interp_dump_call_stack(struct WASMExecEnv *exec_env, bool print, char *buf,
         return 0;
     }
 
+    exception_lock(module_inst);
     total_frames = (uint32)bh_vector_size(module_inst->frames);
     if (total_frames == 0) {
+        exception_unlock(module_inst);
         return 0;
     }
 
-    exception_lock(module_inst);
     snprintf(line_buf, sizeof(line_buf), "\n");
     PRINT_OR_DUMP();
 
@@ -5245,9 +5308,17 @@ void
 wasm_interp_report_stop(WASMModuleInstance *module_inst,
                         struct WASMExecEnv *exec_env)
 {
-#if WASM_ENABLE_STOP != 0 && WASM_ENABLE_THREAD_MGR == 0
-    if (wasm_exec_env_is_stopped(exec_env) && !wasm_get_exception(module_inst))
-        wasm_set_exception(module_inst, "stopped");
+#if WASM_ENABLE_STOP != 0
+    uint32 flags;
+
+    WASM_SUSPEND_FLAGS_LOCK(exec_env->wait_lock);
+    flags = WASM_SUSPEND_FLAGS_GET(exec_env->suspend_flags);
+    WASM_SUSPEND_FLAGS_UNLOCK(exec_env->wait_lock);
+    if ((flags & WASM_SUSPEND_FLAG_STOP)
+        && !wasm_copy_exception(module_inst, NULL))
+        /* only here: the other threads that have to end have the flag, and
+           the instance may have an exec_env that goes on */
+        wasm_set_exception_local(module_inst, WASM_STOP_MESSAGE);
 #endif
 }
 

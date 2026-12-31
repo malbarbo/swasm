@@ -2726,6 +2726,14 @@ wasm_set_exception_local(WASMModuleInstance *module_inst, const char *exception)
 }
 
 void
+wasm_explain_failed_call(WASMModuleInstance *module_inst)
+{
+    if (!wasm_copy_exception(module_inst, NULL))
+        wasm_set_exception_local(module_inst,
+                                 "the call ended before its results");
+}
+
+void
 wasm_set_exception(WASMModuleInstance *module_inst, const char *exception)
 {
 #if WASM_ENABLE_THREAD_MGR != 0
@@ -2861,6 +2869,10 @@ wasm_runtime_clear_exception(WASMModuleInstanceCommon *module_inst_comm)
     bh_assert(module_inst_comm->module_type == Wasm_Module_Bytecode
               || module_inst_comm->module_type == Wasm_Module_AoT);
     wasm_runtime_set_exception(module_inst_comm, NULL);
+#if WASM_ENABLE_THREAD_MGR != 0
+    /* The exec_envs that the host made for the instance have a cluster each */
+    wasm_clusters_clear_trap(module_inst_comm);
+#endif
 }
 
 void
@@ -2870,7 +2882,10 @@ wasm_runtime_terminate(WASMModuleInstanceCommon *module_inst_comm)
 
     bh_assert(module_inst_comm->module_type == Wasm_Module_Bytecode
               || module_inst_comm->module_type == Wasm_Module_AoT);
-    wasm_set_exception(module_inst, "terminated by user");
+    wasm_set_exception_local(module_inst, "terminated by user");
+#if WASM_ENABLE_THREAD_MGR != 0
+    wasm_clusters_stop(module_inst_comm, WASM_STOP_MESSAGE);
+#endif
 }
 
 void

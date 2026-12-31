@@ -144,6 +144,21 @@ wasm_clusters_search_exec_env(WASMModuleInstanceCommon *module_inst);
 void
 wasm_cluster_set_exception(WASMExecEnv *exec_env, const char *exception);
 
+/* Whether the exec_env runs no more code, also after an exception is cleared */
+bool
+wasm_cluster_is_ended_for_good(WASMExecEnv *exec_env);
+
+/* Ends for good, with the exception, the code of each cluster that has an
+   exec_env of the instance */
+void
+wasm_clusters_stop(WASMModuleInstanceCommon *module_inst,
+                   const char *exception);
+
+/* Clears the exception and what it set in each cluster that has an exec_env
+   made for the instance */
+void
+wasm_clusters_clear_trap(WASMModuleInstanceCommon *module_inst);
+
 WASMExecEnv *
 wasm_cluster_spawn_exec_env(WASMExecEnv *exec_env);
 

@@ -1384,7 +1384,9 @@ wasm_application_get_global(wasm_module_inst_t module_inst, WASMName name);
  *
  * @param module_inst the WASM module instance
  *
- * @return the exception string
+ * @return the exception string, or NULL if there is none, also after a call
+ *   that failed because its thread was cancelled or because the exception was
+ *   cleared in another thread
  */
 WASM_RUNTIME_API_EXTERN const char *
 wasm_runtime_get_exception(wasm_module_inst_t module_inst);
@@ -1421,8 +1423,24 @@ wasm_runtime_clear_exception(wasm_module_inst_t module_inst);
  *  - Another thread has a copy of `wasm_module_inst_t` of
  *    the module instance and wants to terminate it asynchronously.
  *
+ * It is for good: the exec_envs that the instance has, and those of the
+ * threads that they made, run no more code of wasm. A call in one of them
+ * fails again after wasm_runtime_clear_exception. An exec_env that
+ * wasm_runtime_create_exec_env makes later can run the instance, but not the
+ * functions that use the exec_env of the instance itself
+ * (wasm_runtime_get_exec_env_singleton), such as
+ * wasm_application_execute_main: for them, make another instance.
+ * wasm_runtime_module_malloc and wasm_runtime_module_free need a new exec_env
+ * too, if the module exports the functions that they call.
+ *
+ * A call that another instance made to this one ends as with a trap, and that
+ * instance can go on. Clear the exceptions only after the calls returned.
+ * An exec_env is of the instance that it was created for, also after
+ * wasm_runtime_set_module_inst.
+ *
  * That needs the thread manager (WASM_ENABLE_THREAD_MGR). Without it, the
- * running code does not look at what this function sets.
+ * running code does not look at what this function sets, and clearing the
+ * exception is enough to use the instance again.
  *
  * @param module_inst the WASM module instance
  */

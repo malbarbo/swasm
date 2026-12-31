@@ -3293,6 +3293,8 @@ wasm_func_call(const wasm_func_t *func, const wasm_val_vec_t *params,
     uint32 argv_buf[32] = { 0 }, *argv = argv_buf;
     WASMFunctionInstanceCommon *func_comm_rt = NULL;
     WASMExecEnv *exec_env = NULL;
+    /* a call that ended with no exception saved no frames */
+    bool has_frames = true;
     size_t param_count, result_count, alloc_count;
     Vector *cluster_frames = NULL;
 
@@ -3359,10 +3361,10 @@ wasm_func_call(const wasm_func_t *func, const wasm_val_vec_t *params,
 
     wasm_runtime_set_exception(func->inst_comm_rt, NULL);
     if (!wasm_runtime_call_wasm(exec_env, func_comm_rt, argc, argv)) {
-        if (wasm_runtime_get_exception(func->inst_comm_rt)) {
-            LOG_DEBUG("%s", wasm_runtime_get_exception(func->inst_comm_rt));
-            goto failed;
-        }
+        has_frames = wasm_runtime_get_exception(func->inst_comm_rt) != NULL;
+        wasm_explain_failed_call((WASMModuleInstance *)func->inst_comm_rt);
+        LOG_DEBUG("%s", wasm_runtime_get_exception(func->inst_comm_rt));
+        goto failed;
     }
 
     /* copy results */
@@ -3390,7 +3392,8 @@ failed:
     if (exec_env) {
         cluster = wasm_exec_env_get_cluster(exec_env);
     }
-    if (cluster) {
+    /* a thread that was ended by another one wrote them in its instance */
+    if (cluster && cluster->exception_frames.num_elems > 0) {
         cluster_frames = &cluster->exception_frames;
     }
     if (cluster_frames) {
@@ -3407,6 +3410,8 @@ failed:
         wasm_cluster_traverse_unlock(exec_env);
     }
 #endif
+    if (trap && !has_frames)
+        trap->frames = NULL;
     return trap;
 }
 

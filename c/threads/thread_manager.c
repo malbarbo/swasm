@@ -930,12 +930,11 @@ wasm_cluster_exit_thread(WASMExecEnv *exec_env, void *retval)
 }
 
 static void
-set_thread_cancel_flags(WASMExecEnv *exec_env)
+set_thread_end_flags(WASMExecEnv *exec_env, uint32 flags)
 {
     os_mutex_lock(&exec_env->wait_lock);
 
-    WASM_SUSPEND_FLAGS_FETCH_OR(exec_env->suspend_flags,
-                                WASM_SUSPEND_FLAG_TERMINATE);
+    WASM_SUSPEND_FLAGS_FETCH_OR(exec_env->suspend_flags, flags);
 
     os_mutex_unlock(&exec_env->wait_lock);
 
@@ -945,11 +944,11 @@ set_thread_cancel_flags(WASMExecEnv *exec_env)
 }
 
 static void
-clear_thread_cancel_flags(WASMExecEnv *exec_env)
+clear_thread_trap_flag(WASMExecEnv *exec_env)
 {
     os_mutex_lock(&exec_env->wait_lock);
     WASM_SUSPEND_FLAGS_FETCH_AND(exec_env->suspend_flags,
-                                 ~WASM_SUSPEND_FLAG_TERMINATE);
+                                 ~WASM_SUSPEND_FLAG_TRAP);
     os_mutex_unlock(&exec_env->wait_lock);
 }
 
@@ -968,7 +967,7 @@ wasm_cluster_cancel_thread(WASMExecEnv *exec_env)
         goto final;
     }
 
-    set_thread_cancel_flags(exec_env);
+    set_thread_end_flags(exec_env, WASM_SUSPEND_FLAG_TERMINATE);
 
 final:
     os_mutex_unlock(&cluster_list_lock);
@@ -1130,8 +1129,9 @@ wasm_cluster_resume_all(WASMCluster *cluster)
 }
 
 struct spread_exception_data {
-    WASMExecEnv *skip;
     const char *exception;
+    /* what the exception sets in each exec_env */
+    uint32 flags;
 };
 
 static void
@@ -1140,44 +1140,47 @@ set_exception_visitor(void *node, void *user_data)
     const struct spread_exception_data *data = user_data;
     WASMExecEnv *exec_env = (WASMExecEnv *)node;
 
-    if (exec_env != data->skip) {
-        WASMModuleInstance *wasm_inst =
-            (WASMModuleInstance *)get_module_inst(exec_env);
+    WASMModuleInstance *wasm_inst =
+        (WASMModuleInstance *)get_module_inst(exec_env);
 
-        exception_lock(wasm_inst);
-        if (data->exception != NULL) {
-            snprintf(wasm_inst->cur_exception, sizeof(wasm_inst->cur_exception),
-                     "Exception: %s", data->exception);
-        }
-        else {
-            wasm_inst->cur_exception[0] = '\0';
-        }
-        exception_unlock(wasm_inst);
-
-        /* Terminate the thread so it can exit from dead loops */
-        if (data->exception != NULL) {
-            set_thread_cancel_flags(exec_env);
-        }
-        else {
-            clear_thread_cancel_flags(exec_env);
-        }
+    exception_lock(wasm_inst);
+    if (data->exception != NULL) {
+        snprintf(wasm_inst->cur_exception, sizeof(wasm_inst->cur_exception),
+                 "Exception: %s", data->exception);
     }
+    else {
+        wasm_inst->cur_exception[0] = '\0';
+    }
+    exception_unlock(wasm_inst);
+
+    /* End the code of the thread, which may be in a loop */
+    if (data->exception != NULL) {
+        set_thread_end_flags(exec_env, data->flags);
+    }
+    else {
+        clear_thread_trap_flag(exec_env);
+    }
+}
+
+/* Assumes cluster->lock is locked */
+static void
+spread_exception(WASMCluster *cluster, const char *exception, uint32 flags)
+{
+    struct spread_exception_data data = { exception, flags };
+
+    cluster->has_exception = exception != NULL;
+    traverse_list(&cluster->exec_env_list, set_exception_visitor, &data);
 }
 
 void
 wasm_cluster_set_exception(WASMExecEnv *exec_env, const char *exception)
 {
-    const bool has_exception = exception != NULL;
     WASMCluster *cluster = wasm_exec_env_get_cluster(exec_env);
     bh_assert(cluster);
 
-    struct spread_exception_data data;
-    data.skip = NULL;
-    data.exception = exception;
-
     os_mutex_lock(&cluster->lock);
 #if WASM_ENABLE_DUMP_CALL_STACK != 0
-    if (has_exception) {
+    if (exception) {
         /* Save the stack frames of the crashed thread into the cluster */
         WASMModuleInstance *module_inst =
             (WASMModuleInstance *)get_module_inst(exec_env);
@@ -1187,14 +1190,88 @@ wasm_cluster_set_exception(WASMExecEnv *exec_env, const char *exception)
         if (module_inst->module_type == Wasm_Module_Bytecode
             && !wasm_interp_has_failed_call_callback()
             && wasm_interp_create_call_stack(exec_env)) {
+            exception_lock(module_inst);
             wasm_frame_vec_clone_internal(module_inst->frames,
                                           &cluster->exception_frames);
+            exception_unlock(module_inst);
         }
     }
-#endif /* WASM_ENABLE_DUMP_CALL_STACK != 0 */
-    cluster->has_exception = has_exception;
-    traverse_list(&cluster->exec_env_list, set_exception_visitor, &data);
+#endif
+    spread_exception(cluster, exception, WASM_SUSPEND_FLAG_TRAP);
     os_mutex_unlock(&cluster->lock);
+}
+
+typedef bool (*exec_env_test)(const WASMExecEnv *exec_env,
+                              const WASMModuleInstanceCommon *module_inst);
+
+static bool
+is_owned(const WASMExecEnv *exec_env,
+         const WASMModuleInstanceCommon *module_inst)
+{
+    return exec_env->owner_inst == module_inst;
+}
+
+static bool
+runs_in(const WASMExecEnv *exec_env,
+        const WASMModuleInstanceCommon *module_inst)
+{
+    return exec_env->module_inst == module_inst;
+}
+
+/* Assumes cluster->lock is locked */
+static bool
+any_exec_env(WASMCluster *cluster, exec_env_test test,
+             const WASMModuleInstanceCommon *module_inst)
+{
+    WASMExecEnv *exec_env = bh_list_first_elem(&cluster->exec_env_list);
+
+    while (exec_env && !test(exec_env, module_inst))
+        exec_env = bh_list_elem_next(exec_env);
+    return exec_env != NULL;
+}
+
+void
+wasm_clusters_stop(WASMModuleInstanceCommon *module_inst, const char *exception)
+{
+    WASMCluster *cluster;
+
+    os_mutex_lock(&cluster_list_lock);
+    for (cluster = bh_list_first_elem(cluster_list); cluster;
+         cluster = bh_list_elem_next(cluster)) {
+        uint32 flags = 0;
+
+        os_mutex_lock(&cluster->lock);
+        if (any_exec_env(cluster, is_owned, module_inst))
+            flags = WASM_SUSPEND_FLAG_TRAP | WASM_SUSPEND_FLAG_STOP;
+        /* the call from another instance traps, and that one goes on */
+        else if (any_exec_env(cluster, runs_in, module_inst))
+            flags = WASM_SUSPEND_FLAG_TRAP;
+        if (flags) {
+#if WASM_ENABLE_DUMP_CALL_STACK != 0
+            /* Each thread that ends writes its own */
+            bh_vector_destroy(&cluster->exception_frames);
+#endif
+            spread_exception(cluster, exception, flags);
+        }
+        os_mutex_unlock(&cluster->lock);
+    }
+    os_mutex_unlock(&cluster_list_lock);
+}
+
+void
+wasm_clusters_clear_trap(WASMModuleInstanceCommon *module_inst)
+{
+    WASMCluster *cluster;
+
+    os_mutex_lock(&cluster_list_lock);
+    for (cluster = bh_list_first_elem(cluster_list); cluster;
+         cluster = bh_list_elem_next(cluster)) {
+        os_mutex_lock(&cluster->lock);
+        if (any_exec_env(cluster, is_owned, module_inst))
+            spread_exception(cluster, NULL, 0);
+        os_mutex_unlock(&cluster->lock);
+    }
+    os_mutex_unlock(&cluster_list_lock);
 }
 
 static void
@@ -1271,17 +1348,27 @@ wasm_cluster_set_context(WASMModuleInstanceCommon *module_inst, void *key,
 }
 #endif /* WASM_ENABLE_MODULE_INST_CONTEXT != 0 */
 
+static bool
+has_any_flag(WASMExecEnv *exec_env, uint32 mask)
+{
+    os_mutex_lock(&exec_env->wait_lock);
+    bool has_any =
+        (WASM_SUSPEND_FLAGS_GET(exec_env->suspend_flags) & mask) != 0;
+    os_mutex_unlock(&exec_env->wait_lock);
+
+    return has_any;
+}
+
 bool
 wasm_cluster_is_thread_terminated(WASMExecEnv *exec_env)
 {
-    os_mutex_lock(&exec_env->wait_lock);
-    bool is_thread_terminated = (WASM_SUSPEND_FLAGS_GET(exec_env->suspend_flags)
-                                 & WASM_SUSPEND_FLAG_TERMINATE)
-                                    ? true
-                                    : false;
-    os_mutex_unlock(&exec_env->wait_lock);
+    return has_any_flag(exec_env, WASM_SUSPEND_FLAG_END_MASK);
+}
 
-    return is_thread_terminated;
+bool
+wasm_cluster_is_ended_for_good(WASMExecEnv *exec_env)
+{
+    return has_any_flag(exec_env, WASM_SUSPEND_FLAG_FOR_GOOD_MASK);
 }
 
 void

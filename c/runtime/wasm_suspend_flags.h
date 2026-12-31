@@ -13,7 +13,7 @@
 extern "C" {
 #endif
 
-/* Need to terminate */
+/* The thread was cancelled: it ends for good, with no exception */
 #define WASM_SUSPEND_FLAG_TERMINATE 0x1
 /* Need to suspend */
 #define WASM_SUSPEND_FLAG_SUSPEND 0x2
@@ -23,6 +23,17 @@ extern "C" {
 #define WASM_SUSPEND_FLAG_EXIT 0x8
 /* The thread might be blocking */
 #define WASM_SUSPEND_FLAG_BLOCKING 0x10
+/* A thread of the cluster has an exception, and to clear it clears this */
+#define WASM_SUSPEND_FLAG_TRAP 0x20
+/* The host stopped the code: it ends for good, with an exception */
+#define WASM_SUSPEND_FLAG_STOP 0x40
+
+/* What ends for good the code of an exec_env */
+#define WASM_SUSPEND_FLAG_FOR_GOOD_MASK \
+    (WASM_SUSPEND_FLAG_TERMINATE | WASM_SUSPEND_FLAG_STOP)
+/* What ends the code that runs */
+#define WASM_SUSPEND_FLAG_END_MASK \
+    (WASM_SUSPEND_FLAG_FOR_GOOD_MASK | WASM_SUSPEND_FLAG_TRAP)
 
 typedef union WASMSuspendFlags {
     bh_atomic_32_t flags;

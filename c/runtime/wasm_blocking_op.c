@@ -29,7 +29,7 @@ wasm_runtime_begin_blocking_op(wasm_exec_env_t env)
     LOCK(env);
     bh_assert(!ISSET(env, BLOCKING));
     SET(env, BLOCKING);
-    if (ISSET(env, TERMINATE)) {
+    if (ISSET(env, END_MASK)) {
         CLR(env, BLOCKING);
         UNLOCK(env);
         return false;
@@ -66,7 +66,7 @@ wasm_runtime_interrupt_blocking_op(wasm_exec_env_t env)
      */
 
     LOCK(env);
-    SET(env, TERMINATE);
+    bh_assert(ISSET(env, END_MASK));
     while (ISSET(env, BLOCKING)) {
         UNLOCK(env);
         os_wakeup_blocking_op(env->handle);

@@ -121,6 +121,8 @@ execute_main(WASMModuleInstanceCommon *module_inst, int32 argc, char *argv[])
         const char *wasi_proc_exit_exception = "wasi proc exit";
 
         ret = wasm_runtime_call_wasm(exec_env, func, 0, NULL);
+        if (!ret)
+            wasm_explain_failed_call((WASMModuleInstance *)module_inst);
 #if WASM_ENABLE_THREAD_MGR != 0
         if (ret) {
             /* On a successful return from the `_start` function,
@@ -255,6 +257,8 @@ execute_main(WASMModuleInstanceCommon *module_inst, int32 argc, char *argv[])
     }
 
     ret = wasm_runtime_call_wasm(exec_env, func, argc1, argv1);
+    if (!ret)
+        wasm_explain_failed_call((WASMModuleInstance *)module_inst);
     if (ret && func_type->result_count > 0 && argc > 0 && argv)
         /* copy the return value */
         *(int *)argv = (int)argv1[0];
@@ -863,6 +867,7 @@ execute_func(WASMModuleInstanceCommon *module_inst, WASMName name, int32 argc,
 #endif
 
     if (!wasm_runtime_call_wasm(exec_env, target_func, argc1, argv1)) {
+        wasm_explain_failed_call((WASMModuleInstance *)module_inst);
         goto fail;
     }
 

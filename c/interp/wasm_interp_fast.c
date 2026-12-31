@@ -1578,7 +1578,7 @@ call_tail_callee(WASMModuleInstance *module_inst, WASMExecEnv *exec_env,
     do {                                                    \
         WASM_SUSPEND_FLAGS_LOCK(exec_env->wait_lock);       \
         if (WASM_SUSPEND_FLAGS_GET(exec_env->suspend_flags) \
-            & WASM_SUSPEND_FLAG_TERMINATE) {                \
+            & WASM_SUSPEND_FLAG_END_MASK) {                 \
             /* terminate current thread */                  \
             WASM_SUSPEND_FLAGS_UNLOCK(exec_env->wait_lock); \
             return;                                         \
@@ -6061,7 +6061,7 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
                         CHECK_ATOMIC_MEMORY_ACCESS(4);
 
                         ret = wasm_runtime_atomic_wait(
-                            (WASMModuleInstanceCommon *)module, maddr,
+                            exec_env, (WASMModuleInstanceCommon *)module, maddr,
                             (uint64)expect, timeout, false);
                         if (ret == (uint32)-1)
                             goto got_exception;
@@ -6083,8 +6083,8 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
                         CHECK_ATOMIC_MEMORY_ACCESS(8);
 
                         ret = wasm_runtime_atomic_wait(
-                            (WASMModuleInstanceCommon *)module, maddr, expect,
-                            timeout, true);
+                            exec_env, (WASMModuleInstanceCommon *)module, maddr,
+                            expect, timeout, true);
                         if (ret == (uint32)-1)
                             goto got_exception;
 

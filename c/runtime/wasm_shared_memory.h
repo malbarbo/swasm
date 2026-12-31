@@ -60,7 +60,8 @@ shared_memory_dec_reference(WASMMemoryInstance *memory);
 #endif
 
 uint32
-wasm_runtime_atomic_wait(WASMModuleInstanceCommon *module, void *address,
+wasm_runtime_atomic_wait(WASMExecEnv *exec_env,
+                         WASMModuleInstanceCommon *module, void *address,
                          uint64 expect, int64 timeout, bool wait64);
 
 uint32

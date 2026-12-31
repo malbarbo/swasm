@@ -7,6 +7,7 @@
    the C API passes between the host and a module */
 
 #include "c_api_test_fixture.h"
+#include "thread_manager.h"
 #include "wasm_c_api_internal.h"
 
 #include <cmath>
@@ -292,6 +293,32 @@ TEST_F(WasmCApiReferencesTest, a_trap_of_the_host_keeps_its_message)
     EXPECT_EQ(nullptr, results[0].of.ref);
 }
 
+/* The code of a thread that was cancelled ends with no exception, and gives no
+   results. Its trap has not the frames of the one before. */
+TEST_F(WasmCApiReferencesTest, a_call_in_a_cancelled_thread_gives_a_trap)
+{
+    std::vector<wasm_val_t> args(sum_arity, val_i32(1));
+
+    host.trap = "the host says no";
+    wasm_trap_t *before = call(
+        "mix",
+        { val_i32(0), val_i64(0), val_f32(0), val_f64(0), val_ref(nullptr) },
+        5);
+    ASSERT_NE(nullptr, before);
+    wasm_frame_t *frame = wasm_trap_origin(before);
+    EXPECT_NE(nullptr, frame);
+    wasm_frame_delete(frame);
+    wasm_trap_delete(before);
+
+    wasm_cluster_cancel_thread(
+        wasm_runtime_get_exec_env_singleton(instance.get()->inst_comm_rt));
+    wasm_trap_t *trap = call("sum", args, 1);
+    ASSERT_NE(nullptr, trap);
+    EXPECT_EQ(nullptr, wasm_trap_origin(trap));
+    EXPECT_NE(std::string::npos,
+              take_message(trap).find("the call ended before its results"));
+}
+
 TEST_F(WasmCApiReferencesTest, imported_globals_have_the_value_of_the_host)
 {
     ASSERT_EQ(nullptr, call("imported_globals", {}, 4));
@@ -489,6 +516,39 @@ TEST_F(WasmCApiGlobalsTest, a_thread_has_the_globals_of_its_instance)
     EXPECT_EQ(nullptr, instantiate(new_global(store, val_i64(43))));
     EXPECT_EQ(41, read_in_thread(one));
     EXPECT_EQ(42, read(main_thread(two)));
+}
+
+/* The call that fails in a cancelled thread does not end the others */
+TEST_F(WasmCApiGlobalsTest, a_cancelled_thread_leaves_the_others)
+{
+    wasm_instance_t *instance = instantiate(new_global(store, val_i32(41)));
+    ASSERT_NE(nullptr, instance);
+    wasm_exec_env_t thread = wasm_runtime_spawn_exec_env(main_thread(instance));
+    ASSERT_NE(nullptr, thread);
+    wasm_extern_vec_t exports = WASM_EMPTY_VEC;
+    wasm_instance_exports(instance, &exports);
+    wasm_func_t *func = nullptr;
+    for (size_t i = 0; i < exports.num_elems; i++)
+        if (wasm_extern_kind(exports.data[i]) == WASM_EXTERN_FUNC)
+            func = wasm_extern_as_func(exports.data[i]);
+    ASSERT_NE(nullptr, func);
+
+    wasm_cluster_cancel_thread(main_thread(instance));
+    const wasm_val_vec_t args = WASM_EMPTY_VEC;
+    wasm_val_t values[2] = {};
+    wasm_val_vec_t results = { 2, values, 0, sizeof(wasm_val_t), nullptr };
+    wasm_trap_t *trap = wasm_func_call(func, &args, &results);
+    ASSERT_NE(nullptr, trap);
+    EXPECT_NE(std::string::npos,
+              take_message(trap).find("the call ended before its results"));
+    /* before a call, which clears the trap */
+    EXPECT_FALSE(wasm_cluster_is_thread_terminated(thread));
+    EXPECT_EQ(nullptr,
+              wasm_runtime_get_exception(wasm_runtime_get_module_inst(thread)));
+    EXPECT_EQ(41, read(thread));
+
+    wasm_extern_vec_delete(&exports);
+    wasm_runtime_destroy_spawned_exec_env(thread);
 }
 
 /* The module uses the bytes of the caller, which keeps them */

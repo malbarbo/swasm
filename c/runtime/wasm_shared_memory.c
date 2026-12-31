@@ -240,19 +240,19 @@ map_try_release_wait_info(HashMap *wait_hash_map, AtomicWaitInfo *wait_info,
 }
 
 uint32
-wasm_runtime_atomic_wait(WASMModuleInstanceCommon *module, void *address,
+wasm_runtime_atomic_wait(WASMExecEnv *exec_env,
+                         WASMModuleInstanceCommon *module, void *address,
                          uint64 expect, int64 timeout, bool wait64)
 {
     WASMModuleInstance *module_inst = (WASMModuleInstance *)module;
     AtomicWaitInfo *wait_info;
     AtomicWaitNode *wait_node;
     korp_mutex *lock;
-#if WASM_ENABLE_THREAD_MGR != 0
-    WASMExecEnv *exec_env;
-#endif
     uint64 timeout_left, timeout_wait, timeout_1sec;
     bool check_ret, is_timeout, no_wait;
 
+    /* only the thread manager ends a wait */
+    (void)exec_env;
     bh_assert(module->module_type == Wasm_Module_Bytecode
               || module->module_type == Wasm_Module_AoT);
 
@@ -277,12 +277,6 @@ wasm_runtime_atomic_wait(WASMModuleInstanceCommon *module, void *address,
         return -1;
     }
     shared_memory_unlock(module_inst->memories[0]);
-
-#if WASM_ENABLE_THREAD_MGR != 0
-    exec_env =
-        wasm_clusters_search_exec_env((WASMModuleInstanceCommon *)module_inst);
-    bh_assert(exec_env);
-#endif
 
     lock = shared_memory_get_lock_pointer(module_inst->memories[0]);
 
