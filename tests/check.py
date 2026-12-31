@@ -200,7 +200,20 @@ def crate_coverage(out: Path, jobs: int) -> bool:
     return says_coverage(totals["lines"]["percent"], "src/")
 
 
+def delete_notes_of_no_source(out: Path) -> None:
+    """Delete the .gcno of each deleted file of c/, which an older build left: gcovr
+    fails when it does not find the source."""
+    for notes in out.rglob("*.gcno"):
+        # CMake puts the object of a file outside the directory of the target in
+        # <target>.dir/<the absolute path of the file>.o
+        _, _, path = str(notes.relative_to(out)).rpartition(".dir/")
+        source = Path("/", path.removesuffix(".gcno"))
+        if source.is_relative_to(ROOT / "c") and not source.exists():
+            notes.unlink()
+
+
 def coverage(out: Path, jobs: int) -> bool:
+    delete_notes_of_no_source(out)
     report = out / "report"
     report.mkdir(exist_ok=True)
     summary = report / "summary.json"

@@ -9,9 +9,6 @@ closes an item deletes its line; the commit that opens an item adds it.
   custom name section, SIMD, threads, memory64, multi-memory and stringref are not
   fuzzed.
 - **AOT**: a compiler apart from the runtime.
-- **`check.py --coverage` fails after a file of `c/` is deleted**: `gcovr` reads the
-  `.gcno` that an older build left in `build/check-coverage`. `check.py` could
-  delete those of no source.
 - **`tests/check.py` takes more than a minute**: a set of tests for each change
   has to be chosen.
 - **`memory64_test_suite.memory_8GB` depends on the free memory of the machine**: it
