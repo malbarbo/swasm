@@ -13,6 +13,16 @@ closes an item deletes its line; the commit that opens an item adds it.
   saves the handler of before, and the second one saves `signal_callback` itself
   (`os_thread_signal_init`). Only a build with the hardware bound check has it, and the
   crate does not.
+- **`wasm_table_copy(NULL)` reads the null**, where the copies of a memory and of a
+  global give `NULL`. Read in the code, as the next two.
+- **`wasm_global_copy` does not copy the `store`**, so a copy, such as each global of
+  `wasm_instance_exports`, gives no reference and no host info.
+- **The C API loses the type of the elements of a table with the GC**: what
+  `wasm_runtime_get_export_table_type` and `wasm_runtime_get_table_inst_elem_type` say
+  of a typed reference is thrown away.
+- **Functions of the C API that do nothing**: `wasm_runtime_call_func_ref_a` and `_v`
+  give `false` with no exception, `wasm_global_get` does not read a global that the host
+  made, and `wasm_table_grow` and `wasm_memory_grow` always fail. To write or to remove.
 - **The fuzzer has only the features of `c/crate.txt`**: the branch hints, the
   custom name section, SIMD, threads, memory64, multi-memory and stringref are not
   fuzzed.
@@ -94,6 +104,8 @@ closes an item deletes its line; the commit that opens an item adds it.
 ## Known limits
 
 - **`exnref` without GC is refused at load.**
+- **A module cannot have a memory of 32 bits and one of 64**: the loader refuses it
+  (`check_memory64_flags_consistency`).
 - **SIMD accesses only memory 0**: the loader refuses a memory index in the
   `memarg` of a v128.
 - **On Windows `path_symlink` gives `ENOTSUP`**, as a symbolic link needs a privilege.
