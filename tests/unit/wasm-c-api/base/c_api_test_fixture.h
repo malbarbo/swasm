@@ -119,9 +119,16 @@ class FixtureModule
     /* Load `name`.wasm into `store`; leaves get() as nullptr on failure. */
     void init(wasm_store_t *store, const std::string &name, bool load = true)
     {
+        init(store, read_fixture_file(name), load);
+    }
+
+    /* The same with the bytes of a module that the test builds */
+    void init(wasm_store_t *store, const std::vector<uint8_t> &bytes,
+              bool load = true)
+    {
         reset();
 
-        bytes_ = read_fixture_file(name);
+        bytes_ = bytes;
 
         if (!bytes_.empty())
             wasm_byte_vec_new(&binary_, bytes_.size(),

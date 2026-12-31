@@ -7,6 +7,7 @@
    the C API passes between the host and a module */
 
 #include "c_api_test_fixture.h"
+#include "module_bytes.h"
 #include "thread_manager.h"
 #include "wasm_c_api_internal.h"
 
@@ -389,6 +390,52 @@ TEST_F(WasmCApiReferencesTest, a_table_of_objects_grows_with_an_object)
     EXPECT_FALSE(wasm_table_grow(table, 0, function));
     wasm_ref_delete(function);
     wasm_foreign_delete(foreign);
+}
+
+/* (import "env" "t" (table 1 5 funcref)) (import "env" "t" (table 2 5
+   funcref)), which the module neither exports nor grows */
+TEST_F(WasmCApiReferencesTest, a_table_grows_that_the_module_only_imports)
+{
+    Bytes bytes = { 0x00, 'a', 's', 'm', 0x01, 0x00, 0x00, 0x00 }, tables;
+    for (uint8_t size : { 1, 2 }) {
+        append(tables, name("env"));
+        append(tables, name("t"));
+        append(tables, { 0x01, 0x70, 0x01, size, 0x05 });
+    }
+    append_section(bytes, 0x02, vec(2, tables));
+    FixtureModule importer;
+    importer.init(store, bytes);
+    ASSERT_NE(nullptr, importer.get());
+
+    const wasm_limits_t limits = { 1, 5 };
+    wasm_tabletype_t *type =
+        wasm_tabletype_new(wasm_valtype_new(WASM_FUNCREF), &limits);
+    wasm_table_t *table[3];
+    wasm_extern_t *externs[3];
+    for (int i = 0; i < 3; i++) {
+        table[i] = wasm_table_new(store, type, nullptr);
+        externs[i] = wasm_table_as_extern(table[i]);
+    }
+    wasm_tabletype_delete(type);
+    wasm_extern_vec_t imports = { 2, externs, 2, sizeof(externs[0]), nullptr };
+
+    FixtureInstance user;
+    user.init(store, importer.get(), &imports);
+    ASSERT_NE(nullptr, user.get());
+    EXPECT_EQ(1u, wasm_table_size(table[0]));
+    EXPECT_EQ(2u, wasm_table_size(table[1]));
+    EXPECT_TRUE(wasm_table_grow(table[1], 3, nullptr));
+    EXPECT_EQ(1u, wasm_table_size(table[0]));
+    EXPECT_EQ(5u, wasm_table_size(table[1]));
+
+    /* the module does not import a third one */
+    imports.num_elems = imports.size = 3;
+    user.init(store, importer.get(), &imports);
+    EXPECT_EQ(nullptr, user.get());
+
+    user.reset();
+    for (wasm_table_t *t : table)
+        wasm_table_delete(t);
 }
 
 TEST_F(WasmCApiReferencesTest, externs_report_their_types)

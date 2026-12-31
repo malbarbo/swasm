@@ -4509,6 +4509,7 @@ do_link(const wasm_instance_t *inst, const wasm_module_t *module,
         const wasm_extern_vec_t *imports, CApiGlobalImport *global_imports)
 {
     uint32 i, import_func_i, import_global_i;
+    uint32 import_memory_i = 0, import_table_i = 0;
 
     bh_assert(inst && module);
 
@@ -4571,10 +4572,31 @@ do_link(const wasm_instance_t *inst, const wasm_module_t *module,
                 break;
             }
             case WASM_EXTERN_MEMORY:
+            {
+                /* the module does not import it */
+                if (import_memory_i
+                    >= MODULE_INTERP(module)->import_memory_count) {
+                    LOG_WARNING("link memory #%d failed", import_memory_i);
+                    goto failed;
+                }
+
+                LOG_WARNING("doesn't support import memories for now, ignore "
+                            "them");
+                import_memory_i++;
+                break;
+            }
             case WASM_EXTERN_TABLE:
             {
-                LOG_WARNING("doesn't support import memories and tables for "
-                            "now, ignore them");
+                /* the module does not import it */
+                if (import_table_i
+                    >= MODULE_INTERP(module)->import_table_count) {
+                    LOG_WARNING("link table #%d failed", import_table_i);
+                    goto failed;
+                }
+
+                LOG_WARNING("doesn't support import tables for now, ignore "
+                            "them");
+                import_table_i++;
                 break;
             }
             default:
@@ -4668,6 +4690,7 @@ wasm_instance_new_with_args_ex(wasm_store_t *store, const wasm_module_t *module,
     struct InstantiationArgs2 inst_args2;
     uint32 i = 0, import_func_count = 0;
     uint32 import_func_i = 0, import_global_i = 0;
+    uint32 import_memory_i = 0, import_table_i = 0;
     uint64 total_size;
     bool build_exported = false;
 
@@ -4833,10 +4856,13 @@ wasm_instance_new_with_args_ex(wasm_store_t *store, const wasm_module_t *module,
                     instance->inst_comm_rt;
                 break;
             case WASM_EXTERN_MEMORY:
+                wasm_extern_as_memory(import)->memory_idx_rt =
+                    import_memory_i++;
                 wasm_extern_as_memory(import)->inst_comm_rt =
                     instance->inst_comm_rt;
                 break;
             case WASM_EXTERN_TABLE:
+                wasm_extern_as_table(import)->table_idx_rt = import_table_i++;
                 wasm_extern_as_table(import)->inst_comm_rt =
                     instance->inst_comm_rt;
                 break;
