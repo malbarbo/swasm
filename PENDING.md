@@ -5,9 +5,10 @@ closes an item deletes its line; the commit that opens an item adds it.
 
 ## Next
 
-- **The C API loses the type of the elements of a table with the GC**: what
-  `wasm_runtime_get_export_table_type` and `wasm_runtime_get_table_inst_elem_type` say
-  of a typed reference is thrown away.
+- **With the GC, the C API has only `funcref` among the references**: a module that
+  exports a table of another type, such as `externref` or `(ref null $t)`, gives no
+  exports in `wasm_module_exports`, and `wasm_instance_new` fails. `wasm_valkind_t` has
+  nothing for the types of the GC, so what the API says of them is to be decided.
 - **Functions of the C API that do nothing**: `wasm_runtime_call_func_ref_a` and `_v`
   give `false` with no exception, `wasm_global_get` does not read a global that the host
   made, and `wasm_table_grow` and `wasm_memory_grow` always fail. To write or to remove.
@@ -74,8 +75,10 @@ closes an item deletes its line; the commit that opens an item adds it.
 - **The crate checks again that a function is linked** (`check_functions`,
   `wasi_has`), as the C only warns, and takes `f` for `_f`.
 - **With the thread manager, to clear an exception also clears a stop**
-  (`wasm_set_exception`). The crate does not have it, and nothing clears its stop. A
-  bit of its own in the `ExecEnv` would do.
+  (`wasm_set_exception`), of `wasm_runtime_terminate` or of `wasm_cluster_cancel_thread`.
+  The crate does not have it, and nothing clears its stop. A bit of its own in the
+  `ExecEnv` would do, once it is decided whether an instance that was terminated may run
+  again, as it can today after `wasm_runtime_clear_exception`.
 - **A call that fails prints its frames if nothing took the callback**, and the C
   API keeps its own copy of them: both could go through the callback.
 - **The directories of WASI are given as `guest::host`**, so some paths are refused.
