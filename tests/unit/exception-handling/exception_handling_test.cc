@@ -616,3 +616,43 @@ TEST_F(ExceptionHandlingTest, legacy_deep_handlers)
 }
 
 #endif
+
+/* A tag that a module imports, and one that it has, each exported */
+TEST_F(ExceptionHandlingTest, descriptors_of_tags)
+{
+    /*
+     * (module
+     *   (import "m" "e" (tag (param i32)))
+     *   (tag (param i64 i64))
+     *   (export "a" (tag 0))
+     *   (export "b" (tag 1)))
+     */
+    uint8_t wasm[] = { 0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+                       /* Type section */
+                       0x01, 0x0a, 0x02, 0x60, 0x01, 0x7f, 0x00, 0x60, 0x02,
+                       0x7e, 0x7e, 0x00,
+                       /* Import section */
+                       0x02, 0x08, 0x01, 0x01, 'm', 0x01, 'e', 0x04, 0x00, 0x00,
+                       /* Tag section */
+                       0x0d, 0x03, 0x01, 0x00, 0x01,
+                       /* Export section */
+                       0x07, 0x09, 0x02, 0x01, 'a', 0x04, 0x00, 0x01, 'b', 0x04,
+                       0x01 };
+    wasm_module_t module =
+        wasm_runtime_load(wasm, sizeof(wasm), error_buf, sizeof(error_buf));
+    ASSERT_NE(module, nullptr) << error_buf;
+
+    wasm_import_t import;
+    wasm_runtime_get_import_type(module, 0, &import);
+    EXPECT_EQ(import.kind, WASM_IMPORT_EXPORT_KIND_TAG);
+    EXPECT_FALSE(import.linked);
+    EXPECT_EQ(wasm_func_type_get_param_count(import.u.tag_type), 1u);
+
+    for (uint32_t i = 0; i < 2; i++) {
+        wasm_export_t exported;
+        wasm_runtime_get_export_type(module, i, &exported);
+        EXPECT_EQ(exported.kind, WASM_IMPORT_EXPORT_KIND_TAG);
+        EXPECT_EQ(wasm_func_type_get_param_count(exported.u.tag_type), i + 1);
+    }
+    wasm_runtime_unload(module);
+}

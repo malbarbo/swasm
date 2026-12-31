@@ -3677,6 +3677,14 @@ wasm_runtime_get_import_type(WASMModuleCommon *const module, int32 import_index,
                 import_type->u.memory_type =
                     (WASMMemoryType *)&wasm_import->u.memory.mem_type;
                 break;
+#if WASM_ENABLE_TAGS != 0
+            case WASM_IMPORT_EXPORT_KIND_TAG:
+#if WASM_ENABLE_MULTI_MODULE != 0
+                import_type->linked = wasm_import->u.tag.import_tag_linked;
+#endif
+                import_type->u.tag_type = wasm_import->u.tag.tag_type;
+                break;
+#endif
             default:
                 bh_assert(0);
                 break;
@@ -3801,6 +3809,25 @@ wasm_runtime_get_export_type(WASMModuleCommon *const module, int32 export_index,
 
                 break;
             }
+#if WASM_ENABLE_TAGS != 0
+            case WASM_IMPORT_EXPORT_KIND_TAG:
+            {
+                if (wasm_export->index < wasm_module->import_tag_count) {
+                    export_type->u.tag_type =
+                        wasm_module->import_tags[wasm_export->index]
+                            .u.tag.tag_type;
+                }
+                else {
+                    export_type->u.tag_type =
+                        wasm_module
+                            ->tags[wasm_export->index
+                                   - wasm_module->import_tag_count]
+                            ->tag_type;
+                }
+
+                break;
+            }
+#endif
             default:
                 bh_assert(0);
                 break;

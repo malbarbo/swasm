@@ -66,7 +66,8 @@ typedef enum {
     WASM_IMPORT_EXPORT_KIND_FUNC,
     WASM_IMPORT_EXPORT_KIND_TABLE,
     WASM_IMPORT_EXPORT_KIND_MEMORY,
-    WASM_IMPORT_EXPORT_KIND_GLOBAL
+    WASM_IMPORT_EXPORT_KIND_GLOBAL,
+    WASM_IMPORT_EXPORT_KIND_TAG
 } wasm_import_export_kind_t;
 
 struct WASMFuncType;
@@ -95,6 +96,8 @@ typedef struct wasm_import_t {
         wasm_table_type_t table_type;
         wasm_global_type_t global_type;
         wasm_memory_type_t memory_type;
+        /* The parameters are what an exception of the tag has */
+        wasm_func_type_t tag_type;
     } u;
 } wasm_import_t;
 
@@ -106,6 +109,8 @@ typedef struct wasm_export_t {
         wasm_table_type_t table_type;
         wasm_global_type_t global_type;
         wasm_memory_type_t memory_type;
+        /* The parameters are what an exception of the tag has */
+        wasm_func_type_t tag_type;
     } u;
 } wasm_export_t;
 
