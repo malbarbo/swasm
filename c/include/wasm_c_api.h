@@ -530,6 +530,8 @@ typedef struct LoadArgs {
     bool no_resolve;
     /* This option is only used by the wasm loader (see wasm_export.h) */
     bool lazy_validation;
+    /* wasm_module_new_ex always sets it (see wasm_export.h) */
+    bool keep_memory_pages;
     /* TODO: more fields? */
 } LoadArgs;
 #endif /* LOAD_ARGS_OPTION_DEFINED */
@@ -668,6 +670,9 @@ WASM_API_EXTERN const wasm_memory_t* wasm_extern_as_memory_const(const wasm_exte
 
 WASM_DECLARE_REF(instance)
 
+// The memory is the one that the module declares: it has no heap of the host.
+// wasm_instance_new_with_args adds one, which takes pages of its own, for a
+// module that uses the malloc of the runtime.
 WASM_API_EXTERN own wasm_instance_t* wasm_instance_new(
   wasm_store_t*, const wasm_module_t*, const wasm_extern_vec_t *imports,
   own wasm_trap_t** trap

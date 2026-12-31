@@ -210,11 +210,9 @@ TEST_F(WasmCApiModuleTest, exports_are_reported_with_names_and_kinds)
     const wasm_memorytype_t *memory_type =
         wasm_externtype_as_memorytype_const(memory);
     ASSERT_NE(nullptr, memory_type);
-    /* simple.wat declares (memory 1 2); without WASM_ENABLE_MULTI_MODULE the
-       loader folds that into one page, so the reported maximum is one as
-       well. */
+    /* simple.wat declares (memory 1 2) */
     EXPECT_EQ(1u, wasm_memorytype_limits(memory_type)->min);
-    EXPECT_EQ(1u, wasm_memorytype_limits(memory_type)->max);
+    EXPECT_EQ(2u, wasm_memorytype_limits(memory_type)->max);
 
     ASSERT_EQ(WASM_EXTERN_TABLE, wasm_externtype_kind(table));
     const wasm_tabletype_t *table_type =

@@ -6894,8 +6894,8 @@ load_from_sections(WASMModule *module, WASMSection *sections,
         }
     }
 
-    /* nothing has looked for a memory.grow */
-    if (!validate_functions)
+    /* nothing has looked for a memory.grow, or the host may grow it */
+    if (!validate_functions || args->keep_memory_pages)
         module->possible_memory_grow = true;
 
     if (!module->possible_memory_grow) {

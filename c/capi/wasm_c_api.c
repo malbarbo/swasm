@@ -2376,6 +2376,7 @@ wasm_module_new_ex(wasm_store_t *store, wasm_byte_vec_t *binary, LoadArgs *args)
     }
 
     args->wasm_binary_freeable = !args->clone_wasm_binary;
+    args->keep_memory_pages = true;
     module_ex->module_comm_rt = wasm_runtime_load_ex(
         (uint8 *)module_ex->binary->data, (uint32)module_ex->binary->size, args,
         error_buf, (uint32)sizeof(error_buf));
@@ -4661,7 +4662,7 @@ wasm_instance_new(wasm_store_t *store, const wasm_module_t *module,
                   const wasm_extern_vec_t *imports, own wasm_trap_t **trap)
 {
     return wasm_instance_new_with_args(store, module, imports, trap,
-                                       KILOBYTE(32), KILOBYTE(32));
+                                       KILOBYTE(32), 0);
 }
 
 wasm_instance_t *

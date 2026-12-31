@@ -296,6 +296,11 @@ typedef struct LoadArgs {
        translated at load (the mini loader, WASM_ENABLE_LAZY_TRANSLATION=0),
        or on the modules this one depends on. */
     bool lazy_validation;
+
+    /* False by default. If true, a memory that the module never grows keeps the
+       pages that the module declares, for a host that reads its size or grows
+       it. If false, the loader may shrink it, or make one page of it all. */
+    bool keep_memory_pages;
     /* TODO: more fields? */
 } LoadArgs;
 #endif /* LOAD_ARGS_OPTION_DEFINED */

@@ -159,14 +159,9 @@ TEST_F(WasmCApiExternTest, memory_reports_its_shape_and_exposes_its_bytes)
 
     wasm_memory_t *memory = wasm_extern_as_memory(external);
 
-    /* simple.wat declares (memory 1 2), but without WASM_ENABLE_MULTI_MODULE
-       the loader folds the declared page count into one page whose size is
-       init_pages * num_bytes_per_page: one page de facto, and one page as the
-       reported maximum.  wasm_memory_data_size() counts what the runtime set
-       aside for the instance, which is that linear memory plus the 32 KiB app
-       heap the C API instantiates with (KILOBYTE(32)). */
+    /* simple.wat declares (memory 1 2) */
     EXPECT_EQ(1u, wasm_memory_size(memory));
-    EXPECT_EQ(MEMORY_PAGE_SIZE + KILOBYTE(32), wasm_memory_data_size(memory));
+    EXPECT_EQ(MEMORY_PAGE_SIZE, wasm_memory_data_size(memory));
 
     byte_t *data = wasm_memory_data(memory);
     ASSERT_NE(nullptr, data);
@@ -180,7 +175,7 @@ TEST_F(WasmCApiExternTest, memory_reports_its_shape_and_exposes_its_bytes)
     wasm_memorytype_t *type = wasm_memory_type(memory);
     ASSERT_NE(nullptr, type);
     EXPECT_EQ(1u, wasm_memorytype_limits(type)->min);
-    EXPECT_EQ(1u, wasm_memorytype_limits(type)->max);
+    EXPECT_EQ(2u, wasm_memorytype_limits(type)->max);
     wasm_memorytype_delete(type);
 
     /* Host-side growing is a stub: only the memory.grow opcode can grow a
