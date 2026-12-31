@@ -6565,8 +6565,7 @@ prepare_start_callees(WASMModule *module)
 
 static bool
 load_from_sections(WASMModule *module, WASMSection *sections,
-                   bool is_load_from_file_buf, const LoadArgs *args,
-                   char *error_buf, uint32 error_buf_size)
+                   const LoadArgs *args, char *error_buf, uint32 error_buf_size)
 {
     WASMExport *export;
     WASMSection *section = sections;
@@ -6579,9 +6578,8 @@ load_from_sections(WASMModule *module, WASMSection *sections,
     uint32 global_index, i;
     uint32 aux_data_end_global_index = (uint32)-1;
     uint32 aux_heap_base_global_index = (uint32)-1;
-    bool wasm_binary_freeable = args->wasm_binary_freeable;
-    bool reuse_const_strings = is_load_from_file_buf && !wasm_binary_freeable;
-    bool clone_data_seg = is_load_from_file_buf && wasm_binary_freeable;
+    bool reuse_const_strings = !args->wasm_binary_freeable;
+    bool clone_data_seg = args->wasm_binary_freeable;
 #if WASM_ENABLE_LAZY_TRANSLATION != 0
     /* a function is translated from the binary, which must outlive the
        module to be translated later, and a call must be able to read whether
@@ -7071,7 +7069,7 @@ wasm_loader_load_from_sections(WASMSection *section_list, char *error_buf,
         return NULL;
 
     args.wasm_binary_freeable = true;
-    if (!load_from_sections(module, section_list, false, &args, error_buf,
+    if (!load_from_sections(module, section_list, &args, error_buf,
                             error_buf_size)) {
         wasm_loader_unload(module);
         return NULL;
@@ -7259,7 +7257,7 @@ load(const uint8 *buf, uint32 size, WASMModule *module, const LoadArgs *args,
     module->package_version = version;
 
     if (!create_sections(buf, size, &section_list, error_buf, error_buf_size)
-        || !load_from_sections(module, section_list, true, args, error_buf,
+        || !load_from_sections(module, section_list, args, error_buf,
                                error_buf_size)) {
         destroy_sections(section_list);
         return false;

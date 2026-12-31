@@ -773,3 +773,47 @@ INSTANTIATE_TEST_SUITE_P(Segments, FourGiBTest, testing::Bool(),
                          [](const testing::TestParamInfo<bool> &info) {
                              return info.param ? "active" : "passive";
                          });
+
+/* The runtime says whether the bytes of the sections are still in use */
+TEST_F(LoaderChecksTest, DataOfALoadFromSections)
+{
+    /* one page of memory, whose first byte a segment sets to 42, and a
+       function that reads it */
+    Bytes contents[] = {
+        { 0x01, 0x60, 0x00, 0x01, 0x7f },
+        { 0x01, 0x00 },
+        { 0x01, 0x00, 0x01 },
+        { 0x01, 0x03, 'g', 'e', 't', 0x00, 0x00 },
+        vec(1, code_entry({ 0x00 }, { 0x41, 0x00, 0x2d, 0x00, 0x00 })),
+        { 0x01, 0x00, 0x41, 0x00, 0x0b, 0x01, 42 },
+    };
+    const int ids[] = { 1, 3, 5, 7, 10, 11 };
+    wasm_section_t sections[6] = {};
+    char error[128] = { 0 };
+
+    for (int i = 0; i < 6; i++) {
+        sections[i].next = i < 5 ? &sections[i + 1] : nullptr;
+        sections[i].section_type = ids[i];
+        sections[i].section_body = contents[i].data();
+        sections[i].section_body_size = (uint32_t)contents[i].size();
+    }
+    wasm_module_t module =
+        wasm_runtime_load_from_sections(sections, false, error, sizeof(error));
+    ASSERT_NE(module, nullptr) << error;
+    if (wasm_runtime_is_underlying_binary_freeable(module))
+        for (Bytes &each : contents)
+            std::fill(each.begin(), each.end(), 0xee);
+
+    wasm_module_inst_t inst =
+        wasm_runtime_instantiate(module, 8192, 0, error, sizeof(error));
+    ASSERT_NE(inst, nullptr) << error;
+    wasm_exec_env_t exec_env = wasm_runtime_create_exec_env(inst, 8192);
+    uint32_t cells[1] = { 0 };
+    EXPECT_TRUE(wasm_runtime_call_wasm(
+        exec_env, wasm_runtime_lookup_function(inst, wasm_name_of("get")), 0,
+        cells));
+    EXPECT_EQ(cells[0], 42u);
+    wasm_runtime_destroy_exec_env(exec_env);
+    wasm_runtime_deinstantiate(inst);
+    wasm_runtime_unload(module);
+}
