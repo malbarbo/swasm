@@ -5,6 +5,13 @@ closes an item deletes its line; the commit that opens an item adds it.
 
 ## Next
 
+- **A valid module with a NUL in a name is refused**, with "invalid UTF-8 encoding":
+  of an import, an export or a custom section (`wasm_check_utf8_str`). The runtime keeps
+  the names as strings of C, so it has to keep their length too.
+- **A fault that no handler takes can call `signal_callback` without end**: each thread
+  saves the handler of before, and the second one saves `signal_callback` itself
+  (`os_thread_signal_init`). Only a build with the hardware bound check has it, and the
+  crate does not.
 - **The fuzzer has only the features of `c/crate.txt`**: the branch hints, the
   custom name section, SIMD, threads, memory64, multi-memory and stringref are not
   fuzzed.
