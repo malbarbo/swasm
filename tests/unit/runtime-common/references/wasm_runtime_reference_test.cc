@@ -9,6 +9,7 @@
  * imports of every kind.
  */
 
+#include "name_text.h"
 #include "test_helper.h"
 #include "gtest/gtest.h"
 
@@ -104,12 +105,6 @@ void
 count(wasm_exec_env_t exec_env)
 {
     g_counted++;
-}
-
-static std::string
-text_of(WASMName name)
-{
-    return std::string(name.bytes, name.size);
 }
 
 NativeSymbol host_natives[] = {

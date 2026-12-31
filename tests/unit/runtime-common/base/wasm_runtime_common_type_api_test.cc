@@ -10,6 +10,7 @@
  * accessors, plus the logging, version and instantiation-argument setters.
  */
 
+#include "name_text.h"
 #include "test_helper.h"
 #include "gtest/gtest.h"
 
@@ -42,12 +43,6 @@ host_add_native(wasm_exec_env_t exec_env, int a, int b)
 void
 host_raw_native(wasm_exec_env_t exec_env, uint64_t *args)
 {
-}
-
-static std::string
-text_of(WASMName name)
-{
-    return std::string(name.bytes, name.size);
 }
 
 NativeSymbol host_symbols[] = { { WASM_NAME("host_add"),

@@ -171,8 +171,7 @@ TEST_F(LinkedTest, import_descriptors)
     ASSERT_EQ(wasm_runtime_get_import_count(second), 5);
     for (int32_t i = 0; i < 5; i++) {
         wasm_runtime_get_import_type(second, i, &import);
-        EXPECT_TRUE(import.linked)
-            << std::string(import.name.bytes, import.name.size);
+        EXPECT_TRUE(import.linked) << text_of(import.name);
     }
     const std::vector<std::pair<uint8_t, Bytes>> imports = {
         { KIND_TABLE, { 0x70, 0x00, 0x01 } },

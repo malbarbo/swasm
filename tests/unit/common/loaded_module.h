@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "module_bytes.h"
+#include "name_text.h"
 #include "test_helper.h"
 #include "wasm_export.h"
 #include "gtest/gtest.h"
@@ -132,8 +133,8 @@ class LoadedModule
        message in exception() */
     Values call(const std::string &name, const Values &args = {})
     {
-        wasm_function_inst_t func = wasm_runtime_lookup_function(
-            inst, WASMName{ name.data(), (uint32_t)name.size() });
+        wasm_function_inst_t func =
+            wasm_runtime_lookup_function(inst, name_of(name));
         std::vector<wasm_val_t> params(args.size()), results;
         Values values;
 

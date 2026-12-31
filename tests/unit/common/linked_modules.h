@@ -10,6 +10,7 @@
 #include <string>
 
 #include "module_bytes.h"
+#include "name_text.h"
 #include "wasm_export.h"
 
 /* The modules that a test imports from, by name, in place of files */
@@ -58,7 +59,7 @@ class LinkedModules
     static bool read(package_type_t, WASMName name, uint8_t **p_buffer,
                      uint32_t *p_size)
     {
-        auto module = served().find(std::string(name.bytes, name.size));
+        auto module = served().find(text_of(name));
 
         if (module == served().end())
             return false;

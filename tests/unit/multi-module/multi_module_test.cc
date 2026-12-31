@@ -22,9 +22,8 @@ read_module(package_type_t module_type, WASMName module_name,
 {
     if (wasm_name_is(module_name, "host_late"))
         host_late_reads++;
-    std::string file = get_test_binary_dir() + "/"
-                       + std::string(module_name.bytes, module_name.size)
-                       + ".wasm";
+    std::string file =
+        get_test_binary_dir() + "/" + text_of(module_name) + ".wasm";
 
     *p_buffer = (uint8_t *)bh_read_file_to_buffer(file.c_str(), p_size);
     return *p_buffer != nullptr;

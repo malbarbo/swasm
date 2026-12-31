@@ -7,6 +7,7 @@
 
 #include "linked_modules.h"
 #include "loaded_module.h"
+#include "name_text.h"
 #include "wasm.h"
 #include "gtest/gtest.h"
 
@@ -20,18 +21,6 @@ class NamesTest : public testing::TestWithParam<bool>
 };
 
 using std::string_literals::operator""s;
-
-static WASMName
-name_of(const std::string &text)
-{
-    return { text.data(), (uint32_t)text.size() };
-}
-
-static std::string
-text_of(WASMName name)
-{
-    return std::string(name.bytes, name.size);
-}
 
 /* A module of functions that return 1, 2 and so on, each exported by a name,
    with more sections at the end */
