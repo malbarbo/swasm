@@ -293,12 +293,11 @@ so one that runs on both interpreters waits for the second of them.
      limit, and a second entry has the whole limit.
 5. **The end**: `/code-review` and `/simplify`; `check.py --slow`, `--coverage` and
    `--sanitize`; `accept.py run` on the three interpreters, and with `--test-gc 97`;
-   the fuzzers `run` and `run-gc` for an hour each; the speed. `Options::max_wasm_stack`
-   says today that these calls take the stack of the thread, and that goes away, as does
-   the line of `PENDING.md`.
+   the speed. `Options::max_wasm_stack` says today that these calls take the stack of the
+   thread, and that goes away, as does the line of `PENDING.md`.
 
-The fuzzers do not link modules, so they check only that a call inside an instance is
-still right.
+The fuzzers run only when the user asks. They do not link modules, so they check only
+that a call inside an instance is still right.
 
 ## The speed
 

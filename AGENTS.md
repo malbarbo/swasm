@@ -305,15 +305,13 @@ crate in Wine, with the GCC of MinGW. The releases are for MSVC, with clang-cl. 
 after a change to `c/platform`, `c/wasi` or `build.rs`. `WINEPREFIX` says where Wine
 keeps its files, which are in the home directory without it.
 
-In the shell `.#fuzz`, `tests/fuzz/run.py fast` and `tests/fuzz/run.py classic`
-look for a module that breaks the loader, or that it and wasmparser do not agree
-on. Run both for a minute, the default, after a change to the loader, and with
-`--seconds 3600 -j 20` at the end of a plan that changes it. `tests/fuzz/run.py run`
-looks for a module that the two interpreters, or wasmtime, do not run in the same
-way, and `tests/fuzz/run.py run-gc` does the same with a collection at each
-allocation: run the first for a minute after a change to an interpreter, and both
-after a change to the GC. Run both with `--seconds 3600` at the end of a plan that
-changes them. `--case` runs one module.
+The fuzzers are for campaigns of their own: run them only when the user asks, and not
+after a change or at the end of a plan. In the shell `.#fuzz`, `tests/fuzz/run.py fast`
+and `tests/fuzz/run.py classic` look for a module that breaks the loader, or that it
+and wasmparser do not agree on. `tests/fuzz/run.py run` looks for a module that the two
+interpreters, or wasmtime, do not run in the same way, and `tests/fuzz/run.py run-gc`
+does the same with a collection at each allocation. `--seconds` says for how long, a
+minute by default, `-j` with how many processes, and `--case` runs one module.
 
 ASan does not see an access past a block inside a memory pool or the GC heap.
 
