@@ -5,6 +5,10 @@ closes an item deletes its line; the commit that opens an item adds it.
 
 ## Next
 
+- **`wasm_runtime_is_underlying_binary_freeable` does not look at the data segments** of a
+  module of `wasm_runtime_load_from_sections`, which point to the bytes of its sections:
+  in the fast interpreter it says that they can be freed. Read in the code, with no test.
+  The crate does not load from sections.
 - **A fault that no handler takes can call `signal_callback` without end**: each thread
   saves the handler of before, and the second one saves `signal_callback` itself
   (`os_thread_signal_init`). Only a build with the hardware bound check has it, and the
