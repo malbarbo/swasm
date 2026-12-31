@@ -1,6 +1,6 @@
 # Stop the code with a flag, and build the crate with no thread manager
 
-Status: in progress, from `f88dc5a`
+Status: done, on 2026-12-30, from `f88dc5a` to `5c621b4`
 
 The user approved it on 2026-12-30, with its first decision: one stop is enough, and the
 docs say so. Plan 004 waits for it, as the user had already chosen.
@@ -277,3 +277,35 @@ Then plan 004 is written again where this one changes it:
   the runs `threads` of both interpreters and the unit suites that turn it on.
 - **An assertion of the maps of the collector that never ran on the crate.** If one
   fails, it is a defect to fix before this plan ends.
+
+## What landed
+
+The crate builds the C with `WASM_ENABLE_STOP` and no thread manager. `strike` sets a
+flag of the `ExecEnv`, which nothing clears, so one call of a `stopper` ends the code,
+and the docs say so. `examples/speed.rs` times a call between instances: a million of
+them went from 31.7 to 32.3 ms to 9.6 to 10.4 ms.
+
+`/simplify` took `struck` out of the crate, and put the question and the text of a stop
+in one function each, for all the builds.
+
+The suite `tests/unit/stop` runs in both interpreters, and its part of the legacy
+exceptions in the classic one. After the last change of the code, each check was taken
+out again. The suite hangs without any one of the checks of a loop, a `throw` or the
+loader. The checks at a call and at the frame of the callee cover each other, as "Steps"
+says: with both out, the test of that kind of call hangs. Two are not shown to be needed:
+the one after a function of the host or of another instance returns, in the fast
+interpreter, and the one at a direct call there, as the frame of the callee has its own.
+Those after an `atomic.wait` are not in these builds, which have no shared memory.
+
+`check.py --slow`, `--coverage` and `--sanitize` pass, as do `accept.py run` on the three
+interpreters, with `--test-gc 97` on the two that take it, and the crate in Wine. On
+AArch64 one test fails, from a defect of qemu (`bugs/qemu-empty-vector-offset`). In
+`tests/programs/run.py` the instructions of the two interpreters are the same as before,
+and those of the crate grow by 0.04% at most.
+
+The fuzzers `run` and `run-gc` ran for an hour each, with 4.9 and 5.5 million modules and
+no finding. `fast` ran for 13 minutes, with 42.7 million modules and no finding, and
+`classic` did not run: the user stopped them, as the fuzzers are now only for campaigns
+that the user asks for.
+
+Left in `PENDING.md`: with the thread manager, to clear an exception still clears a stop.

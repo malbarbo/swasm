@@ -75,9 +75,9 @@ closes an item deletes its line; the commit that opens an item adds it.
   which would also end the search through all the modules of the session.
 - **The crate checks again that a function is linked** (`check_functions`,
   `wasi_has`), as the C only warns, and takes `f` for `_f`.
-- **To clear an exception also clears a stop**, so the crate keeps the stop apart
-  (`Running`), and the caller of a `stopper` has to repeat it. A bit of its own in
-  the `ExecEnv` would do.
+- **With the thread manager, to clear an exception also clears a stop**
+  (`wasm_set_exception`). The crate does not have it, and nothing clears its stop. A
+  bit of its own in the `ExecEnv` would do.
 - **A call that fails prints its frames if nothing took the callback**, and the C
   API keeps its own copy of them: both could go through the callback.
 - **The directories of WASI are given as `guest::host`**, so some paths are refused.
