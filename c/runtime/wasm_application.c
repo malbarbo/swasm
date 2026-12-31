@@ -412,7 +412,7 @@ print_wasm_value(WASMModuleInstanceCommon *module_inst, uint8 value_type,
                 && (u.bits & F64_SIG_MASK) != 0)
                 os_printf("%snan:0x%" PRIx64 ":f64",
                           (u.bits & F64_SIGN_MASK) ? "-" : "",
-                          u.bits & F64_SIG_MASK);
+                          (uint64)(u.bits & F64_SIG_MASK));
             else
                 os_printf("%.7g:f64", u.val);
             return 2;

@@ -56,7 +56,7 @@ os_free(void *ptr);
  */
 
 int
-os_printf(const char *format, ...);
+os_printf(const char *format, ...) __attribute__((format(printf, 1, 2)));
 
 int
 os_vprintf(const char *format, va_list ap);

@@ -155,7 +155,7 @@ endif()
 
 add_compile_options(
   -ffunction-sections -fdata-sections -fPIC
-  -Wall -Wextra -Wformat -Wformat-security -Wundef -Wdouble-promotion
+  -Wall -Wextra -Werror=format -Wformat-security -Wundef -Wdouble-promotion
   -Wno-unused-parameter
   $<$<COMPILE_LANGUAGE:C>:-std=gnu99>
   $<$<COMPILE_LANGUAGE:C>:-Wshadow>

@@ -123,7 +123,7 @@ runtime_malloc(uint64 size, WASMModuleInstanceCommon *module_inst,
 #define loader_malloc(size, error_buf, error_buf_size) \
     runtime_malloc(size, NULL, error_buf, error_buf_size)
 
-static void
+__attribute__((format(printf, 4, 5))) static void
 set_error_buf_v(const WASMModuleCommon *module, char *error_buf,
                 uint32 error_buf_size, const char *format, ...)
 {
@@ -1633,10 +1633,10 @@ wasm_runtime_dump_exec_env_mem_consumption(const WASMExecEnv *exec_env)
 
     LOG_VERBOSE("Exec env memory consumption, total size: %u", total_size);
     LOG_VERBOSE("    exec env struct size: %u",
-                offsetof(WASMExecEnv, wasm_stack_u.bottom));
+                (uint32)offsetof(WASMExecEnv, wasm_stack_u.bottom));
 #if WASM_ENABLE_FAST_INTERP == 0
     LOG_VERBOSE("        block addr cache size: %u",
-                sizeof(exec_env->block_addr_cache));
+                (uint32)sizeof(exec_env->block_addr_cache));
 #endif
     LOG_VERBOSE("    stack size: %u", exec_env->wasm_stack_size);
 }

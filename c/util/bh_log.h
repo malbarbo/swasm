@@ -41,10 +41,12 @@ bh_log_set_verbose_level(uint32 level);
 
 #ifndef BH_LOG
 void
-bh_log(LogLevel log_level, const char *file, int line, const char *fmt, ...);
+bh_log(LogLevel log_level, const char *file, int line, const char *fmt, ...)
+    __attribute__((format(printf, 4, 5)));
 #else
 void
-BH_LOG(uint32 log_level, const char *file, int line, const char *fmt, ...);
+BH_LOG(uint32 log_level, const char *file, int line, const char *fmt, ...)
+    __attribute__((format(printf, 4, 5)));
 #define bh_log BH_LOG
 #endif
 

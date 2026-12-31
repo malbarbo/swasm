@@ -32,7 +32,7 @@ set_error_buf(char *error_buf, uint32 error_buf_size, const char *string)
     }
 }
 
-static void
+__attribute__((format(printf, 3, 4))) static void
 set_error_buf_v(char *error_buf, uint32 error_buf_size, const char *format, ...)
 {
     va_list args;
