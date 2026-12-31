@@ -70,6 +70,7 @@ foreach(_suite
     names
     posix-thread/base
     posix-thread/hw-bound-check
+    profiling
     running-modes
     runtime-common/base
     runtime-common/multi-module

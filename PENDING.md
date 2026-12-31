@@ -62,9 +62,6 @@ closes an item deletes its line; the commit that opens an item adds it.
   `wasm_runtime_unload_registered_module` is the one that frees it.
 - **What makes two rec groups equal is written three times**: `type_equal`,
   `type_hash` and `write_type`.
-- **Two builds with profiling do not compile**: `MEMORY_PROFILING` with the GC, as
-  `wasm_get_module_mem_consumption` takes each type as the one of a function, and
-  `GC_PERF_PROFILING` without the GC, which nothing refuses. No suite builds them.
 - **The unit suites repeat the load, the call of `run` and the end**, and the
   builders of modules: `tests/unit/common` would serve them.
 

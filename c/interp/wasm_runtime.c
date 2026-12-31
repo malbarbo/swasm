@@ -4787,6 +4787,32 @@ wasm_get_aux_stack(WASMExecEnv *exec_env, uint64 *start_offset, uint32 *size)
 #endif
 
 #if (WASM_ENABLE_MEMORY_PROFILING != 0) || (WASM_ENABLE_MEMORY_TRACING != 0)
+static uint32
+size_of_func_type(const WASMFuncType *type)
+{
+    return offsetof(WASMFuncType, types)
+           + sizeof(uint8) * (type->param_count + type->result_count);
+}
+
+static uint32
+size_of_type(const WASMType *type)
+{
+#if WASM_ENABLE_GC != 0
+    if (type->type_flag == WASM_TYPE_STRUCT) {
+        const WASMStructType *struct_type = (const WASMStructType *)type;
+
+        /* with its reference table */
+        return offsetof(WASMStructType, fields)
+               + sizeof(WASMStructFieldType) * struct_type->field_count
+               + sizeof(uint32) * (struct_type->reference_table[0] + 1);
+    }
+    if (type->type_flag == WASM_TYPE_ARRAY)
+        return sizeof(WASMArrayType);
+    bh_assert(type->type_flag == WASM_TYPE_FUNC);
+#endif
+    return size_of_func_type((const WASMFuncType *)type);
+}
+
 void
 wasm_get_module_mem_consumption(const WASMModule *module,
                                 WASMModuleMemConsumption *mem_conspn)
@@ -4797,13 +4823,9 @@ wasm_get_module_mem_consumption(const WASMModule *module,
 
     mem_conspn->module_struct_size = sizeof(WASMModule);
 
-    mem_conspn->types_size = sizeof(WASMFuncType *) * module->type_count;
-    for (i = 0; i < module->type_count; i++) {
-        WASMFuncType *type = module->types[i];
-        size = offsetof(WASMFuncType, types)
-               + sizeof(uint8) * (type->param_count + type->result_count);
-        mem_conspn->types_size += size;
-    }
+    mem_conspn->types_size = sizeof(WASMType *) * module->type_count;
+    for (i = 0; i < module->type_count; i++)
+        mem_conspn->types_size += size_of_type(module->types[i]);
 
     mem_conspn->imports_size = sizeof(WASMImport) * module->import_count;
 

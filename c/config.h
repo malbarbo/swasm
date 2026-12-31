@@ -230,6 +230,9 @@ unless used elsewhere */
 #ifndef WASM_ENABLE_GC_PERF_PROFILING
 #define WASM_ENABLE_GC_PERF_PROFILING 0
 #endif
+#if WASM_ENABLE_GC_PERF_PROFILING != 0 && WASM_ENABLE_GC == 0
+#error "The profiling of the GC needs WASM_ENABLE_GC"
+#endif
 
 /* Memory profiling */
 #ifndef WASM_ENABLE_MEMORY_PROFILING
