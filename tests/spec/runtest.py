@@ -1072,8 +1072,7 @@ def test_assert_return(r, opts, form):
     """
     # (assert_return (get "g") (v)) and (assert_return (get $M "g") (v)) read
     # an exported global rather than call a function, so they go to the repl
-    # directive that reads one.  The name is sent as it stands: the directive
-    # takes the rest of the line, spaces and all.
+    # directive that reads one.
     g = re.search(
         r'^\(assert_return\s*\(get\s+(?:\$(\S+)\s+)?"((?:[^"]|\\\")*)"\s*\)\s*(\(.*\))?\s*\)\s*$',
         form,
