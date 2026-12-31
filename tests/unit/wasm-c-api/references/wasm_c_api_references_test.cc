@@ -389,6 +389,7 @@ TEST_F(WasmCApiReferencesTest, a_table_of_objects_grows_with_an_object)
     ASSERT_NE(nullptr, function);
     EXPECT_FALSE(wasm_table_grow(table, 0, function));
     wasm_ref_delete(function);
+    wasm_ref_delete(object);
     wasm_foreign_delete(foreign);
 }
 

@@ -100,10 +100,9 @@ TEST_F(WasmCApiStandaloneTest, engine_new_with_args_returns_the_singleton)
 
 TEST_F(WasmCApiStandaloneTest, a_constant_global_is_not_written)
 {
-    wasm_globaltype_t *type =
-        wasm_globaltype_new(wasm_valtype_new(WASM_I32), WASM_CONST);
-    wasm_val_t init = val_i32(42), other = val_i32(1), out = { 0 };
-    wasm_global_t *global = wasm_global_new(store, type, &init);
+    wasm_val_t other = val_i32(1), out = { 0 };
+    wasm_global_t *global =
+        wasm_extern_as_global(new_global(store, val_i32(42)));
 
     ASSERT_NE(nullptr, global);
     wasm_global_set(global, &other);
@@ -111,7 +110,6 @@ TEST_F(WasmCApiStandaloneTest, a_constant_global_is_not_written)
     EXPECT_EQ(42, out.of.i32);
 
     wasm_global_delete(global);
-    wasm_globaltype_delete(type);
 }
 
 TEST_F(WasmCApiStandaloneTest, hand_built_global_keeps_its_type_and_value)

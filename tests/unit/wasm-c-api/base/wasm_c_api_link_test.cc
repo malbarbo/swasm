@@ -5,8 +5,8 @@
  */
 
 /* Linking and identity: a global import linked at instantiation,
-   wasm_global_same(), and writing a function reference into a table with
-   wasm_table_set(). */
+   wasm_global_same(), writing a function reference into a table with
+   wasm_table_set(), and the memory of an instance, which the host grows. */
 
 #include "c_api_test_fixture.h"
 #include "module_bytes.h"
@@ -127,12 +127,9 @@ mutable_global_bytes()
 
 TEST_F(WasmCApiLinkTest, a_global_is_written_before_and_after_it_is_linked)
 {
-    const Bytes bytes = mutable_global_bytes();
-    wasm_byte_vec_t binary;
-    wasm_byte_vec_new(&binary, bytes.size(), as_wasm_bytes(bytes.data()));
-    wasm_module_t *module = wasm_module_new(store, &binary);
-    wasm_byte_vec_delete(&binary);
-    ASSERT_NE(nullptr, module);
+    FixtureModule module;
+    module.init(store, mutable_global_bytes());
+    ASSERT_NE(nullptr, module.get());
 
     wasm_globaltype_t *type =
         wasm_globaltype_new(wasm_valtype_new(WASM_I32), WASM_VAR);
@@ -145,7 +142,7 @@ TEST_F(WasmCApiLinkTest, a_global_is_written_before_and_after_it_is_linked)
     wasm_extern_t *externs[] = { wasm_global_as_extern(global) };
     wasm_extern_vec_t imports = { 1, externs, 1, sizeof(externs[0]), nullptr };
     FixtureInstance instance;
-    instance.init(store, module, &imports);
+    instance.init(store, module.get(), &imports);
     ASSERT_NE(nullptr, instance.get());
 
     wasm_func_t *read = wasm_extern_as_func(instance.export_by_name("read"));
@@ -209,12 +206,9 @@ TEST_F(WasmCApiLinkTest, a_memory_has_the_pages_that_the_module_declares)
     append(with_grow, body);
 
     for (const Bytes &code : { body, with_grow }) {
-        const Bytes bytes = memory_bytes(code);
-        wasm_byte_vec_t binary;
-        wasm_byte_vec_new(&binary, bytes.size(), as_wasm_bytes(bytes.data()));
-        wasm_module_t *module = wasm_module_new(store, &binary);
-        wasm_byte_vec_delete(&binary);
-        ASSERT_NE(nullptr, module);
+        FixtureModule module;
+        module.init(store, memory_bytes(code));
+        ASSERT_NE(nullptr, module.get());
 
         wasm_memory_t *memory = nullptr;
         wasm_functype_t *type = wasm_functype_new_0_0();
@@ -225,7 +219,7 @@ TEST_F(WasmCApiLinkTest, a_memory_has_the_pages_that_the_module_declares)
         wasm_extern_vec_t imports = { 1, externs, 1, sizeof(externs[0]),
                                       nullptr };
         FixtureInstance instance;
-        instance.init(store, module, &imports);
+        instance.init(store, module.get(), &imports);
         ASSERT_NE(nullptr, instance.get());
         memory = wasm_extern_as_memory(instance.export_by_name("memory"));
 
@@ -406,30 +400,6 @@ TEST_F(WasmCApiLinkTest, identity_of_host_objects)
     EXPECT_FALSE(wasm_global_same(global, other_global));
     wasm_global_delete(global);
     wasm_global_delete(other_global);
-}
-
-static void
-add_leb(std::vector<uint8_t> &bytes, uint32_t n)
-{
-    for (; n >= 0x80; n >>= 7)
-        bytes.push_back((uint8_t)(n | 0x80));
-    bytes.push_back((uint8_t)n);
-}
-
-/* A section with count copies of item, then last */
-static void
-add_section(std::vector<uint8_t> &module, uint8_t id, uint32_t count,
-            const std::vector<uint8_t> &item, const std::vector<uint8_t> &last)
-{
-    std::vector<uint8_t> body;
-
-    add_leb(body, count + 1);
-    for (uint32_t i = 0; i < count; i++)
-        body.insert(body.end(), item.begin(), item.end());
-    body.insert(body.end(), last.begin(), last.end());
-    module.push_back(id);
-    add_leb(module, (uint32_t)body.size());
-    module.insert(module.end(), body.begin(), body.end());
 }
 
 static int host_start_count;

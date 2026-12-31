@@ -56,19 +56,14 @@ class WasmCApiGcTest : public CApiTestBase
   protected:
     void TearDown() override
     {
-        wasm_module_delete(module);
+        module.reset();
         CApiTestBase::TearDown();
     }
 
     void load(const Bytes &bytes)
     {
-        wasm_byte_vec_t binary;
-
-        wasm_module_delete(module);
-        wasm_byte_vec_new(&binary, bytes.size(), as_wasm_bytes(bytes.data()));
-        module = wasm_module_new(store, &binary);
-        wasm_byte_vec_delete(&binary);
-        ASSERT_NE(nullptr, module);
+        module.init(store, bytes);
+        ASSERT_NE(nullptr, module.get());
     }
 
     /* The message of the instantiation, or an empty text if it works */
@@ -76,7 +71,7 @@ class WasmCApiGcTest : public CApiTestBase
     {
         wasm_trap_t *trap = nullptr;
         wasm_instance_t *instance =
-            wasm_instance_new(store, module, nullptr, &trap);
+            wasm_instance_new(store, module.get(), nullptr, &trap);
 
         EXPECT_EQ(instance == nullptr, trap != nullptr);
         if (instance)
@@ -88,7 +83,7 @@ class WasmCApiGcTest : public CApiTestBase
     {
         wasm_exporttype_vec_t exports = WASM_EMPTY_VEC;
 
-        wasm_module_exports(module, &exports);
+        wasm_module_exports(module.get(), &exports);
         size_t count = exports.num_elems;
         wasm_exporttype_vec_delete(&exports);
         return count;
@@ -110,7 +105,7 @@ class WasmCApiGcTest : public CApiTestBase
         EXPECT_EQ(0u, count);
     }
 
-    wasm_module_t *module = nullptr;
+    FixtureModule module;
 };
 
 TEST_F(WasmCApiGcTest, an_export_with_funcref_is_taken)
@@ -134,13 +129,10 @@ TEST_F(WasmCApiGcTest, an_export_with_another_reference_is_refused)
 TEST_F(WasmCApiGcTest, the_host_does_not_grow_a_table)
 {
     ASSERT_NO_FATAL_FAILURE(load(exporting(TABLE, FUNCREF)));
-    wasm_instance_t *instance =
-        wasm_instance_new(store, module, nullptr, nullptr);
-    ASSERT_NE(nullptr, instance);
-    wasm_extern_vec_t exports = WASM_EMPTY_VEC;
-    wasm_instance_exports(instance, &exports);
-    ASSERT_EQ(2u, exports.num_elems);
-    wasm_table_t *table = wasm_extern_as_table(exports.data[1]);
+    FixtureInstance instance;
+    instance.init(store, module.get(), nullptr);
+    ASSERT_NE(nullptr, instance.get());
+    wasm_table_t *table = wasm_extern_as_table(instance.export_by_name("it"));
 
     testing::internal::CaptureStdout();
     bool has_grown = wasm_table_grow(table, 0, nullptr);
@@ -149,7 +141,6 @@ TEST_F(WasmCApiGcTest, the_host_does_not_grow_a_table)
                   "wasm_table_grow is not supported with the GC"));
     EXPECT_FALSE(has_grown);
     EXPECT_EQ(1u, wasm_table_size(table));
-    wasm_extern_vec_delete(&exports);
 }
 
 /* It is refused before its code runs */
