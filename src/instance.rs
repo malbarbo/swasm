@@ -190,8 +190,7 @@ impl Failure {
                         Kind::Global => "global",
                         Kind::Tag => "tag",
                     };
-                    let export = origin.export.to_string_lossy();
-                    format!("{kind} ({}, {export})", origin.module).starts_with(what)
+                    format!("{kind} ({}, {})", origin.module, origin.export).starts_with(what)
                 })
             });
             return Failure::NotLinked(import.map_or_else(|| error.to_string(), another_type));
@@ -221,7 +220,7 @@ mod tests {
             kind: Kind::Global,
             source: Source::Instance(Origin {
                 module: "swasm-0-1".to_string(),
-                export: CString::new(export).unwrap(),
+                export: export.to_string(),
             }),
         };
         let imports = [import("a", "b"), import("c", &long)];

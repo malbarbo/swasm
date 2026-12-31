@@ -12,7 +12,6 @@
 //! memory by `__heap_base`. A module exports what its author named, so
 //! [`exported`] gives each export a name that means nothing.
 
-use std::ffi::CString;
 use std::ops::Range;
 
 use wasmparser::{
@@ -26,18 +25,18 @@ pub(crate) struct Origin {
     /// The name that the session registered its module with.
     pub module: String,
     /// The name of the export, by [`exported`].
-    pub export: CString,
+    pub export: String,
 }
 
 /// The name that the C knows the export `name` by.
-pub(crate) fn exported(name: &str) -> CString {
+pub(crate) fn exported(name: &str) -> String {
     // The one that its WASI asks for, by the specification of WASI.
     if name == "memory" {
-        return c"memory".into();
+        return "memory".into();
     }
     // The texts of the errors of the C, where `Failure::of` finds a name, cut it at a 0.
     let name = name.replace('\u{1}', "\u{1}1").replace('\0', "\u{1}0");
-    CString::new(format!(".{name}")).expect("a name with no 0")
+    format!(".{name}")
 }
 
 /// A module that the C can link.
@@ -348,7 +347,7 @@ mod tests {
     fn origin(module: &str, export: &str) -> Origin {
         Origin {
             module: module.to_string(),
-            export: CString::new(export).unwrap(),
+            export: export.to_string(),
         }
     }
 
@@ -393,7 +392,7 @@ mod tests {
         assert_eq!(expected.len(), 6);
         for (i, origin) in [0, 2, 3, 4, 5].into_iter().zip(&origins) {
             expected[i].0.clone_from(&origin.module);
-            expected[i].1 = origin.export.to_str().unwrap().to_string();
+            expected[i].1 = origin.export.clone();
         }
         assert_eq!(imports(&relinked.wasm), expected);
         // The code comes last, and the name section is not there.

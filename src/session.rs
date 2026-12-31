@@ -2,7 +2,6 @@
 #![expect(unsafe_code, reason = "calls the C functions")]
 
 use std::cell::{RefCell, RefMut};
-use std::ffi::CString;
 use std::fs::File;
 use std::ptr::null_mut;
 use std::rc::Rc;
@@ -67,7 +66,7 @@ pub struct InstanceId {
 pub struct Export {
     instance: InstanceId,
     /// The one that the C knows it by.
-    name: CString,
+    name: String,
 }
 
 /// The value of an import of [`Session::instantiate`].
