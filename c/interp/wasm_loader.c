@@ -478,16 +478,13 @@ add_const_name(const uint8 *bytes, uint32 size, WASMModule *module,
     return true;
 }
 
-/* Give a name the bytes, in the file buffer if that stays, or else in a copy,
-   the same for equal names */
+/* Give a name the bytes, in the file buffer if that stays, or else in a new
+   copy */
 static bool
-read_name(const uint8 *bytes, uint32 size, WASMModule *module,
-          bool is_load_from_file_buf, WASMName *name, char *error_buf,
-          uint32 error_buf_size)
+read_new_name(const uint8 *bytes, uint32 size, WASMModule *module,
+              bool is_load_from_file_buf, WASMName *name, char *error_buf,
+              uint32 error_buf_size)
 {
-    WASMName read = { (const char *)bytes, size };
-    StringNode *node;
-
     if (!wasm_check_utf8_str(bytes, size)) {
         set_error_buf(error_buf, error_buf_size, "invalid UTF-8 encoding");
         return false;
@@ -499,42 +496,35 @@ read_name(const uint8 *bytes, uint32 size, WASMModule *module,
     }
 
     if (is_load_from_file_buf) {
-        /* As the file buffer can be referred to after loading, we use
-           the previous byte of leb encoded size to adjust the string:
-           move string 1 byte backward and then append '\0' */
-        char *c_str = (char *)bytes - 1;
-        bh_memmove_s(c_str, size + 1, c_str + 1, size);
-        c_str[size] = '\0';
-        name->bytes = c_str;
+        name->bytes = (const char *)bytes;
         name->size = size;
         return true;
     }
 
-    for (node = module->const_str_list; node; node = node->next) {
-        if (wasm_name_equal(node->str, read)) {
-            *name = node->str;
-            return true;
+    return add_const_name(bytes, size, module, name, error_buf, error_buf_size);
+}
+
+/* The same, with one copy for the names that are equal */
+static bool
+read_name(const uint8 *bytes, uint32 size, WASMModule *module,
+          bool is_load_from_file_buf, WASMName *name, char *error_buf,
+          uint32 error_buf_size)
+{
+    WASMName read = { (const char *)bytes, size };
+    StringNode *node;
+
+    if (!is_load_from_file_buf) {
+        for (node = module->const_str_list; node; node = node->next) {
+            if (wasm_name_equal(node->str, read)) {
+                *name = node->str;
+                return true;
+            }
         }
     }
 
-    return add_const_name(bytes, size, module, name, error_buf, error_buf_size);
+    return read_new_name(bytes, size, module, is_load_from_file_buf, name,
+                         error_buf, error_buf_size);
 }
-
-#if WASM_ENABLE_CUSTOM_NAME_SECTION != 0 && WASM_ENABLE_LOAD_CUSTOM_SECTION != 0
-/* As read_name, with a copy made without looking for an equal one: for many
-   names, of which most are different */
-static bool
-copy_name(const uint8 *bytes, uint32 size, WASMModule *module, WASMName *name,
-          char *error_buf, uint32 error_buf_size)
-{
-    if (!wasm_check_utf8_str(bytes, size)) {
-        set_error_buf(error_buf, error_buf_size, "invalid UTF-8 encoding");
-        return false;
-    }
-
-    return add_const_name(bytes, size, module, name, error_buf, error_buf_size);
-}
-#endif
 
 bool
 wasm_set_module_name(WASMModule *module, WASMName name, char *error_buf,
@@ -6197,15 +6187,10 @@ handle_name_section(const uint8 *buf, const uint8 *buf_end, WASMModule *module,
                             }
                             WASMName *name =
                                 &module->functions[func_index]->field_name;
-#if WASM_ENABLE_LOAD_CUSTOM_SECTION != 0
-                            /* the section is read again */
-                            if (!copy_name(p, func_name_len, module, name,
-                                           error_buf, error_buf_size)) {
-#else
-                            if (!read_name(p, func_name_len, module,
-                                           is_load_from_file_buf, name,
-                                           error_buf, error_buf_size)) {
-#endif
+                            /* most of these names are different */
+                            if (!read_new_name(p, func_name_len, module,
+                                               is_load_from_file_buf, name,
+                                               error_buf, error_buf_size)) {
                                 return false;
                             }
                         }

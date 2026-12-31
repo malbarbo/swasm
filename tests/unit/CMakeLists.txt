@@ -67,6 +67,7 @@ foreach(_suite
     memory64/atomic
     memory64/base
     multi-module
+    names
     posix-thread/base
     posix-thread/hw-bound-check
     running-modes

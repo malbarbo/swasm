@@ -6,6 +6,7 @@
 #pragma once
 
 #include <cstdint>
+#include <string>
 #include <vector>
 
 /* The bytes of a module that a test builds by hand */
@@ -59,13 +60,9 @@ vec(uint32_t count, const Bytes &items)
 
 /* The bytes of a name */
 static inline Bytes
-name(const char *s)
+name(const std::string &s)
 {
-    size_t length = 0;
-
-    while (s[length])
-        length++;
-    return vec((uint32_t)length, Bytes(s, s + length));
+    return vec((uint32_t)s.size(), Bytes(s.begin(), s.end()));
 }
 
 /* Bytes of the code entry of a function: its locals and its body, before
