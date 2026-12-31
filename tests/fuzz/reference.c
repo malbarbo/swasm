@@ -12,8 +12,6 @@ static const struct {
     const char *message;
     enum Cause cause;
 } allowed_refusals[] = {
-    /* The C has the names as strings */
-    { "invalid UTF-8 encoding", ZERO_IN_NAME },
     /* The loader knows the limits of what the spec suites import */
     { "incompatible import type", SPECTEST },
     { "incompatible import type or unknown import", SPECTEST },

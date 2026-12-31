@@ -14,13 +14,12 @@
 enum Verdict { REFUSED, ACCEPTED, PAST_LIMIT };
 
 enum Cause {
-    ZERO_IN_NAME = 1 << 0,
-    SPECTEST = 1 << 1,
-    NON_NULL_TABLE = 1 << 2,
-    WASI = 1 << 3,
-    WASI_WITHOUT_MEMORY = 1 << 4,
-    EXACT_FUNC = 1 << 5,
-    LARGE_FUNC = 1 << 6,
+    SPECTEST = 1 << 0,
+    NON_NULL_TABLE = 1 << 1,
+    WASI = 1 << 2,
+    WASI_WITHOUT_MEMORY = 1 << 3,
+    EXACT_FUNC = 1 << 4,
+    LARGE_FUNC = 1 << 5,
 };
 
 struct Answer {

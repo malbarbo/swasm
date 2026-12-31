@@ -24,20 +24,18 @@ pub enum Verdict {
     PastLimit = 2,
 }
 
-/// The module has a name with a 0.
-const ZERO_IN_NAME: u32 = 1 << 0;
-/// It imports a table or a memory of `spectest`.
-const SPECTEST: u32 = 1 << 1;
+/// The module imports a table or a memory of `spectest`.
+const SPECTEST: u32 = 1 << 0;
 /// It imports a table whose references can not be null.
-const NON_NULL_TABLE: u32 = 1 << 2;
+const NON_NULL_TABLE: u32 = 1 << 1;
 /// It imports something of WASI.
-const WASI: u32 = 1 << 3;
+const WASI: u32 = 1 << 2;
 /// It imports something of WASI, and has no memory exported as `memory`.
-const WASI_WITHOUT_MEMORY: u32 = 1 << 4;
+const WASI_WITHOUT_MEMORY: u32 = 1 << 3;
 /// It imports a function by its exact type, of a proposal that is off.
-const EXACT_FUNC: u32 = 1 << 5;
+const EXACT_FUNC: u32 = 1 << 4;
 /// It has a function that may need more cells than an offset of 16 bits reaches.
-const LARGE_FUNC: u32 = 1 << 6;
+const LARGE_FUNC: u32 = 1 << 5;
 
 /// The cells that the offsets of the fast interpreter reach.
 const MAX_CELLS: u64 = i16::MAX as u64;
@@ -119,11 +117,6 @@ fn validate(module: &[u8], classic: bool) -> (Verdict, String) {
     }
 }
 
-/// The cause of a name, if it has a 0.
-fn zero_in_name(name: &str) -> u32 {
-    if name.contains('\0') { ZERO_IN_NAME } else { 0 }
-}
-
 /// What a valid module has that the loader may refuse.
 fn causes(module: &[u8]) -> wasmparser::Result<u32> {
     let mut causes = 0;
@@ -141,7 +134,6 @@ fn causes(module: &[u8]) -> wasmparser::Result<u32> {
             Payload::ImportSection(imports) => {
                 for import in imports.into_imports() {
                     let import = import?;
-                    causes |= zero_in_name(import.module) | zero_in_name(import.name);
                     let spectest = import.module == "spectest";
                     causes |= match import.ty {
                         TypeRef::Table(table) => {
@@ -164,7 +156,6 @@ fn causes(module: &[u8]) -> wasmparser::Result<u32> {
             Payload::ExportSection(exports) => {
                 for export in exports {
                     let export = export?;
-                    causes |= zero_in_name(export.name);
                     exports_memory |=
                         export.kind == ExternalKind::Memory && export.name == "memory";
                 }
@@ -179,9 +170,6 @@ fn causes(module: &[u8]) -> wasmparser::Result<u32> {
                 if 2 * (locals + body.range().len() as u64) > MAX_CELLS {
                     causes |= LARGE_FUNC;
                 }
-            }
-            Payload::CustomSection(custom) => {
-                causes |= zero_in_name(custom.name());
             }
             _ => {}
         }
