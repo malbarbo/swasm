@@ -1490,8 +1490,7 @@ new_name_nt(own wasm_name_t *out, WASMName name)
     wasm_byte_vec_new_uninitialized(out, (size_t)name.size + 1);
     if (!out->data)
         return;
-    if (name.size)
-        memcpy(out->data, name.bytes, name.size);
+    memcpy(out->data, name.bytes, name.size);
     out->data[name.size] = '\0';
     out->num_elems = (size_t)name.size + 1;
 }

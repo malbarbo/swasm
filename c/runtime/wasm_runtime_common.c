@@ -730,8 +730,7 @@ copy_name(WASMName from, WASMName *to)
 
     if (!bytes)
         return false;
-    if (from.size)
-        memcpy(bytes, from.bytes, from.size);
+    memcpy(bytes, from.bytes, from.size);
     to->bytes = bytes;
     to->size = from.size;
     return true;
