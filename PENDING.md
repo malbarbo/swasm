@@ -16,6 +16,9 @@ closes an item deletes its line; the commit that opens an item adds it.
   locks of the clusters, until the thread leaves its blocking operation, and one that no
   signal ends, such as `getaddrinfo` of glibc, keeps every user of the thread manager
   waiting. To set the flags with the locks, and to wake the threads without them.
+- **`wasm_extern_as_func` and the three like it do not look at the kind**: they cast an
+  extern of any kind, so the host that does not call `wasm_extern_kind` gets, from a
+  memory, a function that does not work, and not NULL.
 - **The fuzzer has only the features of `c/crate.txt`**: the branch hints, the
   custom name section, SIMD, threads, memory64, multi-memory and stringref are not
   fuzzed.
