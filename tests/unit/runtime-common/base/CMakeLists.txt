@@ -22,7 +22,7 @@ set(unit_test_sources
 add_executable(runtime_common_test ${unit_test_sources})
 target_link_libraries(runtime_common_test gtest_main)
 
-# core/version.h: the API cases compare wasm_runtime_get_version() with it.
+# c/version.h: the API cases compare wasm_runtime_get_version() with it.
 target_include_directories(runtime_common_test PRIVATE ${SWASM_C_DIR})
 
 # main.wasm has no source to compile it from.

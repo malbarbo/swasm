@@ -9,9 +9,8 @@ if(NOT UNIT_TEST_SUITE_ENABLED)
   return()
 endif()
 
-# The behavior of the fast interpreter is only exercised on X86_64
-# unit-test builds (see .github/workflows/unit_test.yml); skip the suite
-# on other targets for these modes to avoid untested combinations.
+# The unit tests run only on X86_64 (tests/check.py), so on another target
+# the suite was never tried with the fast interpreter.
 if(NOT SWASM_BUILD_TARGET STREQUAL "X86_64")
   if(SWASM_BUILD_FAST_INTERP)
     return()

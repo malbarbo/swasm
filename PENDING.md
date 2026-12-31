@@ -81,10 +81,6 @@ closes an item deletes its line; the commit that opens an item adds it.
   API keeps its own copy of them: both could go through the callback.
 - **The directories of WASI are given as `guest::host`**, so some paths are refused.
 
-- **Some comments name what is not in this tree**: `check.sh` in `test_harness.py`,
-  items of this file in `interpreter_test.cc`, `doc/xip.md` in `wasm_export.h`, a
-  workflow in `tests/unit/running-modes`, and a report in `posix_signal_test.c`.
-
 - **`a_call_with_no_buffer_checks_its_other_arguments` fails in the shell `.#aarch64`**:
   qemu takes a negative offset (`bugs/qemu-empty-vector-offset`). Report it.
 - **`tests/fuzz/fuzz_run.c` allows the order of the traps of `array.copy` in

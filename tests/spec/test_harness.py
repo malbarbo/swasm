@@ -293,7 +293,7 @@ def main() -> int:
     suite = unittest.defaultTestLoader.loadTestsFromTestCase(HarnessTest)
     result = unittest.TextTestRunner(verbosity=2).run(suite)
     failed = len(result.failures) + len(result.errors)
-    # check.sh reads this line
+    # check.py reads this line
     print(f"{result.testsRun - failed} tests passed, {failed} tests failed")
     return 0 if result.wasSuccessful() and result.testsRun else 1
 

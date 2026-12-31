@@ -616,11 +616,9 @@ wasm_runtime_unload_registered_module(wasm_module_t module);
  * WASM binary data when interpreter or JIT is enabled, or AOT binary data
  * when AOT is enabled. If it is AOT binary data, it must be 4-byte aligned.
  *
- * Note: In case of AOT XIP modules, the runtime doesn't make modifications
- * to the buffer. (Except the "Known issues" mentioned in doc/xip.md.)
- * Otherwise, the runtime can make modifications to the buffer for its
- * internal purposes. Thus, in general, it isn't safe to create multiple
- * modules from a single buffer.
+ * Note: The runtime can make modifications to the buffer for its internal
+ * purposes. Thus, in general, it isn't safe to create multiple modules from
+ * a single buffer.
  *
  * @param buf the byte buffer which contains the WASM/AOT binary data,
  *        note that the byte buffer must be writable since runtime may
@@ -1640,9 +1638,6 @@ wasm_runtime_get_native_addr_range(wasm_module_inst_t module_inst,
  * all import items in a module. Use import_type.kind to filter and identify
  * different types of import items.
  *
- * Example usage (as wasm_runtime_for_each_import_func() in
- * samples/import-func-callback)
- *
  * @param module the WASM module
  *
  * @return the number of imports (zero for none), or -1 for failure
@@ -1657,9 +1652,6 @@ wasm_runtime_get_import_count(const wasm_module_t module);
  * Combine this function with wasm_runtime_get_import_count() to traverse
  * all import items in a module. Use import_type.kind to filter and identify
  * different types of import items.
- *
- * Example usage (as wasm_runtime_for_each_import_func() in
- * samples/import-func-callback)
  *
  * @param module the WASM module
  * @param import_index the desired import index
@@ -1980,7 +1972,7 @@ wasm_runtime_get_user_data(wasm_exec_env_t exec_env);
  * fiber cases.
  *
  * Note: unlike setting the boundary by runtime, this API doesn't add
- * the WASM_STACK_GUARD_SIZE(see comments in core/config.h) to the
+ * the WASM_STACK_GUARD_SIZE(see comments in c/config.h) to the
  * exec_env's native_stack_boundary to reserve bytes to the native
  * thread stack boundary, which is used to throw native stack overflow
  * exception if the guard boundary is reached. Developer should ensure

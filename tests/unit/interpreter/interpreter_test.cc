@@ -142,7 +142,6 @@ TEST_F(InterpreterTest, names_that_are_not_utf8_are_refused)
         wasm_module_t module = wasm_runtime_load(m.data(), (uint32)m.size(),
                                                  error_buf, sizeof(error_buf));
         EXPECT_EQ(module, nullptr);
-        // the prefix of an import's message says "instantiate" (PENDING.md)
         EXPECT_NE(strstr(error_buf, "invalid UTF-8 encoding"), nullptr)
             << error_buf;
         if (module) {

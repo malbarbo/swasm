@@ -29,7 +29,7 @@
  * - os_thread_signal_init() saves the currently installed SIGSEGV action as
  *   the "previous" handler. A second init in another thread therefore saves
  *   signal_callback itself, and an unhandled fault would recurse. Tests never
- *   rely on that path; see the report for the source-level issue.
+ *   rely on that path (PENDING.md).
  * - Helper threads never call cmocka asserts (they longjmp on failure). They
  *   record results in globals and the main thread asserts after join.
  */
