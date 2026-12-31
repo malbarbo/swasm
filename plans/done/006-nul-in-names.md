@@ -1,6 +1,6 @@
 # Names with a NUL
 
-Status: in progress, from `89a53f4`
+Status: done, on 2026-12-31, from `89a53f4` to `3913efd`
 
 Reviewed, by a subagent, which checked the plan against the code and the prototype,
 compiled 23 sets of features and ran the new suite with ASan and UBSan, the fuzzers of the
@@ -247,3 +247,32 @@ when the plan is closed.
 ## Decision of the user
 
 Step 7, which changes the harness and not the runtime, is a part of this plan.
+
+## What landed
+
+The seven steps, a commit each. Four things differ from the design:
+
+- `wasm_runtime_set_module_name` with a name that is refused leaves the module with the name
+  that it had. Before, the module had none, and `wasm_module_get_name` gave `NULL`.
+- `Session::with_host` refuses a name of over 32 bits of size. No test makes one.
+- `exported` in `relink.rs` gives a `String`, as do the names of an `Origin` and of an
+  `Export`. Its form of a NUL is the same.
+- `read_new_name` reads the name of a function, and `read_name` calls it when it finds no
+  equal name.
+
+Each new test of the C and of the crate was seen failing before its step, but for two: the
+refusal of `C0 80` and the import with a NUL that nothing gives were right before. The one of
+the harness fails with the `runtest.py` of before.
+
+`/code-review medium` found nothing important. `/simplify` put the change of a name to a text
+in one header of the tests, and took out what was left of `CString` in the names of the crate.
+
+`check.py --slow`, `--coverage` and `--sanitize` pass, as does `accept.py run` on the three
+interpreters. It did not run with `--test-gc`, as no root of the GC changed. The crate passes
+in Wine, and on AArch64 but for the test of `bugs/qemu-empty-vector-offset`. The fuzzers of the
+loader ran on three modules, with a NUL in the name of an import, of an export and of a custom
+section, and found nothing. macOS and MSVC were not tried.
+
+The load of 5,000 imports and 5,000 exports, the least time of many, on a busy machine: 0.71 ms
+before and 0.75 to 0.77 ms after, and with `wasm_binary_freeable` 99 to 100 ms before and
+94 ms after.
