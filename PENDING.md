@@ -5,10 +5,6 @@ closes an item deletes its line; the commit that opens an item adds it.
 
 ## Next
 
-- **A fault that no handler takes can call `signal_callback` without end**: each thread
-  saves the handler of before, and the second one saves `signal_callback` itself
-  (`os_thread_signal_init`). Only a build with the hardware bound check has it, and the
-  crate does not.
 - **`wasm_table_copy(NULL)` reads the null**, where the copies of a memory and of a
   global give `NULL`. Read in the code, as the next two.
 - **`wasm_global_copy` does not copy the `store`**, so a copy, such as each global of

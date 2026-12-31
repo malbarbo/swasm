@@ -49,6 +49,7 @@ main(void)
         cmocka_unit_test(test_signal_handler_inherited_by_child),
         cmocka_unit_test(test_signal_forward_to_sigaction),
         cmocka_unit_test(test_signal_forward_to_plain_handler),
+        cmocka_unit_test(test_signal_forward_from_child),
         cmocka_unit_test(test_stack_guard_overflow),
         cmocka_unit_test(test_signal_unhandled_aborts),
         cmocka_unit_test(test_sigreturn_smoke),
