@@ -17,10 +17,14 @@ closes an item deletes its line; the commit that opens an item adds it.
 - **The loader cuts a memory that its module may still read** (`WASM_ENABLE_SHRUNK_MEMORY`):
   one that never grows, of a module that exports `__heap_base` and `__data_end`, ends at
   `__heap_base`, so a valid load past it traps. Not in the crate, which changes the names
-  of the exports, nor in the C API, which keeps the pages.
+  of the exports, nor in the C API, which keeps the pages, but for a module that
+  another one imports with multi-module.
+- **With `lazy_validation`, a table does not grow**: the loader does not look for a
+  `table.grow` in the code, so the instance keeps no room and the instruction gives -1.
 - **Each instance has a copy of a global of the host** (`interp_link_global`): two that
   import the same one do not see what the other writes, a new one starts with what the
-  host wrote before the first, and `wasm_global_get` and `_set` reach only the last.
+  host wrote before the first, and `wasm_global_get` and `_set` reach only the last. A
+  `wasm_global_copy` made before the link has a value of its own too.
 - **To end a blocked thread stalls the others**: `set_thread_end_flags` waits, with the
   locks of the clusters, until the thread leaves its blocking operation, and one that no
   signal ends, such as `getaddrinfo` of glibc, keeps every user of the thread manager
