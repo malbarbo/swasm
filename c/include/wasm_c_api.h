@@ -531,7 +531,7 @@ typedef struct LoadArgs {
     /* This option is only used by the wasm loader (see wasm_export.h) */
     bool lazy_validation;
     /* wasm_module_new_ex always sets it (see wasm_export.h) */
-    bool keep_memory_pages;
+    bool host_may_grow;
     /* TODO: more fields? */
 } LoadArgs;
 #endif /* LOAD_ARGS_OPTION_DEFINED */

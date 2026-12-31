@@ -297,10 +297,12 @@ typedef struct LoadArgs {
        or on the modules this one depends on. */
     bool lazy_validation;
 
-    /* False by default. If true, a memory that the module never grows keeps the
-       pages that the module declares, for a host that reads its size or grows
-       it. If false, the loader may shrink it, or make one page of it all. */
-    bool keep_memory_pages;
+    /* False by default. If true, the host may grow a memory or a table that the
+       code never grows. The memory keeps the pages that the module declares:
+       if false, the loader may shrink it, or make one page of it all. An
+       instance keeps room for the maximum of the tables that the module
+       imports or exports, except with the GC. */
+    bool host_may_grow;
     /* TODO: more fields? */
 } LoadArgs;
 #endif /* LOAD_ARGS_OPTION_DEFINED */

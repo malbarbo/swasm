@@ -6563,6 +6563,28 @@ prepare_start_callees(WASMModule *module)
 }
 #endif
 
+#if WASM_ENABLE_GC == 0
+/* An instance keeps no room for a table that its code does not grow, and the
+   host may grow the ones that it reaches */
+static void
+let_reachable_tables_grow(WASMModule *module)
+{
+    uint32 i;
+
+    for (i = 0; i < module->import_table_count; i++)
+        module->import_tables[i].u.table.table_type.possible_grow = true;
+
+    for (i = 0; i < module->export_count; i++) {
+        const WASMExport *export = module->exports + i;
+
+        if (export->kind == EXPORT_KIND_TABLE
+            && export->index >= module->import_table_count)
+            module->tables[export->index - module->import_table_count]
+                .table_type.possible_grow = true;
+    }
+}
+#endif
+
 static bool
 load_from_sections(WASMModule *module, WASMSection *sections,
                    const LoadArgs *args, char *error_buf, uint32 error_buf_size)
@@ -6895,8 +6917,13 @@ load_from_sections(WASMModule *module, WASMSection *sections,
     }
 
     /* nothing has looked for a memory.grow, or the host may grow it */
-    if (!validate_functions || args->keep_memory_pages)
+    if (!validate_functions || args->host_may_grow)
         module->possible_memory_grow = true;
+
+#if WASM_ENABLE_GC == 0
+    if (args->host_may_grow)
+        let_reachable_tables_grow(module);
+#endif
 
     if (!module->possible_memory_grow) {
 #if WASM_ENABLE_SHRUNK_MEMORY != 0

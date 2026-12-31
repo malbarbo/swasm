@@ -2305,29 +2305,6 @@ module_to_module_ext(wasm_module_t *module)
 
 #define MODULE_INTERP(module_comm) ((WASMModule *)(*module_comm))
 
-#if WASM_ENABLE_GC == 0
-/* An instance keeps no room for a table that its code does not grow, and the
-   host may grow those that it reaches */
-static void
-let_exported_tables_grow(WASMModule *module)
-{
-    uint32 i;
-
-    for (i = 0; i < module->export_count; i++) {
-        const WASMExport *export = module->exports + i;
-
-        if (export->kind != EXPORT_KIND_TABLE)
-            continue;
-        if (export->index < module->import_table_count)
-            module->import_tables[export->index]
-                .u.table.table_type.possible_grow = true;
-        else
-            module->tables[export->index - module->import_table_count]
-                .table_type.possible_grow = true;
-    }
-}
-#endif
-
 wasm_module_t *
 wasm_module_new_ex(wasm_store_t *store, wasm_byte_vec_t *binary, LoadArgs *args)
 {
@@ -2376,7 +2353,7 @@ wasm_module_new_ex(wasm_store_t *store, wasm_byte_vec_t *binary, LoadArgs *args)
     }
 
     args->wasm_binary_freeable = !args->clone_wasm_binary;
-    args->keep_memory_pages = true;
+    args->host_may_grow = true;
     module_ex->module_comm_rt = wasm_runtime_load_ex(
         (uint8 *)module_ex->binary->data, (uint32)module_ex->binary->size, args,
         error_buf, (uint32)sizeof(error_buf));
@@ -2384,9 +2361,6 @@ wasm_module_new_ex(wasm_store_t *store, wasm_byte_vec_t *binary, LoadArgs *args)
         LOG_ERROR("%s", error_buf);
         goto free_vec;
     }
-#if WASM_ENABLE_GC == 0
-    let_exported_tables_grow((WASMModule *)module_ex->module_comm_rt);
-#endif
 
     /* append it to a watching list in store */
     if (!bh_vector_append((Vector *)store->modules, &module_ex))
