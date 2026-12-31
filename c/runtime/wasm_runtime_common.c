@@ -7097,6 +7097,11 @@ wasm_runtime_is_underlying_binary_freeable(WASMModuleCommon *const module)
         if (((WASMModule *)module)->string_literal_ptrs)
             return false;
 #endif
+#if WASM_ENABLE_LOAD_CUSTOM_SECTION != 0
+        /* wasm_runtime_get_custom_section gives a pointer into the binary */
+        if (((WASMModule *)module)->custom_section_list)
+            return false;
+#endif
 #endif
     }
 

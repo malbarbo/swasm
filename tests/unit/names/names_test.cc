@@ -250,6 +250,7 @@ TEST_P(NamesTest, a_custom_section_is_found_by_its_whole_name)
     append(sections, custom_section("a", 2));
     LoadedModule loaded(exporting({ "f" }, sections), freeable());
     ASSERT_NE(loaded.module, nullptr);
+    forget_bytes(loaded);
 
     const uint8_t *found =
         wasm_runtime_get_custom_section(loaded.module, name_of("a\0b"s), &size);
