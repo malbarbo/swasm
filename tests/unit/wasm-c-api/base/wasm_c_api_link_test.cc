@@ -309,6 +309,37 @@ TEST_F(WasmCApiLinkTest, table_set_stores_a_function_reference)
     EXPECT_EQ(nullptr, wasm_table_get(table, 0));
 }
 
+static wasm_trap_t *
+other_double(const wasm_val_vec_t *args, wasm_val_vec_t *results)
+{
+    return nullptr;
+}
+
+/* The index of a function means something only in its instance */
+TEST_F(WasmCApiLinkTest, a_table_does_not_take_a_function_of_another_instance)
+{
+    instantiate_simple();
+    FixtureInstance other;
+    other.init(store, simple.get(), &host->as_vec());
+    ASSERT_NE(nullptr, other.get());
+    wasm_table_t *table =
+        wasm_extern_as_table(simple_instance.export_by_name("table"));
+    wasm_functype_t *type = wasm_functype_new_0_0();
+    wasm_func_t *unlinked = wasm_func_new(store, type, other_double);
+    wasm_functype_delete(type);
+
+    for (wasm_func_t *func :
+         { wasm_extern_as_func(other.export_by_name("add")), unlinked }) {
+        wasm_ref_t *ref = wasm_func_as_ref(func);
+        ASSERT_NE(nullptr, ref);
+        EXPECT_FALSE(wasm_table_set(table, 0, ref));
+        EXPECT_FALSE(wasm_table_grow(table, 1, ref));
+        wasm_ref_delete(ref);
+    }
+    EXPECT_EQ(2u, wasm_table_size(table));
+    wasm_func_delete(unlinked);
+}
+
 /* The functions of two instances differ, even at the same index */
 TEST_F(WasmCApiLinkTest, functions_of_two_instances_differ)
 {
@@ -331,12 +362,6 @@ TEST_F(WasmCApiLinkTest, functions_of_two_instances_differ)
     EXPECT_FALSE(wasm_ref_same(ref, other_ref));
     wasm_ref_delete(ref);
     wasm_ref_delete(other_ref);
-}
-
-static wasm_trap_t *
-other_double(const wasm_val_vec_t *args, wasm_val_vec_t *results)
-{
-    return nullptr;
 }
 
 /* A host function is the same before and after it is linked, whatever the

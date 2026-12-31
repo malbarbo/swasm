@@ -4000,7 +4000,9 @@ ref_to_table_elem(const wasm_table_t *table, wasm_ref_t *ref, uint32 *out)
     }
 #endif
 
-    if (WASM_REF_func != ref->kind) {
+    /* the index is the one of the function in its own instance */
+    if (WASM_REF_func != ref->kind
+        || ref->inst_comm_rt != table->inst_comm_rt) {
         return false;
     }
 
