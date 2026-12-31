@@ -171,6 +171,89 @@ TEST_F(WasmCApiLinkTest, a_global_is_written_before_and_after_it_is_linked)
     wasm_globaltype_delete(type);
 }
 
+/* (import "env" "grow" (func)) (memory (export "memory") 3 5)
+   (func (export "last") (result i32) <body>) */
+static Bytes
+memory_bytes(const Bytes &body)
+{
+    Bytes m = { 0x00, 'a', 's', 'm', 0x01, 0x00, 0x00, 0x00 };
+    Bytes import = name("env"), exports = name("memory");
+
+    append(import, name("grow"));
+    append(import, { 0x00, 0x00 });
+    append(exports, { 0x02, 0x00 });
+    append(exports, name("last"));
+    append(exports, { 0x00, 0x01 });
+    append_section(m, 0x01, { 0x02, 0x60, 0x00, 0x00, 0x60, 0x00, 0x01, 0x7f });
+    append_section(m, 0x02, vec(1, import));
+    append_section(m, 0x03, { 0x01, 0x01 });
+    append_section(m, 0x05, { 0x01, 0x01, 0x03, 0x05 });
+    append_section(m, 0x07, vec(2, exports));
+    append_section(m, 0x0a, vec(1, code_entry({ 0x00 }, body)));
+    return m;
+}
+
+static wasm_trap_t *
+grow_by_two(void *env, const wasm_val_vec_t *, wasm_val_vec_t *)
+{
+    EXPECT_TRUE(wasm_memory_grow(*static_cast<wasm_memory_t **>(env), 2));
+    return nullptr;
+}
+
+TEST_F(WasmCApiLinkTest, a_memory_has_the_pages_that_the_module_declares)
+{
+    /* call $grow, and the last byte of the fifth page */
+    const Bytes body = { 0x10, 0x00, 0x41, 0xff, 0xff, 0x13, 0x2d, 0x00, 0x00 };
+    /* and the same with a memory.grow of 0 before it */
+    Bytes with_grow = { 0x41, 0x00, 0x40, 0x00, 0x1a };
+    append(with_grow, body);
+
+    for (const Bytes &code : { body, with_grow }) {
+        const Bytes bytes = memory_bytes(code);
+        wasm_byte_vec_t binary;
+        wasm_byte_vec_new(&binary, bytes.size(), as_wasm_bytes(bytes.data()));
+        wasm_module_t *module = wasm_module_new(store, &binary);
+        wasm_byte_vec_delete(&binary);
+        ASSERT_NE(nullptr, module);
+
+        wasm_memory_t *memory = nullptr;
+        wasm_functype_t *type = wasm_functype_new_0_0();
+        wasm_func_t *grow =
+            wasm_func_new_with_env(store, type, grow_by_two, &memory, nullptr);
+        wasm_functype_delete(type);
+        wasm_extern_t *externs[] = { wasm_func_as_extern(grow) };
+        wasm_extern_vec_t imports = { 1, externs, 1, sizeof(externs[0]),
+                                      nullptr };
+        FixtureInstance instance;
+        instance.init(store, module, &imports);
+        ASSERT_NE(nullptr, instance.get());
+        memory = wasm_extern_as_memory(instance.export_by_name("memory"));
+
+        EXPECT_EQ(3u, wasm_memory_size(memory));
+        EXPECT_EQ(3u * MEMORY_PAGE_SIZE, wasm_memory_data_size(memory));
+        wasm_memorytype_t *memory_type = wasm_memory_type(memory);
+        EXPECT_EQ(3u, wasm_memorytype_limits(memory_type)->min);
+        EXPECT_EQ(5u, wasm_memorytype_limits(memory_type)->max);
+        wasm_memorytype_delete(memory_type);
+
+        /* the code sees the pages that the host adds while it runs */
+        wasm_val_t out = val_i32(-1);
+        wasm_val_vec_t args = { 0, nullptr, 0, 0, nullptr };
+        wasm_val_vec_t results = { 1, &out, 1, sizeof(wasm_val_t), nullptr };
+        wasm_func_t *last =
+            wasm_extern_as_func(instance.export_by_name("last"));
+        wasm_trap_t *trap = wasm_func_call(last, &args, &results);
+        EXPECT_EQ(nullptr, trap);
+        wasm_trap_delete(trap);
+        EXPECT_EQ(0, out.of.i32);
+        EXPECT_EQ(5u, wasm_memory_size(memory));
+        EXPECT_EQ(5u * MEMORY_PAGE_SIZE, wasm_memory_data_size(memory));
+
+        instance.reset();
+        wasm_func_delete(grow);
+    }
+}
+
 TEST_F(WasmCApiLinkTest, global_import_of_another_type_is_refused)
 {
     FixtureModule module;

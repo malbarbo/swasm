@@ -178,10 +178,16 @@ TEST_F(WasmCApiExternTest, memory_reports_its_shape_and_exposes_its_bytes)
     EXPECT_EQ(2u, wasm_memorytype_limits(type)->max);
     wasm_memorytype_delete(type);
 
-    /* Host-side growing is a stub: only the memory.grow opcode can grow a
-       memory, so the call reports failure and the size is unchanged. */
-    EXPECT_FALSE(wasm_memory_grow(memory, 1));
+    /* past the maximum, the memory stays as it is */
+    EXPECT_FALSE(wasm_memory_grow(memory, 2));
+    EXPECT_FALSE(wasm_memory_grow(memory, UINT32_MAX));
+    EXPECT_FALSE(wasm_memory_grow(nullptr, 1));
+    EXPECT_TRUE(wasm_memory_grow(memory, 0));
     EXPECT_EQ(1u, wasm_memory_size(memory));
+    EXPECT_TRUE(wasm_memory_grow(memory, 1));
+    EXPECT_EQ(2u, wasm_memory_size(memory));
+    EXPECT_EQ(0, wasm_memory_data(memory)[2 * MEMORY_PAGE_SIZE - 1]);
+    EXPECT_FALSE(wasm_memory_grow(memory, 1));
 
     wasm_memory_t *copy = wasm_memory_copy(memory);
     ASSERT_NE(nullptr, copy);

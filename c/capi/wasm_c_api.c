@@ -4338,11 +4338,13 @@ wasm_memory_size(const wasm_memory_t *memory)
 bool
 wasm_memory_grow(wasm_memory_t *memory, wasm_memory_pages_t delta)
 {
-    (void)memory;
-    (void)delta;
-    LOG_WARNING("Calling wasm_memory_grow() by host is not supported."
-                "Only allow growing a memory via the opcode memory.grow");
-    return false;
+    if (!memory || !memory->inst_comm_rt) {
+        return false;
+    }
+
+    return wasm_enlarge_memory_with_idx(
+        (WASMModuleInstance *)memory->inst_comm_rt, delta,
+        memory->memory_idx_rt, NULL);
 }
 
 /* The function of the host that a func calls, or NULL */
