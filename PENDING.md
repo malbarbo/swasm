@@ -14,6 +14,10 @@ closes an item deletes its line; the commit that opens an item adds it.
   `linked_type_module` discards a `const`.
 - **With the GC, the C API does not reach the elements of a table**: `wasm_table_get`
   gives `NULL`, `wasm_table_set` fails with no message, and `wasm_table_grow` is refused.
+- **The loader cuts a memory that its module may still read** (`WASM_ENABLE_SHRUNK_MEMORY`):
+  one that never grows, of a module that exports `__heap_base` and `__data_end`, ends at
+  `__heap_base`, so a valid load past it traps. Not in the crate, which changes the names
+  of the exports, nor in the C API, which keeps the pages.
 - **Each instance has a copy of a global of the host** (`interp_link_global`): two that
   import the same one do not see what the other writes, a new one starts with what the
   host wrote before the first, and `wasm_global_get` and `_set` reach only the last.
