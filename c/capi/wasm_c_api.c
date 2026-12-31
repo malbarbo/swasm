@@ -1496,6 +1496,19 @@ new_name_nt(own wasm_name_t *out, WASMName name)
     out->num_elems = (size_t)name.size + 1;
 }
 
+/* The other way: the size counts the 0, or there is none, if the program made
+   the name. No name of a module has the size UINT32_MAX. */
+static WASMName
+name_of(const wasm_name_t *name)
+{
+    WASMName of = { name->data,
+                    name->size < UINT32_MAX ? (uint32)name->size : UINT32_MAX };
+
+    if (of.size && !of.bytes[of.size - 1])
+        of.size--;
+    return of;
+}
+
 bool
 wasm_importtype_is_linked(const wasm_importtype_t *import_type)
 {
@@ -1507,13 +1520,11 @@ wasm_importtype_is_linked(const wasm_importtype_t *import_type)
 
     switch (wasm_externtype_kind(wasm_importtype_type(import_type))) {
         case WASM_EXTERN_FUNC:
-            return wasm_runtime_is_import_func_linked(
-                wasm_name_of(module_name->data),
-                wasm_name_of(field_name->data));
+            return wasm_runtime_is_import_func_linked(name_of(module_name),
+                                                      name_of(field_name));
         case WASM_EXTERN_GLOBAL:
-            return wasm_runtime_is_import_global_linked(
-                wasm_name_of(module_name->data),
-                wasm_name_of(field_name->data));
+            return wasm_runtime_is_import_global_linked(name_of(module_name),
+                                                        name_of(field_name));
         case WASM_EXTERN_MEMORY:
         case WASM_EXTERN_TABLE:
         default:

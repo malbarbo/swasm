@@ -275,4 +275,46 @@ TEST_F(WasmCApiModuleTest, serialize_is_unavailable_without_the_jit)
     wasm_byte_vec_delete(&serialized);
 }
 
+static int32_t
+do_nothing(void *)
+{
+    return 0;
+}
+
+/* An import type of a function with no parameter and no result, with the first
+   size bytes of the name, which has more after them */
+static wasm_importtype_t *
+function_import(const char *module, const char *name, size_t size)
+{
+    wasm_name_t module_name, field_name;
+    wasm_valtype_vec_t params, results;
+
+    /* one with a 0 at the end, which its size counts, and one without */
+    wasm_name_new_from_string_nt(&module_name, module);
+    wasm_name_new_from_string(&field_name, name);
+    field_name.size = size;
+    wasm_valtype_vec_new_empty(&params);
+    wasm_valtype_vec_new_empty(&results);
+    return wasm_importtype_new(
+        &module_name, &field_name,
+        wasm_functype_as_externtype(wasm_functype_new(&params, &results)));
+}
+
+TEST_F(WasmCApiModuleTest, an_import_is_linked_by_the_size_of_its_names)
+{
+    static NativeSymbol symbols[] = { { WASM_NAME("four"), (void *)do_nothing,
+                                        "()", nullptr } };
+    ASSERT_TRUE(
+        wasm_runtime_register_natives(wasm_name_of("host"), symbols, 1));
+
+    for (size_t size : { 3, 4, 5, 8 }) {
+        wasm_importtype_t *import = function_import("host", "fourteen", size);
+
+        ASSERT_NE(nullptr, import);
+        EXPECT_EQ(size == 4, wasm_importtype_is_linked(import)) << size;
+        wasm_importtype_delete(import);
+    }
+    EXPECT_TRUE(wasm_runtime_unregister_natives(wasm_name_of("host"), symbols));
+}
+
 } // namespace
