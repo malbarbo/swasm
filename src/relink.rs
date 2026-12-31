@@ -34,8 +34,6 @@ pub(crate) fn exported(name: &str) -> String {
     if name == "memory" {
         return "memory".into();
     }
-    // The texts of the errors of the C, where `Failure::of` finds a name, cut it at a 0.
-    let name = name.replace('\u{1}', "\u{1}1").replace('\0', "\u{1}0");
     format!(".{name}")
 }
 
