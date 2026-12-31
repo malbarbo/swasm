@@ -347,8 +347,6 @@ parser.add_argument(
 # regex patterns of tests to skip
 C_SKIP_TESTS = ()
 PY_SKIP_TESTS = (
-    # names.wast
-    'invoke "~!',
     # conversions.wast
     "18446742974197923840.0",
     "18446744073709549568.0",
@@ -1057,6 +1055,16 @@ def restart_repl_with_module(r, opts, module_name):
     return r
 
 
+def name_for_runner(text):
+    """The name of a .wast string literal, as a command of the runner has it: each
+    byte that is not a visible character of ASCII, and the backslash, is a backslash
+    and two hexadecimal digits."""
+    return "".join(
+        chr(byte) if 0x21 <= byte <= 0x7E and byte != 0x5C else f"\\{byte:02x}"
+        for byte in unescape_wast_string(text)
+    )
+
+
 def test_assert_return(r, opts, form):
     """
     m. to search a pattern like (assert_return (invoke function_name ... ) ...)
@@ -1075,7 +1083,9 @@ def test_assert_return(r, opts, form):
         if g.group(1):
             r = restart_repl_with_module(r, opts, g.group(1))
         expected = parse_assertion_value(g.group(3)[1:-1])[1] if g.group(3) else ""
-        test_assert(r, opts, "return", f"__get_global__ {g.group(2)}", expected)
+        test_assert(
+            r, opts, "return", f"__get_global__ {name_for_runner(g.group(2))}", expected
+        )
         return
 
     # params, return
@@ -1140,9 +1150,7 @@ def test_assert_return(r, opts, form):
     if not m and not n:
         raise CaseFailure(f"unparsed assert_return: '{form}'")
     if m and not n:
-        func = m.group(1)
-        if " " in func:
-            func = func.replace(" ", "\\")
+        func = name_for_runner(m.group(1))
 
         if m.group(2) == "":
             args = []
@@ -1197,9 +1205,7 @@ def test_assert_return(r, opts, form):
         test_assert(r, opts, "return", "{} {}".format(func, " ".join(args)), expected)
     elif not m and n:
         r = restart_repl_with_module(r, opts, n.group(1))
-        func = n.group(2)
-        if " " in func:
-            func = func.replace(" ", "\\")
+        func = name_for_runner(n.group(2))
 
         if n.group(3) == "":
             args = []
@@ -1241,7 +1247,7 @@ def test_assert_trap(r, opts, form):
         raise CaseFailure(f"unparsed assert_trap: '{form}'")
 
     if m and not n:
-        func = m.group(1)
+        func = name_for_runner(m.group(1))
         if m.group(2) == "":
             args = []
         else:
@@ -1256,7 +1262,7 @@ def test_assert_trap(r, opts, form):
     elif not m and n:
         r = restart_repl_with_module(r, opts, n.group(1))
 
-        func = n.group(2)
+        func = name_for_runner(n.group(2))
         if n.group(3) == "":
             args = []
         else:
@@ -1281,7 +1287,7 @@ def test_assert_exhaustion(r, opts, form):
         )
     if not m:
         raise CaseFailure(f"unparsed assert_exhaustion: '{form}'")
-    func = m.group(1)
+    func = name_for_runner(m.group(1))
     if m.group(2) == "":
         args = []
     else:
@@ -1320,7 +1326,7 @@ def test_assert_wasmexception(r, opts, form):
         )
     if not m:
         raise CaseFailure(f"unparsed assert_exception: '{form}'")
-    func = m.group(1)  # function name
+    func = name_for_runner(m.group(1))
     if m.group(2) == "":  # arguments
         args = []
     else:
@@ -1340,10 +1346,7 @@ def do_invoke(r, opts, form):
         m = re.search(r'^\(invoke\s+"([^"]+)"\s*()\)\s*$', form)
     if not m:
         raise CaseFailure(f"unparsed invoke: '{form}'")
-    func = m.group(1)
-
-    if " " in func:
-        func = func.replace(" ", "\\")
+    func = name_for_runner(m.group(1))
 
     if m.group(2) == "":
         args = []

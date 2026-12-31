@@ -60,6 +60,8 @@ while True:
         pathlib.Path(os.environ["CALLED"]).touch()
         sys.stdin.readline()
         break
+    if command.startswith("named"):
+        command = "right" if command == r"named\\00\\20\\5c\\c3\\a9" else "wrong"
     if command.startswith("lock"):
         # nothing in the directory can be removed
         directory.chmod(0o500)
@@ -228,6 +230,12 @@ class HarnessTest(unittest.TestCase):
         status, output = self.end(self.runtest_of(MODULE + '(invoke "throw")'))
         self.assertIn("'throw' raised 'Exception: unreachable'", output)
         self.assertIn(status, (101, 102), output)
+
+    def test_name_with_any_character(self) -> None:
+        for name in (r"named\00 \\é", r"named\u{0}\20\5c\c3\a9"):
+            with self.subTest(name=name):
+                status, output = self.end(self.runtest(name))
+                self.assertEqual(status, 0, output)
 
     def test_no_answer(self) -> None:
         for form in ('(invoke "%s")', '(assert_return (invoke "%s"))'):

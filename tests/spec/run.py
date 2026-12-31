@@ -369,7 +369,7 @@ def cases_of(
     run: Run, runner: Path, suite: Path, logs: Path, left_out: set[str]
 ) -> list[Case]:
     # They have no assertion that the harness reads
-    left_out = left_out | {"comments", "inline-module", "names"}
+    left_out = left_out | {"comments", "inline-module"}
     if not run.multi_module:
         left_out |= {"imports", "linking", "simd_linking"}
         left_out |= {"linked_tail_calls", "linked_types"}

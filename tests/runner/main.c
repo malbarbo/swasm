@@ -7,6 +7,7 @@
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
+#include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -107,6 +108,34 @@ app_instance_func(wasm_module_inst_t module_inst, const char *func_name)
     return wasm_runtime_get_exception(module_inst);
 }
 
+/* The name that a command has, in which a backslash and two hexadecimal digits
+   are a byte. It takes the place of the text, which is never shorter. No name
+   if a backslash has no digits after it. */
+static WASMName
+unescape_name(char *text)
+{
+    WASMName name = { text, 0 };
+    char *to = text;
+
+    while (*text) {
+        if (*text == '\\') {
+            char digits[3] = { 0 };
+
+            if (!isxdigit((unsigned char)text[1])
+                || !isxdigit((unsigned char)text[2]))
+                return wasm_name_of(NULL);
+            memcpy(digits, text + 1, 2);
+            *to++ = (char)strtol(digits, NULL, 16);
+            text += 3;
+        }
+        else {
+            *to++ = *text++;
+        }
+    }
+    name.size = (uint32)(to - name.bytes);
+    return name;
+}
+
 /**
  * Split a string into an array of strings
  * Returns NULL on failure
@@ -153,17 +182,6 @@ split_string(char *str, int *count, const char *delimer)
     }
     res[idx] = NULL;
 
-    /**
-     * Due to the function name,
-     * res[0] might contain a '\' to indicate a space
-     * func\name -> func name
-     */
-    p = strchr(res[0], '\\');
-    while (p) {
-        *p = ' ';
-        p = strchr(p, '\\');
-    }
-
     if (count) {
         *count = idx;
     }
@@ -194,14 +212,15 @@ app_instance_repl(wasm_module_inst_t module_inst)
             printf("exit repl mode\n");
             break;
         }
-        /* everything after the directive is the name, spaces and all, so that
-           a global exported under a name with a space in it is still reachable
-           -- unlike a function name, which has to arrive with the space
-           written as a backslash because the line is split on spaces */
         if (!strncmp(cmd, GET_GLOBAL_CMD, strlen(GET_GLOBAL_CMD))) {
             const char *exception;
-            wasm_application_get_global(
-                module_inst, wasm_name_of(cmd + strlen(GET_GLOBAL_CMD)));
+            WASMName name = unescape_name(cmd + strlen(GET_GLOBAL_CMD));
+
+            if (!name.bytes) {
+                LOG_ERROR("bad name in the command");
+                break;
+            }
+            wasm_application_get_global(module_inst, name);
             if ((exception = wasm_runtime_get_exception(module_inst)))
                 printf("%s\n", exception);
             continue;
@@ -213,9 +232,15 @@ app_instance_repl(wasm_module_inst_t module_inst)
         }
         if (app_argc != 0) {
             const char *exception;
-            wasm_application_execute_func(module_inst,
-                                          wasm_name_of(app_argv[0]),
-                                          app_argc - 1, app_argv + 1);
+            WASMName name = unescape_name(app_argv[0]);
+
+            if (!name.bytes) {
+                LOG_ERROR("bad name in the command");
+                free(app_argv);
+                break;
+            }
+            wasm_application_execute_func(module_inst, name, app_argc - 1,
+                                          app_argv + 1);
             if ((exception = wasm_runtime_get_exception(module_inst)))
                 printf("%s\n", exception);
         }
@@ -410,6 +435,9 @@ module_reader_callback(package_type_t module_type, WASMName module_name,
                        uint8 **p_buffer, uint32 *p_size)
 {
     char *file_format = NULL;
+    /* no file has such a name */
+    if (memchr(module_name.bytes, 0, module_name.size))
+        return false;
     if (module_type == Wasm_Module_Bytecode)
         file_format = ".wasm";
     bh_assert(file_format);
