@@ -108,7 +108,7 @@ impl WasiTexts {
     }
 }
 
-pub(crate) fn text(text: String) -> Result<CString, StartError> {
+fn text(text: String) -> Result<CString, StartError> {
     CString::new(text).map_err(|error| StartError(error.to_string()))
 }
 

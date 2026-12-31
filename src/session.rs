@@ -362,13 +362,7 @@ fn wasi_has(imports: &[Linked], has_wasi: bool) -> Result<(), Error> {
             && WASI_MODULES.contains(&import.module.as_str())
             // The C gives `f` for `_f` too.
             && !import.name.starts_with('_')
-            && match (
-                CString::new(import.module.as_str()),
-                CString::new(import.name.as_str()),
-            ) {
-                (Ok(module), Ok(name)) => process::has_function(&module, &name),
-                _ => false,
-            };
+            && process::has_function(&import.module, &import.name);
         if !has {
             return Err(Error::NoImport {
                 module: import.module.clone(),

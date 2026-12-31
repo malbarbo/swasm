@@ -78,8 +78,8 @@ TEST_F(InterpreterTest, tables_are_aligned)
 }
 
 // The names of a module are UTF-8 as the spec defines it: no overlong form,
-// no surrogate, nothing above U+10FFFF, no sequence cut short. swasm also
-// refuses a NUL, which the spec allows (PENDING.md).
+// no surrogate, nothing above U+10FFFF, no sequence cut short. A NUL is a
+// character as any other.
 TEST(Utf8Test, wasm_check_utf8_str)
 {
     struct {
@@ -89,7 +89,7 @@ TEST(Utf8Test, wasm_check_utf8_str)
     } cases[] = {
         { "", 0, true },
         { "a", 1, true },
-        { "\x00", 1, false },
+        { "\x00", 1, true },
         { "\xC3\xA9", 2, true },
         { "\xC0\x80", 2, false },
         { "\xC2\x41", 2, false },

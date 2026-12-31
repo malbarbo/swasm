@@ -22,6 +22,12 @@ fn an_import_that_the_host_lacks_is_named() {
 }
 
 #[test]
+fn a_custom_section_can_have_a_zero_in_its_name() {
+    let wat = r#"(module (@custom "a\00b" "x") (func (export "run")))"#;
+    assert_eq!(run(&mut session(), wat), Ok(()));
+}
+
+#[test]
 fn an_import_of_another_type_is_named() {
     let mut session = session();
     let [f, t, m, g, e] = exports(

@@ -90,6 +90,27 @@ fn two_functions_with_one_name_are_refused() {
 }
 
 #[test]
+fn a_zero_is_a_part_of_the_names_of_a_function() {
+    let add = |value: i32| {
+        move |_: &mut [u8], sum: &mut i32, (): ()| {
+            *sum += value;
+            Ok(())
+        }
+    };
+    let functions = vec![
+        HostFunction::new("a", "f", add(1)),
+        HostFunction::new("a", "f\0", add(10)),
+        HostFunction::new("a\0b", "f", add(100)),
+        HostFunction::new("a\0b", "f\0g", add(1000)),
+    ];
+    let mut session = Session::with_host(0, Options::default(), functions).unwrap();
+    let wat = r#"(module (import "a\00b" "f\00g" (func $f)) (import "a" "f\00" (func $g))
+        (func (export "run") (call $f) (call $g)))"#;
+    assert_eq!(run(&mut session, wat), Ok(()));
+    assert_eq!(*session.state_mut(), 1010);
+}
+
+#[test]
 fn each_session_has_functions_of_its_own() {
     let threads = ["one ", "two "].map(|name| {
         thread::spawn(move || {

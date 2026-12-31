@@ -5,7 +5,7 @@
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
-use std::ffi::{CStr, CString, c_char, c_void};
+use std::ffi::{CStr, c_char, c_void};
 use std::ptr::null;
 use std::rc::Rc;
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
@@ -13,7 +13,6 @@ use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 use crate::error::StartError;
 use crate::ffi::{self, Module, Name, NativeSymbol};
 use crate::host::{Bound, HostFunction};
-use crate::options::text;
 use crate::relink::Provided;
 use crate::run;
 
@@ -47,13 +46,13 @@ fn functions() -> MutexGuard<'static, ()> {
 }
 
 /// Says if the C has the function `name` of the module `module`.
-pub(crate) fn has_function(module: &CStr, name: &CStr) -> bool {
+pub(crate) fn has_function(module: &str, name: &str) -> bool {
     let _functions = functions();
     // SAFETY: the C has started, and only reads the names.
     unsafe {
         ffi::wasm_runtime_is_import_func_linked(
-            Name::of(module.to_bytes()),
-            Name::of(name.to_bytes()),
+            Name::of(module.as_bytes()),
+            Name::of(name.as_bytes()),
         )
     }
 }
@@ -61,9 +60,9 @@ pub(crate) fn has_function(module: &CStr, name: &CStr) -> bool {
 /// The functions of the host that the C knows by one name of a module. The C
 /// keeps pointers to all that is here until it goes.
 pub(crate) struct Registered {
-    module: CString,
+    module: String,
     symbols: Box<[NativeSymbol]>,
-    _names: Vec<CString>,
+    _names: Vec<String>,
     _functions: Box<[Attachment]>,
 }
 
@@ -96,7 +95,7 @@ pub(crate) fn register<T: 'static>(
     state: &Rc<RefCell<T>>,
 ) -> Result<(Vec<Provided>, Vec<Registered>), StartError> {
     let mut provided: Vec<Provided> = Vec::new();
-    let mut modules: BTreeMap<String, Vec<(CString, Attachment)>> = BTreeMap::new();
+    let mut modules: BTreeMap<String, Vec<(String, Attachment)>> = BTreeMap::new();
     for function in functions {
         let given = Provided {
             registered: format!("swasm-{session}-host-{}", function.module),
@@ -112,6 +111,10 @@ pub(crate) fn register<T: 'static>(
             let message = format!("two functions `{}.{}`", given.module, given.name);
             return Err(StartError(message));
         }
+        // The C has 32 bits for the size of a name.
+        if u32::try_from(given.registered.len().max(given.name.len())).is_err() {
+            return Err(StartError("the name of a function is too long".into()));
+        }
         let attachment = Attachment {
             slots: given.params.len().max(given.results.len()),
             function: function.bind(state.clone()),
@@ -119,20 +122,17 @@ pub(crate) fn register<T: 'static>(
         modules
             .entry(given.registered.clone())
             .or_default()
-            .push((text(given.name.clone())?, attachment));
+            .push((given.name.clone(), attachment));
         provided.push(given);
     }
     let registered = modules
         .into_iter()
-        .map(|(module, functions)| Registered::new(text(module)?, functions));
+        .map(|(module, functions)| Registered::new(module, functions));
     Ok((provided, registered.collect::<Result<_, _>>()?))
 }
 
 impl Registered {
-    fn new(
-        module: CString,
-        functions: Vec<(CString, Attachment)>,
-    ) -> Result<Registered, StartError> {
+    fn new(module: String, functions: Vec<(String, Attachment)>) -> Result<Registered, StartError> {
         let (names, attachments): (Vec<_>, Vec<_>) = functions.into_iter().unzip();
         let attachments = attachments.into_boxed_slice();
         let mut symbols: Box<[NativeSymbol]> = names

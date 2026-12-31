@@ -35,7 +35,7 @@ pub(crate) fn exported(name: &str) -> CString {
     if name == "memory" {
         return c"memory".into();
     }
-    // For the C a name ends at a 0.
+    // The texts of the errors of the C, where `Failure::of` finds a name, cut it at a 0.
     let name = name.replace('\u{1}', "\u{1}1").replace('\0', "\u{1}0");
     CString::new(format!(".{name}")).expect("a name with no 0")
 }

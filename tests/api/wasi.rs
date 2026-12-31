@@ -102,6 +102,18 @@ fn without_wasi_a_module_has_only_proc_exit() {
 }
 
 #[test]
+fn an_import_with_a_zero_after_its_name_is_another() {
+    let wat = r#"(module
+        (import "wasi_snapshot_preview1" "proc_raise\00" (func (param i32) (result i32)))
+        (func (export "run")))"#;
+    let why = run(&mut session(), wat).unwrap_err();
+    assert!(
+        matches!(&why, Error::NoImport { name, .. } if name == "proc_raise\0"),
+        "{why:?}"
+    );
+}
+
+#[test]
 fn an_import_with_a_line_before_its_name_is_another() {
     let wat = r#"(module (import "wasi_snapshot_preview1" "_proc_raise" (func (param i32) (result i32)))
         (func (export "run")))"#;

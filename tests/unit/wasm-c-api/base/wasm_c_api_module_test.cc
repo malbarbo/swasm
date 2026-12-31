@@ -317,4 +317,50 @@ TEST_F(WasmCApiModuleTest, an_import_is_linked_by_the_size_of_its_names)
     EXPECT_TRUE(wasm_runtime_unregister_natives(wasm_name_of("host"), symbols));
 }
 
+/* The bytes of a name, with the 0 at the end that its size counts */
+static std::string
+text_of(const wasm_name_t *name)
+{
+    return std::string(name->data, name->size);
+}
+
+TEST_F(WasmCApiModuleTest, a_nul_is_a_part_of_the_name_of_an_import_and_export)
+{
+    /* (import "a\00b" "c\00" (func)) (export "\00x" (func 0)) */
+    const std::string wasm("\0asm\1\0\0\0"
+                           "\1\4\1\x60\0\0"
+                           "\2\x0a\1\3a\0b\2c\0\0\0"
+                           "\7\6\1\2\0x\0\0",
+                           34);
+    NativeSymbol symbols[] = { { WASM_NAME("c\0"), (void *)do_nothing, "()",
+                                 nullptr } };
+    wasm_byte_vec_t bytes;
+    wasm_importtype_vec_t imports;
+    wasm_exporttype_vec_t exports;
+
+    ASSERT_TRUE(wasm_runtime_register_natives({ "a\0b", 3 }, symbols, 1));
+    wasm_byte_vec_new(&bytes, wasm.size(), wasm.data());
+    wasm_module_t *module = wasm_module_new(store, &bytes);
+    wasm_byte_vec_delete(&bytes);
+    ASSERT_NE(nullptr, module);
+
+    wasm_module_imports(module, &imports);
+    ASSERT_EQ(1u, imports.num_elems);
+    EXPECT_EQ(std::string("a\0b\0", 4),
+              text_of(wasm_importtype_module(imports.data[0])));
+    EXPECT_EQ(std::string("c\0\0", 3),
+              text_of(wasm_importtype_name(imports.data[0])));
+    EXPECT_TRUE(wasm_importtype_is_linked(imports.data[0]));
+    wasm_importtype_vec_delete(&imports);
+
+    wasm_module_exports(module, &exports);
+    ASSERT_EQ(1u, exports.num_elems);
+    EXPECT_EQ(std::string("\0x\0", 3),
+              text_of(wasm_exporttype_name(exports.data[0])));
+    wasm_exporttype_vec_delete(&exports);
+
+    wasm_module_delete(module);
+    EXPECT_TRUE(wasm_runtime_unregister_natives({ "a\0b", 3 }, symbols));
+}
+
 } // namespace
