@@ -5,10 +5,6 @@ closes an item deletes its line; the commit that opens an item adds it.
 
 ## Next
 
-- **A link error of the crate can be told as another one**, as `Failure::of`
-  (`src/instance.rs`) reads the text of the C. With `Exception: ` in the name of the
-  export, an import of another type gives a `Trap`. When the C cuts a long name inside a
-  character, the text of the C comes out in place of "the import has another type".
 - **`wasm_runtime_is_underlying_binary_freeable` does not look at the custom sections**,
   which point to the bytes of the module: in the fast interpreter with
   `LOAD_CUSTOM_SECTION` it says that they can be freed. The crate has no such build.

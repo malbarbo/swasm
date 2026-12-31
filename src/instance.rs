@@ -10,7 +10,6 @@ use crate::error::{Error, TrapKind};
 use crate::ffi::{self, ExecEnv, Instance, InstantiationArgs};
 use crate::options::WasiTexts;
 use crate::process::{ErrorText, LoadedModule};
-use crate::relink::{Kind, Linked, Source, another_type};
 use crate::stdio;
 
 /// The arguments of an instantiation.
@@ -172,29 +171,13 @@ pub(crate) enum Failure {
 }
 
 impl Failure {
-    pub fn of(error: &str, imports: &[Linked]) -> Failure {
+    pub fn of(error: &str) -> Failure {
         if let Some((_, exception)) = error.split_once(EXCEPTION) {
             return Failure::Ran(exception.to_string());
         }
         let text = error
             .split_once(" failed: ")
             .map_or(error, |(_, text)| text);
-        if let Some(what) = text.strip_prefix("failed to link import ") {
-            // The names of the C, which cuts a long one.
-            let import = imports.iter().find(|import| {
-                matches!(&import.source, Source::Instance(origin) if {
-                    let kind = match import.kind {
-                        Kind::Func => "function",
-                        Kind::Table => "table",
-                        Kind::Memory => "memory",
-                        Kind::Global => "global",
-                        Kind::Tag => "tag",
-                    };
-                    format!("{kind} ({}, {})", origin.module, origin.export).starts_with(what)
-                })
-            });
-            return Failure::NotLinked(import.map_or_else(|| error.to_string(), another_type));
-        }
         match text {
             "allocate memory failed"
             | "allocate linear memory failed"
@@ -209,37 +192,10 @@ impl Failure {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::relink::Origin;
 
     #[test]
-    fn a_failure_is_named_with_the_names_of_the_module() {
-        let long = "x".repeat(200);
-        let import = |name: &str, export: &str| Linked {
-            module: "repl".to_string(),
-            name: name.to_string(),
-            kind: Kind::Global,
-            source: Source::Instance(Origin {
-                module: "swasm-0-1".to_string(),
-                export: export.to_string(),
-            }),
-        };
-        let imports = [import("a", "b"), import("c", &long)];
-        let of =
-            |text: &str| Failure::of(&format!("WASM module instantiate failed: {text}"), &imports);
-        for (text, name) in [
-            (
-                "failed to link import global (swasm-0-1, b)".to_string(),
-                "a",
-            ),
-            // The C cuts a long text.
-            (
-                format!("failed to link import global (swasm-0-1, {}", &long[..50]),
-                "c",
-            ),
-        ] {
-            let message = format!("the import `repl.{name}` has another type");
-            assert_eq!(of(&text), Failure::NotLinked(message));
-        }
+    fn a_failure_is_told_by_the_text_of_the_c() {
+        let of = |text: &str| Failure::of(&format!("WASM module instantiate failed: {text}"));
         let ran = |text: &str| Failure::Ran(text.to_string());
         assert_eq!(of("Exception: unreachable"), ran("unreachable"));
         for text in ["out of bounds table access", "create struct object failed"] {

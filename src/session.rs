@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use crate::error::{Error, StartError, Trap};
-use crate::ffi::{self, ExportType, ImportType, Instance, KIND_FUNC, Module, Name};
+use crate::ffi::{self, ExportType, ImportType, Instance, Module, Name};
 use crate::frames::NameSections;
 use crate::host::{Exit, HostFunction};
 use crate::instance::{Env, Failure, InstanceArgs, exception};
@@ -214,12 +214,12 @@ impl<T: 'static> Session<T> {
         let index = self.modules.len();
         let loaded =
             LoadedModule::load(relinked.wasm, &self.name(index)).map_err(
-                |error| match Failure::of(&error, &imports) {
+                |error| match Failure::of(&error) {
                     Failure::Ran(message) | Failure::NotLinked(message) => Error::Invalid(message),
                     Failure::NoMemory(message) => Error::Full(message),
                 },
             )?;
-        check_functions(&loaded, &imports)?;
+        check_linked(&loaded, &imports)?;
         let args = InstanceArgs::new(self.start_stack)?;
         let first = self.modules[0].instance.expect("the session started");
         // SAFETY: the first instance lives as long as the session.
@@ -235,7 +235,7 @@ impl<T: 'static> Session<T> {
         });
         let module = &self.modules[index].loaded;
         let (result, state) = self.run_state().during(|| args.instantiate(module));
-        let instance = result.map_err(|error| match Failure::of(&error, &imports) {
+        let instance = result.map_err(|error| match Failure::of(&error) {
             Failure::Ran(exception) => state.ended(exception),
             Failure::NoMemory(message) => Error::Full(message),
             Failure::NotLinked(message) => Error::Invalid(message),
@@ -372,25 +372,32 @@ fn wasi_has(imports: &[Linked], has_wasi: bool) -> Result<(), Error> {
     Ok(())
 }
 
-/// Refuses a function whose value has another type. The C refuses the other kinds
-/// in the instantiation, and of a function only says it here.
-fn check_functions(module: &LoadedModule, imports: &[Linked]) -> Result<(), Error> {
+/// Refuses an import whose value has another type, which the C did not link. In the
+/// instantiation the C refuses it too, but of a function it says nothing.
+fn check_linked(module: &LoadedModule, imports: &[Linked]) -> Result<(), Error> {
     let module: *mut Module = module.as_ptr();
-    let mut funcs = imports.iter().filter(|import| import.kind == Kind::Func);
     // SAFETY: the module is loaded, and the indices are of its imports.
     let count = unsafe { ffi::wasm_runtime_get_import_count(module) };
-    for index in 0..count {
-        let mut import = ImportType::default();
-        // SAFETY: as above.
-        unsafe { ffi::wasm_runtime_get_import_type(module, index, &mut import) };
-        if import.kind != KIND_FUNC {
-            continue;
-        }
-        // The C has the imports by kind, and those of a kind in the order of the
-        // module.
-        let func = funcs.next().expect("a function that the module declares");
-        if !import.linked {
-            return Err(Error::Invalid(another_type(func)));
+    let types: Vec<_> = (0..count)
+        .map(|index| {
+            let mut import = ImportType::default();
+            // SAFETY: as above.
+            unsafe { ffi::wasm_runtime_get_import_type(module, index, &mut import) };
+            import
+        })
+        .collect();
+    // The C has the imports by kind, and those of a kind in the order of the module.
+    for kind in [
+        Kind::Func,
+        Kind::Table,
+        Kind::Memory,
+        Kind::Global,
+        Kind::Tag,
+    ] {
+        let types = types.iter().filter(|import| import.kind == kind as u32);
+        let imports = imports.iter().filter(|import| import.kind == kind);
+        if let Some((_, import)) = types.zip(imports).find(|(ty, _)| !ty.linked) {
+            return Err(Error::Invalid(another_type(import)));
         }
     }
     Ok(())

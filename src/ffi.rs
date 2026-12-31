@@ -6,8 +6,6 @@ use std::ffi::{c_char, c_void};
 
 /// `WASM_LOG_LEVEL_FATAL`.
 pub(crate) const LOG_LEVEL_FATAL: u32 = 0;
-/// `WASM_IMPORT_EXPORT_KIND_FUNC`.
-pub(crate) const KIND_FUNC: u32 = 0;
 /// `VALUE_TYPE_ANYREF`.
 pub(crate) const TYPE_ANYREF: u8 = 0x6e;
 

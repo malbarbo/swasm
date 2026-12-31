@@ -83,11 +83,12 @@ pub(crate) struct Provided {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Kind {
-    Func,
-    Table,
-    Memory,
-    Global,
-    Tag,
+    // The numbers of `wasm_import_export_kind_t`.
+    Func = 0,
+    Table = 1,
+    Memory = 2,
+    Global = 3,
+    Tag = 4,
 }
 
 /// What gives each import of a module.

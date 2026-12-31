@@ -56,6 +56,38 @@ fn an_import_of_another_type_is_named() {
     }
 }
 
+/// The message has the names of the module, whatever the export is called.
+#[test]
+fn an_import_of_another_type_is_named_for_any_name_of_the_export() {
+    // One has the start of a trap, and the others are longer than an error of the C, which
+    // cuts one of them inside a character.
+    let long = ["\u{e9}".repeat(200), format!("x{}", "\u{e9}".repeat(200))];
+    for name in ["Exception: unreachable", &long[0], &long[1]] {
+        for (export, ty) in [
+            ("(func (export NAME))", "(func (param i32))"),
+            ("(table (export NAME) 1 funcref)", "(table 2 funcref)"),
+            ("(memory (export NAME) 1)", "(memory 2)"),
+            (
+                "(global (export NAME) i32 (i32.const 0))",
+                "(global (mut i32))",
+            ),
+            ("(tag (export NAME))", "(tag (param i32))"),
+        ] {
+            let mut session = session();
+            let export = export.replace("NAME", &format!("{name:?}"));
+            let [value] = exports(&mut session, &format!("(module {export})"), [name]);
+            let wat = format!(r#"(module (import "repl" "x" {ty}))"#);
+            assert_eq!(
+                link(&mut session, &wat, &[&value]),
+                Err(Error::Invalid(
+                    "the import `repl.x` has another type".to_string()
+                )),
+                "{export}"
+            );
+        }
+    }
+}
+
 #[test]
 fn a_module_that_is_not_valid_is_refused() {
     let message = invalid(session().instantiate(b"\0asm\x01\0\0\0\x01", &[]));
