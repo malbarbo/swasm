@@ -1,6 +1,8 @@
 # Names with a NUL
 
-Status: reviewed, by a subagent, which checked the plan against the code and the prototype,
+Status: in progress, from `89a53f4`
+
+Reviewed, by a subagent, which checked the plan against the code and the prototype,
 compiled 23 sets of features and ran the new suite with ASan and UBSan, the fuzzers of the
 loader on single modules, and `accept.py run`. The change of the type, the end of the 0 after
 each name and `wasm_importtype_is_linked` became a step each, `wasm_name_equal` came in, as
@@ -242,7 +244,6 @@ when the plan is closed.
   `bytes`, also in what a test writes when it fails, has only that to look for.
 - A name in the bytes of the module lives as long as they do, as today.
 
-## Decision for the user
+## Decision of the user
 
-Step 7, which changes the harness and not the runtime, here or in `PENDING.md`. It took
-about 100 lines in the prototype, and is the only test of the spec with such a name.
+Step 7, which changes the harness and not the runtime, is a part of this plan.
