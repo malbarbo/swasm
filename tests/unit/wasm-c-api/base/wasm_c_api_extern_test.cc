@@ -116,10 +116,30 @@ TEST_F(WasmCApiExternTest, table_reports_its_shape_and_bounds_grow)
     EXPECT_EQ(nullptr, out_of_range_high);
     wasm_ref_delete(out_of_range_high);
 
-    /* Host-side growing is a stub: only the table.grow opcode can grow a
-       table, so the call reports failure and the size is unchanged. */
-    EXPECT_FALSE(wasm_table_grow(table, 2, nullptr));
+    /* past the maximum, the table stays as it is */
+    EXPECT_FALSE(wasm_table_grow(table, 3, nullptr));
+    EXPECT_FALSE(wasm_table_grow(table, UINT32_MAX, nullptr));
+    EXPECT_FALSE(wasm_table_grow(nullptr, 1, nullptr));
     EXPECT_EQ(2u, wasm_table_size(table));
+
+    /* a table that grows takes the reference, and one that does not leaves it
+       to the caller */
+    wasm_ref_t *add = wasm_table_get(table, 1);
+    ASSERT_NE(nullptr, add);
+    EXPECT_FALSE(wasm_table_grow(table, 3, add));
+    EXPECT_TRUE(wasm_table_grow(table, 1, wasm_ref_copy(add)));
+    EXPECT_EQ(3u, wasm_table_size(table));
+    wasm_ref_t *added = wasm_table_get(table, 2);
+    ASSERT_NE(nullptr, added);
+    EXPECT_TRUE(wasm_ref_same(add, added));
+    wasm_ref_delete(added);
+    wasm_ref_delete(add);
+
+    EXPECT_TRUE(wasm_table_grow(table, 0, nullptr));
+    EXPECT_TRUE(wasm_table_grow(table, 1, nullptr));
+    EXPECT_EQ(4u, wasm_table_size(table));
+    EXPECT_EQ(nullptr, wasm_table_get(table, 3));
+    EXPECT_FALSE(wasm_table_grow(table, 1, nullptr));
 
     wasm_table_t *copy = wasm_table_copy(table);
     ASSERT_NE(nullptr, copy);

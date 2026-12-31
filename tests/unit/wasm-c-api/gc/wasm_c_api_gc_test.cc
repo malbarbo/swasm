@@ -131,6 +131,27 @@ TEST_F(WasmCApiGcTest, an_export_with_another_reference_is_refused)
     }
 }
 
+TEST_F(WasmCApiGcTest, the_host_does_not_grow_a_table)
+{
+    ASSERT_NO_FATAL_FAILURE(load(exporting(TABLE, FUNCREF)));
+    wasm_instance_t *instance =
+        wasm_instance_new(store, module, nullptr, nullptr);
+    ASSERT_NE(nullptr, instance);
+    wasm_extern_vec_t exports = WASM_EMPTY_VEC;
+    wasm_instance_exports(instance, &exports);
+    ASSERT_EQ(2u, exports.num_elems);
+    wasm_table_t *table = wasm_extern_as_table(exports.data[1]);
+
+    testing::internal::CaptureStdout();
+    bool has_grown = wasm_table_grow(table, 0, nullptr);
+    EXPECT_NE(std::string::npos,
+              testing::internal::GetCapturedStdout().find(
+                  "wasm_table_grow is not supported with the GC"));
+    EXPECT_FALSE(has_grown);
+    EXPECT_EQ(1u, wasm_table_size(table));
+    wasm_extern_vec_delete(&exports);
+}
+
 /* It is refused before its code runs */
 TEST_F(WasmCApiGcTest, the_start_of_a_refused_module_does_not_run)
 {

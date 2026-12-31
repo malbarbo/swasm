@@ -367,6 +367,30 @@ TEST_F(WasmCApiReferencesTest, globals_of_every_type_are_read_and_written)
     EXPECT_EQ((void *)&object, (void *)value.of.ref);
 }
 
+TEST_F(WasmCApiReferencesTest, a_table_of_objects_grows_with_an_object)
+{
+    wasm_table_t *table =
+        wasm_extern_as_table(instance.export_by_name("objects"));
+    wasm_foreign_t *foreign = wasm_foreign_new(store);
+    wasm_ref_t *object = wasm_foreign_as_ref(foreign);
+
+    ASSERT_NE(nullptr, foreign);
+    EXPECT_FALSE(wasm_table_grow(table, 3, object));
+    EXPECT_TRUE(wasm_table_grow(table, 2, object));
+    EXPECT_EQ(4u, wasm_table_size(table));
+    EXPECT_EQ(nullptr, wasm_table_get(table, 1));
+    EXPECT_EQ(object, wasm_table_get(table, 2));
+    EXPECT_EQ(object, wasm_table_get(table, 3));
+
+    /* a function is not an object */
+    wasm_ref_t *function =
+        wasm_func_as_ref(wasm_extern_as_func(instance.export_by_name("sum")));
+    ASSERT_NE(nullptr, function);
+    EXPECT_FALSE(wasm_table_grow(table, 0, function));
+    wasm_ref_delete(function);
+    wasm_foreign_delete(foreign);
+}
+
 TEST_F(WasmCApiReferencesTest, externs_report_their_types)
 {
     const struct {

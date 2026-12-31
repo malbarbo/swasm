@@ -12,8 +12,9 @@ closes an item deletes its line; the commit that opens an item adds it.
   delete ignore.
 - **A warning of GCC in `wasm_loader.c`**: with the GC, the assignment of
   `linked_type_module` discards a `const`.
-- **Functions of the C API that do nothing**: `wasm_table_grow` and `wasm_memory_grow`
-  always fail. To write or to remove.
+- **`wasm_memory_grow` of the C API always fails**. To write or to remove.
+- **With the GC, the C API does not reach the elements of a table**: `wasm_table_get`
+  gives `NULL`, `wasm_table_set` fails with no message, and `wasm_table_grow` is refused.
 - **Each instance has a copy of a global of the host** (`interp_link_global`): two that
   import the same one do not see what the other writes, a new one starts with what the
   host wrote before the first, and `wasm_global_get` and `_set` reach only the last.

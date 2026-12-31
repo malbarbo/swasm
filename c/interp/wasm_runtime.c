@@ -4640,7 +4640,6 @@ wasm_module_dup_data(WASMModuleInstance *module_inst, const char *src,
     return buffer_offset;
 }
 
-#if WASM_ENABLE_REF_TYPES != 0 || WASM_ENABLE_GC != 0
 bool
 wasm_enlarge_table(WASMModuleInstance *module_inst, uint32 table_idx,
                    uint32 inc_size, table_elem_type_t init_val)
@@ -4677,7 +4676,6 @@ wasm_enlarge_table(WASMModuleInstance *module_inst, uint32 table_idx,
     table_inst->cur_size = total_size;
     return true;
 }
-#endif /* end of WASM_ENABLE_REF_TYPES != 0 || WASM_ENABLE_GC != 0 */
 
 static bool
 call_indirect(WASMExecEnv *exec_env, uint32 tbl_idx, uint32 tbl_elem_idx,

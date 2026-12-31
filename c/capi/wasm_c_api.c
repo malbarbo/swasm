@@ -2305,6 +2305,29 @@ module_to_module_ext(wasm_module_t *module)
 
 #define MODULE_INTERP(module_comm) ((WASMModule *)(*module_comm))
 
+#if WASM_ENABLE_GC == 0
+/* An instance keeps no room for a table that its code does not grow, and the
+   host may grow those that it reaches */
+static void
+let_exported_tables_grow(WASMModule *module)
+{
+    uint32 i;
+
+    for (i = 0; i < module->export_count; i++) {
+        const WASMExport *export = module->exports + i;
+
+        if (export->kind != EXPORT_KIND_TABLE)
+            continue;
+        if (export->index < module->import_table_count)
+            module->import_tables[export->index]
+                .u.table.table_type.possible_grow = true;
+        else
+            module->tables[export->index - module->import_table_count]
+                .table_type.possible_grow = true;
+    }
+}
+#endif
+
 wasm_module_t *
 wasm_module_new_ex(wasm_store_t *store, wasm_byte_vec_t *binary, LoadArgs *args)
 {
@@ -2360,6 +2383,9 @@ wasm_module_new_ex(wasm_store_t *store, wasm_byte_vec_t *binary, LoadArgs *args)
         LOG_ERROR("%s", error_buf);
         goto free_vec;
     }
+#if WASM_ENABLE_GC == 0
+    let_exported_tables_grow((WASMModule *)module_ex->module_comm_rt);
+#endif
 
     /* append it to a watching list in store */
     if (!bh_vector_append((Vector *)store->modules, &module_ex))
@@ -3981,80 +4007,84 @@ wasm_table_get(const wasm_table_t *table, wasm_table_size_t index)
     }
 }
 
+/* Gives what a table of an instance has for the reference, which may be NULL */
+static bool
+ref_to_table_elem(const wasm_table_t *table, wasm_ref_t *ref, uint32 *out)
+{
+    WASMModuleInstance *inst = (WASMModuleInstance *)table->inst_comm_rt;
+
+    if (!ref) {
+        *out = NULL_REF;
+        return true;
+    }
+
+#if WASM_ENABLE_REF_TYPES != 0
+    if (table->type->val_type->kind == WASM_EXTERNREF) {
+        return WASM_REF_foreign == ref->kind
+               && wasm_externref_obj2ref(table->inst_comm_rt, ref, out);
+    }
+#endif
+
+    if (WASM_REF_func != ref->kind) {
+        return false;
+    }
+
+    *out = ref->ref_idx_rt;
+    if (NULL_REF != ref->ref_idx_rt) {
+        if (ref->ref_idx_rt >= inst->e->function_count) {
+            return false;
+        }
+        *out = wasm_get_func_ref(inst, ref->ref_idx_rt);
+    }
+    return true;
+}
+
+/* The table took the reference. An object stays with the host, as the instance
+   has only its address. */
+static void
+release_table_ref(wasm_ref_t *ref)
+{
+    if (ref && WASM_REF_func == ref->kind) {
+        wasm_ref_delete(ref);
+    }
+}
+
 bool
 wasm_table_set(wasm_table_t *table, wasm_table_size_t index,
                own wasm_ref_t *ref)
 {
-    uint32 *p_ref_idx = NULL;
-    uint32 function_count = 0;
+    WASMTableInstance *table_interp;
+    uint32 elem;
 
     if (!table || !table->inst_comm_rt) {
         return false;
     }
 
-    if (ref
-#if WASM_ENABLE_REF_TYPES != 0
-        && !(WASM_REF_foreign == ref->kind
-             && WASM_EXTERNREF == table->type->val_type->kind)
-#endif
-        && !(WASM_REF_func == ref->kind
-             && WASM_FUNCREF == table->type->val_type->kind)) {
+    table_interp = ((WASMModuleInstance *)table->inst_comm_rt)
+                       ->tables[table->table_idx_rt];
+    if (index >= table_interp->cur_size
+        || !ref_to_table_elem(table, ref, &elem)) {
         return false;
     }
 
-    if (table->inst_comm_rt->module_type == Wasm_Module_Bytecode) {
-        WASMTableInstance *table_interp =
-            ((WASMModuleInstance *)table->inst_comm_rt)
-                ->tables[table->table_idx_rt];
+    table_interp->elems[index] = elem;
+    release_table_ref(ref);
+    return true;
+}
 
-        if (index >= table_interp->cur_size) {
-            return false;
-        }
+bool
+wasm_table_grow(wasm_table_t *table, wasm_table_size_t delta,
+                own wasm_ref_t *init)
+{
+    uint32 elem;
 
-        p_ref_idx = (uint32 *)(table_interp->elems + index);
-        function_count =
-            ((WASMModuleInstance *)table->inst_comm_rt)->e->function_count;
-    }
-
-    /*
-     * a wrong combination of module filetype and compilation flags
-     * leads to below branch
-     */
-    if (!p_ref_idx) {
+    if (!table || !table->inst_comm_rt || !ref_to_table_elem(table, init, &elem)
+        || !wasm_enlarge_table((WASMModuleInstance *)table->inst_comm_rt,
+                               table->table_idx_rt, delta, elem)) {
         return false;
     }
 
-#if WASM_ENABLE_REF_TYPES != 0
-    if (table->type->val_type->kind == WASM_EXTERNREF) {
-        if (!ref) {
-            *p_ref_idx = NULL_REF;
-            return true;
-        }
-        return wasm_externref_obj2ref(table->inst_comm_rt, ref, p_ref_idx);
-    }
-    else
-#endif
-    {
-        if (ref) {
-            uint32 ref_idx = ref->ref_idx_rt;
-
-            if (NULL_REF != ref_idx) {
-                if (ref_idx >= function_count) {
-                    return false;
-                }
-                if (table->inst_comm_rt->module_type == Wasm_Module_Bytecode) {
-                    ref_idx = wasm_get_func_ref(
-                        (WASMModuleInstance *)table->inst_comm_rt, ref_idx);
-                }
-            }
-            *p_ref_idx = ref_idx;
-            wasm_ref_delete(ref);
-        }
-        else {
-            *p_ref_idx = NULL_REF;
-        }
-    }
-
+    release_table_ref(init);
     return true;
 }
 #else  /* else of WASM_ENABLE_GC == 0 */
@@ -4070,6 +4100,17 @@ wasm_table_set(wasm_table_t *table, wasm_table_size_t index,
                own wasm_ref_t *ref)
 {
     /* TODO */
+    return false;
+}
+
+bool
+wasm_table_grow(wasm_table_t *table, wasm_table_size_t delta,
+                own wasm_ref_t *init)
+{
+    (void)table;
+    (void)delta;
+    (void)init;
+    LOG_WARNING("%s is not supported with the GC", __FUNCTION__);
     return false;
 }
 #endif /* end of WASM_ENABLE_GC == 0 */
@@ -4093,18 +4134,6 @@ wasm_table_size(const wasm_table_t *table)
      * leads to below branch
      */
     return 0;
-}
-
-bool
-wasm_table_grow(wasm_table_t *table, wasm_table_size_t delta,
-                own wasm_ref_t *init)
-{
-    (void)table;
-    (void)delta;
-    (void)init;
-    LOG_WARNING("Calling wasm_table_grow() by host is not supported."
-                "Only allow growing a table via the opcode table.grow");
-    return false;
 }
 
 static wasm_memory_t *

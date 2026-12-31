@@ -818,10 +818,11 @@ wasm_elem_is_declarative(uint32 mode)
     return (mode & 0x3) == 0x3;
 }
 
+#endif /* WASM_ENABLE_REF_TYPES != 0 || WASM_ENABLE_GC != 0 */
+
 bool
 wasm_enlarge_table(WASMModuleInstance *module_inst, uint32 table_idx,
                    uint32 inc_entries, table_elem_type_t init_val);
-#endif /* WASM_ENABLE_REF_TYPES != 0 || WASM_ENABLE_GC != 0 */
 
 #if WASM_ENABLE_EXCE_HANDLING != 0
 /* Hold an exception of tag as the pending one of exec_env, with room for its
