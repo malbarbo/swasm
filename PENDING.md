@@ -9,8 +9,6 @@ closes an item deletes its line; the commit that opens an item adds it.
   custom name section, SIMD, threads, memory64, multi-memory and stringref are not
   fuzzed.
 - **AOT**: a compiler apart from the runtime.
-- **`tests/check.py` takes more than a minute**: a set of tests for each change
-  has to be chosen.
 - **`memory64_test_suite.memory_8GB` depends on the free memory of the machine**: it
   touches each page of 8 GB, which took 37 s alone and more than the 120 s that
   `check.py` gives when two runs of it shared 30 GB.

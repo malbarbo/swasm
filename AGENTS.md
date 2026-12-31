@@ -289,12 +289,18 @@ Every command runs in the shell of `flake.nix`, `nix develop -i -k HOME -k TERM`
 After an update of `flake.lock`, build in new directories.
 
     cargo test                  # the crate, in seconds
-    tests/check.py              # harness, crate, unit tests and spec suites
-    tests/check.py --slow       # with the slow cases of the suites
-    tests/check.py --coverage   # fails under 80% of the lines of c/ or src/
-    tests/check.py --sanitize   # ASan, with its leak check, and UBSan
+    tests/check.py              # the quick tests, after each change
+    tests/check.py --slow       # all the tests, in some minutes
+    tests/check.py --coverage   # the quick ones: fails under 80% of c/ or src/
+    tests/check.py --sanitize   # the C with ASan, with its leak check, and UBSan
     tests/spec/run.py --help    # one suite, or one case
     tests/programs/accept.py    # see the README there
+
+The quick tests are the harness, the crate with glibc, the unit tests but for
+`memory_8GB`, and the spec runs `classic-gc-try-table`, `fast-gc-try-table` and
+`fast-simd`. After a change to what they leave out, run its spec run too, such as
+`tests/spec/run.py fast-threads`: threads, multi-memory, linked modules, the legacy
+exceptions, or a build with no GC.
 
 In the shell `.#aarch64`, `cargo test --target aarch64-unknown-linux-musl --tests`
 runs the crate for that system, under qemu. On a Mac, `cargo test` needs Rust and
@@ -351,7 +357,6 @@ The prefix is the part of the tree: `crate:` for `src/`, `fast:`, `classic:`, `l
   `process.rs`, `instance.rs`, `run.rs` and `session.rs`, and in the functions
   that the fuzzers call, in `tests/fuzz/reference/src/lib.rs`.
 - The C code has its tests in `tests/`, not in the file it tests.
-- `tests/check.py` takes more than a minute (`PENDING.md`).
 - The workflow of GitHub, `.github/workflows/ci.yaml`, does not use the flake, which is
   only for x86_64 Linux. It takes the version of Rust from `flake.nix`, and the C
   compiler from the machine that runs it. It runs `cargo test` on Linux with musl and

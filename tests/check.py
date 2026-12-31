@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """The tests: of the spec harness, of the crate, unit, and the spec suites.
 
---coverage builds them with coverage, and fails when they run less than the
-minimum of the lines of c/, or of src/. --sanitize builds those of the C with
-ASan and UBSan.
+With no option, those that end in less than a minute, for each change: the crate
+with glibc, the unit tests but for SLOW_UNIT_TESTS, and QUICK_SPEC_RUNS. --slow runs
+all the tests. --coverage builds the quick ones with coverage, and fails when they
+run less than the minimum of the lines of c/, or of src/. --sanitize builds those of
+the C, but for the slow spec cases, with ASan and UBSan.
 Builds and logs stay in build/check*, so that a second run builds less.
 """
 
@@ -25,6 +27,13 @@ SPEC = ROOT / "tests/spec"
 
 # The minimum line coverage, in percent; it only goes up
 MINIMUM_COVERAGE = 80
+
+# It touches each page of 8 GB
+SLOW_UNIT_TESTS = "memory_8GB"
+
+# The spec runs for each change: the two nearest to what the crate has, and the one of
+# SIMD, without which the quick tests run less than MINIMUM_COVERAGE of c/
+QUICK_SPEC_RUNS = ["classic-gc-try-table", "fast-gc-try-table", "fast-simd"]
 
 # What a command that ran tests prints last
 COUNT = re.compile(
@@ -81,9 +90,11 @@ class Step:
         return passed
 
 
-def unit(name: str, out: Path, jobs: int, options: list[str]) -> Step:
+def unit(name: str, out: Path, jobs: int, options: list[str], quick: bool) -> Step:
     build = str(out / name)
     ctest = ["ctest", "--test-dir", build, "-j", str(jobs), "--timeout", "120"]
+    if quick:
+        ctest += ["-E", SLOW_UNIT_TESTS]
     return Step(
         name,
         [
@@ -114,16 +125,17 @@ def unit_musl(out: Path, jobs: int) -> Step:
     )
 
 
-def crate(out: Path, jobs: int) -> Step:
-    """The checks and the tests of the crate, with glibc and with musl."""
+def crate(jobs: int, quick: bool) -> Step:
+    """The checks and the tests of the crate, with glibc, and with musl if not quick."""
     cargo = ["cargo", "--locked"]
+    musl = [*cargo, "test", "--target", "x86_64-unknown-linux-musl"]
     return Step(
         "crate",
         [
             ["cargo", "fmt", "--check"],
             [*cargo, "clippy", "--all-targets", "--", "-D", "warnings"],
             [*cargo, "test"],
-            [*cargo, "test", "--target", "x86_64-unknown-linux-musl"],
+            *([] if quick else [musl]),
         ],
         {"CARGO_BUILD_JOBS": str(jobs)},
     )
@@ -225,7 +237,9 @@ def coverage(out: Path, jobs: int) -> bool:
     command += ["--merge-mode-functions", "separate"]
     # GCC writes a negative count at times (its bug 68080)
     command += ["--gcov-ignore-parse-errors", "negative_hits.warn"]
-    builds = [out / "unit-classic", out / "unit-fast", out / "spec/runners"]
+    # the runners of the other spec runs, which an older build left, did not run
+    builds = [out / "unit-classic", out / "unit-fast"]
+    builds += [out / "spec/runners" / name for name in QUICK_SPEC_RUNS]
     step = Step("report", [[*command, *map(str, builds)]], counts=False)
     if not step.passes(out / "logs"):
         return False
@@ -242,18 +256,22 @@ def main() -> int:
     kind = parser.add_mutually_exclusive_group()
     kind.add_argument("--coverage", action="store_true")
     kind.add_argument("--sanitize", action="store_true")
-    parser.add_argument("--slow", action="store_true", help="the slow spec cases too")
+    parser.add_argument("--slow", action="store_true", help="all the tests")
     parser.add_argument("-j", "--jobs", type=int, default=os.cpu_count() or 1)
     args = parser.parse_args()
 
-    options, spec_options, name = [], [], "check"
+    if args.coverage and args.slow:
+        parser.error("--coverage is of the quick tests")
+    quick = not args.slow and not args.sanitize
+
+    options, name = [], "check"
+    spec_options = list(QUICK_SPEC_RUNS) if quick else []
     if args.coverage:
-        options, spec_options = ["-DCOLLECT_CODE_COVERAGE=1"], ["--coverage"]
-        name = "check-coverage"
+        options, name = ["-DCOLLECT_CODE_COVERAGE=1"], "check-coverage"
+        spec_options.append("--coverage")
     if args.sanitize:
-        options = ["-DSWASM_BUILD_SANITIZER=asan;ubsan"]
-        spec_options = ["--sanitize"]
-        name = "check-sanitize"
+        options, name = ["-DSWASM_BUILD_SANITIZER=asan;ubsan"], "check-sanitize"
+        spec_options.append("--sanitize")
     if args.slow:
         spec_options.append("--slow")
     out = ROOT / "build" / name
@@ -263,28 +281,35 @@ def main() -> int:
     for counts in out.rglob("*.gcda"):
         counts.unlink()
 
-    # the harness first: the spec runs are only as good as it is
-    harness = [sys.executable, str(SPEC / "test_harness.py")]
-    passed = Step("harness", [harness]).passes(logs)
+    def spec(jobs: int) -> bool:
+        command = [sys.executable, str(SPEC / "run.py"), "-j", str(jobs)]
+        command += ["--out", str(out / "spec"), *spec_options]
+        return subprocess.run(command, check=False).returncode == 0
 
     at_once = 2 if args.sanitize else 3
     jobs = max(1, args.jobs // at_once)
+    fast = [*options, "-DSWASM_BUILD_FAST_INTERP=1"]
     steps = [
-        unit("unit-classic", out, jobs, options),
-        unit("unit-fast", out, jobs, [*options, "-DSWASM_BUILD_FAST_INTERP=1"]),
+        Step("harness", [[sys.executable, str(SPEC / "test_harness.py")]]),
+        unit("unit-classic", out, jobs, options, quick),
+        unit("unit-fast", out, jobs, fast, quick),
     ]
-    # ASan has no musl, and what is only for musl is not in the report
     if not args.coverage and not args.sanitize:
-        steps += [crate(out, jobs), reference(out, jobs), unit_musl(out, jobs)]
-    with concurrent.futures.ThreadPoolExecutor(at_once) as pool:
+        steps.append(crate(jobs, quick))
+    # ASan has no musl
+    if args.slow and not args.sanitize:
+        steps += [reference(out, jobs), unit_musl(out, jobs)]
+    # The harness uses one processor, and the quick spec runs are few, so both share
+    # the time of the others
+    with concurrent.futures.ThreadPoolExecutor(at_once + (2 if quick else 1)) as pool:
         results = [pool.submit(step.passes, logs) for step in steps]
         if args.coverage:
             results.append(pool.submit(crate_coverage, out, jobs))
-        passed &= all(result.result() for result in results)
-
-    command = [sys.executable, str(SPEC / "run.py"), "-j", str(args.jobs)]
-    command += ["--out", str(out / "spec"), *spec_options]
-    passed &= subprocess.run(command, check=False).returncode == 0
+        if quick:
+            results.append(pool.submit(spec, jobs))
+        passed = all(result.result() for result in results)
+    if not quick:
+        passed &= spec(args.jobs)
     if args.coverage:
         passed &= coverage(out, args.jobs)
     return 0 if passed else 1
