@@ -180,11 +180,6 @@ the same.
 
 ## Decisions
 
-Open, for the user:
-
-1. **`offset` is the one in the module, not in the function.** Recommended: srepl has it
-   so, and wasmtime and the browsers give it so.
-
 Taken by the user:
 
 - **sgleam looks for the cycle of a recursion in the functions, and shows each function of it once,
@@ -201,3 +196,5 @@ Taken by the user:
   traps, which `trap-call-stack` reads from there.
 - **The table is always there in the crate, with no option.** An option would save little, as "The
   cost" says, and give a `Trap` with two forms.
+- **`offset` is the one in the module, not in the function**, as wasmtime and the browsers give it
+  and srepl has it.
