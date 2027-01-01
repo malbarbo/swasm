@@ -977,8 +977,13 @@ gc_realloc_vo_internal(void *vheap, void *ptr, gc_size_t size, const char *file,
     }
 #endif
 
-    /* Check if this is an aligned allocation - not supported */
+    LOCK_HEAP(heap);
+
+    /* Check if this is an aligned allocation - not supported. The header of a
+       block is read under the lock: who frees the block before it writes
+       there. */
     if (gc_is_aligned_allocation(obj_old)) {
+        UNLOCK_HEAP(heap);
         LOG_ERROR("[GC_ERROR]gc_realloc_vo does not support aligned "
                   "allocations\n");
         return NULL;
@@ -987,12 +992,12 @@ gc_realloc_vo_internal(void *vheap, void *ptr, gc_size_t size, const char *file,
     if (obj_old) {
         hmu_old = obj_to_hmu(obj_old);
         tot_size_old = hmu_get_size(hmu_old);
-        if (tot_size <= tot_size_old)
+        if (tot_size <= tot_size_old) {
             /* current node already meets requirement */
+            UNLOCK_HEAP(heap);
             return obj_old;
+        }
     }
-
-    LOCK_HEAP(heap);
 
     /* read under the lock: a heap may grow */
     base_addr = heap->base_addr;
@@ -1201,11 +1206,11 @@ gc_free_vo_internal(void *vheap, gc_object_t obj, const char *file, int line)
     }
 #endif
 
-    hmu = obj_to_hmu(obj);
-
     LOCK_HEAP(heap);
 
-    /* read under the lock: a heap may grow */
+    /* read under the lock: who frees the block before this one writes in its
+       header, and a heap may grow */
+    hmu = obj_to_hmu(obj);
     base_addr = heap->base_addr;
     end_addr = base_addr + heap->current_size;
 
