@@ -64,6 +64,7 @@ foreach(_suite
     linear-memory/memory64-sw
     link-by-value
     loader-checks
+    loader-trace
     many-local-copies
     mem-alloc/base
     mem-alloc/corruption-check

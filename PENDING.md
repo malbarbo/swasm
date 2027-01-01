@@ -31,8 +31,6 @@ closes an item deletes its line; the commit that opens an item adds it.
 - **A function of the C API that returns a trap with no message is not checked**:
   `wasm_trap_new(store, NULL)` leaves `message` null, and `raise_trap` reads it. The API
   asks for a message.
-- **A build with `TRACE_WASM_LOADER` does not compile**: `wasm_dump_value_type` gets an
-  argument of another type.
 - **The fuzzer has only the features of `c/crate.txt`**: the branch hints, the
   custom name section, SIMD, threads, memory64, multi-memory and stringref are not
   fuzzed.

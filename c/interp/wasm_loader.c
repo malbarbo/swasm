@@ -2171,10 +2171,6 @@ resolve_func_type(const uint8 **p_buf, const uint8 *buf_end, WASMModule *module,
     }
 
     bh_assert(j == type->ref_type_map_count);
-#if TRACE_WASM_LOADER != 0
-    os_printf("type %d = ", type_idx);
-    wasm_dump_func_type(type);
-#endif
 
     param_cell_num = wasm_get_cell_num(type->types, param_count);
     ret_cell_num = wasm_get_cell_num(type->types + param_count, result_count);
@@ -2307,10 +2303,6 @@ resolve_struct_type(const uint8 **p_buf, const uint8 *buf_end,
     type->total_size = offset;
 
     bh_assert(j == type->ref_type_map_count);
-#if TRACE_WASM_LOADER != 0
-    os_printf("type %d = ", type_idx);
-    wasm_dump_struct_type(type);
-#endif
 
     *p_buf = p;
 
@@ -2360,11 +2352,6 @@ resolve_array_type(const uint8 **p_buf, const uint8 *buf_end,
             goto fail;
         }
     }
-
-#if TRACE_WASM_LOADER != 0
-    os_printf("type %d = ", type_idx);
-    wasm_dump_array_type(type);
-#endif
 
     *p_buf = p;
 
@@ -2814,7 +2801,7 @@ load_types(const uint8 *buf, const uint8 *buf_end, WASMModule *module,
                 }
             }
         }
-#else  /* else of WASM_ENABLE_GC == 0 */
+#else /* else of WASM_ENABLE_GC == 0 */
         for (i = 0; i < type_count; i++) {
             uint32 super_type_count = 0, parent_type_idx = (uint32)-1;
             uint32 rec_count = 1, j;
@@ -2937,6 +2924,15 @@ load_types(const uint8 *buf, const uint8 *buf_end, WASMModule *module,
                 cur_type->rec_count = rec_count;
                 cur_type->rec_idx = j;
                 cur_type->rec_begin_type_idx = processed_type_count;
+#if TRACE_WASM_LOADER != 0
+                os_printf("type %u = ", processed_type_count + j);
+                if (wasm_type_is_func_type(cur_type))
+                    wasm_dump_func_type((WASMFuncType *)cur_type);
+                else if (wasm_type_is_struct_type(cur_type))
+                    wasm_dump_struct_type((WASMStructType *)cur_type);
+                else
+                    wasm_dump_array_type((WASMArrayType *)cur_type);
+#endif
             }
 
             /* resolve subtyping relationship in current rec group */
@@ -4975,7 +4971,7 @@ load_global_section(const uint8 *buf, const uint8 *buf_end, WASMModule *module,
             }
 #if TRACE_WASM_LOADER != 0
             os_printf("global type: ");
-            wasm_dump_value_type(global->type, global->ref_type);
+            wasm_dump_value_type(global->type.val_type, global->ref_type);
             os_printf("\n");
 #endif
 #endif
