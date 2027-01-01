@@ -19,7 +19,7 @@ closes an item deletes its line; the commit that opens an item adds it.
   `table.grow` in the code, so the instance keeps no room and the instruction gives -1.
 - **A start function that deletes an import of the C API leaves `wasm_instance_new` with
   freed memory**, when the import is a function or a placeholder: decision 3 of
-  `plans/009-globals-of-the-host.md`.
+  `plans/done/009-globals-of-the-host.md`.
 - **The heap of the host and the module may use the same memory**: `memory_instantiate` moves
   `__heap_base` past the heap of the host, and then the loop of `wasm_instantiate` that sets
   the globals writes the old value again. Not in the crate, which gives no such heap.
@@ -36,6 +36,9 @@ closes an item deletes its line; the commit that opens an item adds it.
 - **The fuzzer has only the features of `c/crate.txt`**: the branch hints, the
   custom name section, SIMD, threads, memory64, multi-memory and stringref are not
   fuzzed.
+- **`accept.py build sgleam` fails with the branch of today**: sgleam runs its modules on swasm
+  and has no wasmtime, which `sgleam_keep_wasm.patch` changes and whose output is the
+  reference. Until then, with `SGLEAM_BRANCH=075023491`, the last commit that it fits.
 - **AOT**: a compiler apart from the runtime.
 - **`memory64_test_suite.memory_8GB` depends on the free memory of the machine**: it
   touches each page of 8 GB, which took 37 s alone and more than the 120 s that

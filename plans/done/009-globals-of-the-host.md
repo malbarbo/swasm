@@ -1,6 +1,6 @@
 # Globals of the host
 
-Status: in progress, from `51db0b54`
+Status: done, on 2027-01-01, from `51db0b54` to `771cd1ca`
 
 Reviewed, by a subagent, which checked each claim against the code and wrote a prototype of the
 steps, but for "Decisions", 1, in a worktree outside the repository. It ran there
@@ -251,3 +251,29 @@ change.
    functions and the placeholders stay in `PENDING.md`: the pass has to write in these, as
    `wasm_func_call` needs the instance, so to correct them takes a design of its own. The other
    option was to say in `wasm_c_api.h` that an import has to live until `wasm_instance_new` returns.
+
+## What landed
+
+The four steps, as designed, but for these details:
+
+- Step 4, the start function that deletes a global, came after the sharing, so that its test could
+  be seen failing. Only ASan sees it, as the memory that is free still has the old bytes.
+- A placeholder that an instance fills gets the store of that instance. It kept the one it was made
+  in, which let a global pass the check of the store in the one that does not have its value.
+- The envs of the functions and the blocks of the globals are kept in one array, `kept_imports`.
+- The suite with multi-module, `wasm-c-api/multi-module`, has only the tests of the globals.
+
+`/code-review medium` found the store of the placeholder, and nothing else. `check.py --slow`,
+`--coverage` (96.3% of `src/`, 82.0% of `c/`) and `--sanitize` pass. `accept.py run` passes on its
+three interpreters, and on two of them with `--test-gc 97`. Its programs of sgleam are those of the
+commit `075023491` of that project, the last one that the patch fits (`PENDING.md`). The fuzzers
+were compiled and not run. Windows and AArch64 were not run.
+
+The 16 programs of `tests/programs/run.py`, before and after step 1, in a machine with other work:
+in the fast interpreter, 0 to 1.3% fewer instructions, and 0 to 3.6% with multi-module, which the
+crate has; in the classic one, the same within 0.3%, and 0 to 1.0% fewer. Over 16 starts of the
+stack in the fast one, the cycles of `java.parse` went up 1.6%, 1.3% with the code aligned, and down
+0.6% with multi-module. Those of `java.none` and `gleam.sort` stayed within 1.6%.
+
+Left out: a start function that deletes a function or a placeholder, and the reset of `__heap_base`,
+both in `PENDING.md`.
