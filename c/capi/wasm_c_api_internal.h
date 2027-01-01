@@ -241,17 +241,21 @@ struct wasm_extern_t {
     uint8 data[1];
 };
 
+/* What an instance shares with an import, which the host may delete before it:
+   the env of a function, the value of a global, or nothing */
+struct wasm_kept_import {
+    struct wasm_func_env *env;
+    struct wasm_host_global *global;
+};
+
 struct wasm_instance_t {
     wasm_store_t *store;
     wasm_extern_vec_t *exports;
     struct wasm_host_info host_info;
     WASMModuleInstanceCommon *inst_comm_rt;
-    /* the envs that its imports may be called with */
-    struct wasm_func_env **import_envs;
-    uint32 import_env_count;
-    /* the globals of the host that it imports */
-    struct wasm_host_global **import_globals;
-    uint32 import_global_count;
+    /* one of each import */
+    struct wasm_kept_import *kept_imports;
+    uint32 kept_import_count;
 };
 
 wasm_ref_t *
