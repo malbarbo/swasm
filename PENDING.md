@@ -17,10 +17,15 @@ closes an item deletes its line; the commit that opens an item adds it.
   imports with multi-module.
 - **With `lazy_validation`, a table does not grow**: the loader does not look for a
   `table.grow` in the code, so the instance keeps no room and the instruction gives -1.
-- **Each instance has a copy of a global of the host** (`interp_link_global`): two that
-  import the same one do not see what the other writes, a new one starts with what the
-  host wrote before the first, and `wasm_global_get` and `_set` reach only the last. A
-  `wasm_global_copy` made before the link has a value of its own too.
+- **Each instance has a copy of a global of the host**, and the handle of one that an
+  instance exports is changed when the host gives it to another instance:
+  `plans/009-globals-of-the-host.md`, reviewed.
+- **A start function that deletes an import of the C API leaves `wasm_instance_new` with
+  freed memory**, when it is a function of the host that deletes it: decision 3 of
+  `plans/009-globals-of-the-host.md`.
+- **The heap of the host and the module may use the same memory**: `memory_instantiate` moves
+  `__heap_base` past the heap of the host, and then the loop of `wasm_instantiate` that sets
+  the globals writes the old value again. Not in the crate, which gives no such heap.
 - **To end a blocked thread stalls the others**: `set_thread_end_flags` waits, with the
   locks of the clusters, until the thread leaves its blocking operation, and one that no
   signal ends, such as `getaddrinfo` of glibc, keeps every user of the thread manager
