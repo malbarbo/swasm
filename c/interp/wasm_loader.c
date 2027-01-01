@@ -3382,7 +3382,7 @@ load_function_import(const uint8 **p_buf, const uint8 *buf_end,
 #if WASM_ENABLE_GC != 0
     function->linked_func_type = function->func_type;
     function->linked_type_idx = function->type_idx;
-    function->linked_type_module = parent_module;
+    function->linked_type_module = (WASMModule *)parent_module;
 #endif
 
     function->module_name = sub_module_name;
