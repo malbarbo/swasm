@@ -196,6 +196,17 @@ class FixtureInstance
         }
     }
 
+    /* The same with the imports in a list, which does not own them */
+    void init(wasm_store_t *store, const FixtureModule &module,
+              std::vector<wasm_extern_t *> imports)
+    {
+        wasm_extern_vec_t given = { imports.size(), imports.data(),
+                                    imports.size(), sizeof(wasm_extern_t *),
+                                    nullptr };
+
+        init(store, module.get(), &given);
+    }
+
     void reset()
     {
         wasm_extern_vec_delete(&exports_);
@@ -330,12 +341,13 @@ i32_functype(size_t params, size_t results)
     return wasm_functype_new(&param_types, &result_types);
 }
 
-/* A constant global with the value init */
+/* A global with the value init */
 static inline wasm_extern_t *
-new_global(wasm_store_t *store, wasm_val_t init)
+new_global(wasm_store_t *store, wasm_val_t init,
+           wasm_mutability_t mutability = WASM_CONST)
 {
     wasm_globaltype_t *type =
-        wasm_globaltype_new(wasm_valtype_new(init.kind), WASM_CONST);
+        wasm_globaltype_new(wasm_valtype_new(init.kind), mutability);
     wasm_global_t *global = wasm_global_new(store, type, &init);
 
     wasm_globaltype_delete(type);

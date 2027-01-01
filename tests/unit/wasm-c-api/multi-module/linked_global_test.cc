@@ -51,14 +51,6 @@ class WasmCApiLinkedGlobalTest : public CApiTestBase
             << error.text;
     }
 
-    static void instantiate(FixtureInstance &instance, wasm_store_t *store,
-                            const FixtureModule &module, wasm_extern_t *import)
-    {
-        wasm_extern_vec_t imports = { 1, &import, 1, sizeof(import), nullptr };
-
-        instance.init(store, module.get(), &imports);
-    }
-
     Bytes library = library_bytes();
 };
 
@@ -70,19 +62,16 @@ TEST_F(WasmCApiLinkedGlobalTest, an_import_that_the_loader_has_linked)
     user.init(store, user_bytes("lib"));
     ASSERT_NE(nullptr, user.get());
 
-    wasm_globaltype_t *type =
-        wasm_globaltype_new(wasm_valtype_new(WASM_I32), WASM_VAR);
-    wasm_val_t value = val_i32(1), out = val_i32(-1);
-    wasm_extern_t *of_host =
-        wasm_global_as_extern(wasm_global_new(store, type, &value));
+    wasm_val_t out = val_i32(-1);
+    wasm_extern_t *of_host = new_global(store, val_i32(1), WASM_VAR);
     wasm_extern_t *placeholder =
         wasm_extern_new_empty(store, WASM_EXTERN_GLOBAL);
     FixtureInstance instance;
 
-    instantiate(instance, store, user, of_host);
+    instance.init(store, user, { of_host });
     EXPECT_EQ(nullptr, instance.get());
 
-    instantiate(instance, store, user, placeholder);
+    instance.init(store, user, { placeholder });
     ASSERT_NE(nullptr, instance.get());
     wasm_global_t *global = wasm_extern_as_global(placeholder);
     wasm_global_get(global, &out);
@@ -90,7 +79,6 @@ TEST_F(WasmCApiLinkedGlobalTest, an_import_that_the_loader_has_linked)
     EXPECT_TRUE(wasm_global_same(
         global, wasm_extern_as_global(instance.export_by_name("g"))));
 
-    wasm_globaltype_delete(type);
     wasm_extern_delete(of_host);
     wasm_extern_delete(placeholder);
 }
@@ -109,16 +97,16 @@ TEST_F(WasmCApiLinkedGlobalTest, a_placeholder_of_another_store)
         wasm_extern_new_empty(other, WASM_EXTERN_GLOBAL);
     FixtureInstance instance, same_store, other_store;
 
-    instantiate(instance, store, user, placeholder);
+    instance.init(store, user, { placeholder });
     ASSERT_NE(nullptr, instance.get());
     wasm_ref_t *ref = wasm_global_as_ref(wasm_extern_as_global(placeholder));
     wasm_global_t *global = wasm_ref_as_global(ref);
     ASSERT_NE(nullptr, global);
 
-    instantiate(same_store, store, importer, wasm_global_as_extern(global));
+    same_store.init(store, importer, { wasm_global_as_extern(global) });
     EXPECT_NE(nullptr, same_store.get());
-    instantiate(other_store, other, importer_of_other,
-                wasm_global_as_extern(global));
+    other_store.init(other, importer_of_other,
+                     { wasm_global_as_extern(global) });
     EXPECT_EQ(nullptr, other_store.get());
 
     wasm_global_delete(global);

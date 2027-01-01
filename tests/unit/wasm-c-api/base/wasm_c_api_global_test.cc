@@ -138,29 +138,7 @@ class WasmCApiGlobalTest : public CApiTestBase
   protected:
     wasm_global_t *make(wasm_val_t value, wasm_mutability_t mutability)
     {
-        return make(value.kind, value, mutability);
-    }
-
-    wasm_global_t *make(wasm_valkind_t kind, wasm_val_t value,
-                        wasm_mutability_t mutability)
-    {
-        wasm_globaltype_t *type =
-            wasm_globaltype_new(wasm_valtype_new(kind), mutability);
-        wasm_global_t *global = wasm_global_new(store, type, &value);
-
-        wasm_globaltype_delete(type);
-        return global;
-    }
-
-    static void instantiate(FixtureInstance &instance, wasm_store_t *store,
-                            const FixtureModule &module,
-                            std::vector<wasm_extern_t *> imports)
-    {
-        wasm_extern_vec_t given = { imports.size(), imports.data(),
-                                    imports.size(), sizeof(wasm_extern_t *),
-                                    nullptr };
-
-        instance.init(store, module.get(), &given);
+        return wasm_extern_as_global(new_global(store, value, mutability));
     }
 
     static wasm_val_t read(const FixtureInstance &instance)
@@ -211,10 +189,10 @@ TEST_F(WasmCApiGlobalTest, all_that_have_a_global_of_the_host_share_its_value)
         wasm_global_t *copy = wasm_global_copy(global);
         FixtureInstance a, b;
 
-        instantiate(a, store, module, { wasm_global_as_extern(global) });
+        a.init(store, module, { wasm_global_as_extern(global) });
         expect_value(read(a), kind, 1);
         write(a, value_of(kind, 99));
-        instantiate(b, store, module, { wasm_global_as_extern(global) });
+        b.init(store, module, { wasm_global_as_extern(global) });
         expect_value(read(b), kind, 99);
         expect_value(get(global), kind, 99);
 
@@ -242,14 +220,14 @@ TEST_F(WasmCApiGlobalTest,
     owner_module.init(store, owner_bytes());
     module.init(store, importer_bytes(0x7f));
     FixtureInstance owner, a, b;
-    instantiate(owner, store, owner_module, {});
+    owner.init(store, owner_module, {});
     ASSERT_NE(nullptr, owner.get());
     wasm_global_t *global = global_of(owner);
 
     set(global, val_i32(7));
-    instantiate(a, store, module, { wasm_global_as_extern(global) });
+    a.init(store, module, { wasm_global_as_extern(global) });
     /* the import that `a` exports again is the same global */
-    instantiate(b, store, module, { a.export_by_name("g") });
+    b.init(store, module, { a.export_by_name("g") });
     expect_value(read(a), WASM_I32, 7);
     expect_value(read(b), WASM_I32, 7);
 
@@ -274,8 +252,8 @@ TEST_F(WasmCApiGlobalTest, a_global_given_to_two_imports_of_a_module)
     wasm_global_t *global = make(val_i32(1), WASM_VAR);
     FixtureInstance instance;
 
-    instantiate(
-        instance, store, module,
+    instance.init(
+        store, module,
         { wasm_global_as_extern(global), wasm_global_as_extern(global) });
     ASSERT_NE(nullptr, instance.get());
     write(instance, val_i32(6));
@@ -297,7 +275,7 @@ TEST_F(WasmCApiGlobalTest, the_same_global_and_its_refs)
 
     EXPECT_TRUE(wasm_global_same(global, copy));
     EXPECT_FALSE(wasm_global_same(global, other));
-    instantiate(instance, store, module, { wasm_global_as_extern(global) });
+    instance.init(store, module, { wasm_global_as_extern(global) });
     ASSERT_NE(nullptr, instance.get());
     wasm_global_t *import = global_of(instance);
     EXPECT_TRUE(wasm_global_same(global, import));
@@ -345,12 +323,12 @@ TEST_F(WasmCApiGlobalTest, a_global_of_another_store)
     owner_module.init(store, owner_bytes());
     module.init(other, importer_bytes(0x7f));
     FixtureInstance owner, instance;
-    instantiate(owner, store, owner_module, {});
+    owner.init(store, owner_module, {});
     wasm_global_t *global = make(val_i32(1), WASM_VAR);
 
-    instantiate(instance, other, module, { owner.export_by_name("g") });
+    instance.init(other, module, { owner.export_by_name("g") });
     EXPECT_EQ(nullptr, instance.get());
-    instantiate(instance, other, module, { wasm_global_as_extern(global) });
+    instance.init(other, module, { wasm_global_as_extern(global) });
     ASSERT_NE(nullptr, instance.get());
 
     /* two handles are compared and deleted after their instance */
@@ -380,7 +358,7 @@ TEST_F(WasmCApiGlobalTest, a_start_function_that_writes_and_fails)
     wasm_global_t *global = make(val_i32(1), WASM_VAR);
     FixtureInstance instance;
 
-    instantiate(instance, store, module, { wasm_global_as_extern(global) });
+    instance.init(store, module, { wasm_global_as_extern(global) });
     EXPECT_EQ(nullptr, instance.get());
     expect_value(get(global), WASM_I32, 99);
     wasm_global_delete(global);
@@ -404,8 +382,8 @@ TEST_F(WasmCApiGlobalTest, a_start_function_that_deletes_the_global)
         wasm_func_new_with_env(store, type, delete_global, global, nullptr);
     FixtureInstance instance;
 
-    instantiate(instance, store, module,
-                { wasm_global_as_extern(global), wasm_func_as_extern(func) });
+    instance.init(store, module,
+                  { wasm_global_as_extern(global), wasm_func_as_extern(func) });
     ASSERT_NE(nullptr, instance.get());
     expect_value(read(instance), WASM_I32, 5);
     wasm_functype_delete(type);
@@ -420,7 +398,7 @@ TEST_F(WasmCApiGlobalTest, a_placeholder_for_an_import_with_no_value_is_refused)
         wasm_extern_new_empty(store, WASM_EXTERN_GLOBAL);
     FixtureInstance instance;
 
-    instantiate(instance, store, module, { placeholder });
+    instance.init(store, module, { placeholder });
     EXPECT_EQ(nullptr, instance.get());
     wasm_extern_delete(placeholder);
 }
@@ -437,11 +415,9 @@ TEST_F(WasmCApiGlobalTest, an_import_of_another_mutability_is_refused)
         wasm_global_t *global = make(val_i32(1), mutability);
         FixtureInstance of_constant, of_variable;
 
-        instantiate(of_constant, store, constant,
-                    { wasm_global_as_extern(global) });
+        of_constant.init(store, constant, { wasm_global_as_extern(global) });
         EXPECT_EQ(mutability == WASM_CONST, of_constant.get() != nullptr);
-        instantiate(of_variable, store, variable,
-                    { wasm_global_as_extern(global) });
+        of_variable.init(store, variable, { wasm_global_as_extern(global) });
         EXPECT_EQ(mutability == WASM_VAR, of_variable.get() != nullptr);
         wasm_global_delete(global);
     }
@@ -449,8 +425,12 @@ TEST_F(WasmCApiGlobalTest, an_import_of_another_mutability_is_refused)
 
 TEST_F(WasmCApiGlobalTest, a_first_value_of_another_kind_is_refused)
 {
-    EXPECT_EQ(nullptr, make(WASM_I64, val_i32(1), WASM_VAR));
-    EXPECT_EQ(nullptr, make(WASM_F32, val_i32(1), WASM_CONST));
+    wasm_globaltype_t *type =
+        wasm_globaltype_new(wasm_valtype_new(WASM_I64), WASM_VAR);
+
+    for (wasm_val_t value : { val_i32(1), val_f64(1) })
+        EXPECT_EQ(nullptr, wasm_global_new(store, type, &value));
+    wasm_globaltype_delete(type);
 }
 
 } // namespace
