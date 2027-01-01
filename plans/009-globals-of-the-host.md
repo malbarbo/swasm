@@ -3,7 +3,7 @@
 Status: reviewed
 
 Reviewed, by a subagent, which checked each claim against the code and wrote a prototype of the
-steps, but for what "Decisions", 1 recommends, in a worktree outside the repository. It ran there
+steps, but for "Decisions", 1, in a worktree outside the repository. It ran there
 the table of "The problem", which gives what is right; tests of its own for what steps 1 to 4 list;
 the unit suites `gc`, `multi-module`, `link-by-value`, `runtime-common`, `thread` and `wasm-c-api`,
 in the interpreters that each one has; some of them with ASan and UBSan; `cargo test`; and nine spec
@@ -148,8 +148,8 @@ placeholder again.
 **An import that the loader has linked already**, in a build with multi-module, when a registered
 module or the reader has the name. The instance uses that global, and not the one that the host
 gives. Today the host reaches it all the same, since its `wasm_global_t` is changed to point to the
-instance. After this plan it would reach only its own block, with no message ("Decisions", 1). A
-placeholder is right before and after.
+instance. With a block of its own it would reach a value that no instance has, so the
+instantiation is refused, with a message ("Decisions", 1). A placeholder is right before and after.
 
 **A start function that deletes an import.** The pass at the end of `wasm_instance_new` reads the
 kind of each import, and writes in it, after the start function has run. If that function deletes
@@ -237,13 +237,11 @@ change.
 
 ## Decisions
 
-1. **A global of the host for an import that the loader has linked already** (multi-module).
-   - Refuse the instantiation, with a message (recommended). Nothing is ignored in silence, and the
-     host can give a placeholder.
-   - Ignore the global of the host. The host then reads and writes a value that no instance has,
-     while today it reaches the one of the instance.
-   - Let the global of the host win. The instance and the other ones that import the sub module then
-     have two globals, and the functions do it the other way.
+1. Decided by the user on 2027-01-01: **a global of the host for an import that the loader has
+   linked already** (multi-module) makes the instantiation fail, with a message. The host gives a
+   placeholder for such an import. The other options were to ignore the global of the host, which
+   then reads and writes a value that no instance has, and to let it win, which leaves the instance
+   and the others that import the sub module with two globals.
 2. **`wasm_global_new` with a first value of another kind than the type**, such as an `i32` for an
    `i64`. Today it makes the global, and an instance reads the bits of the other kind.
    - Give NULL (recommended). `wasm_global_set` already refuses such a value.
