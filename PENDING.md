@@ -8,8 +8,6 @@ closes an item deletes its line; the commit that opens an item adds it.
 - **With the GC, the C API does not say why an import is not taken**: one with a
   reference type other than `funcref` leaves `wasm_module_imports` empty, with no
   message, as only the exports have it (`check_export_types`).
-- **`wasm_instance_delete` reads a `NULL` instance**, which the other functions that
-  delete ignore.
 - **With the GC, the C API does not reach the elements of a table**: `wasm_table_get`
   gives `NULL`, `wasm_table_set` fails with no message, and `wasm_table_grow` is refused.
 - **The loader cuts a memory that its module may still read** (`WASM_ENABLE_SHRUNK_MEMORY`):

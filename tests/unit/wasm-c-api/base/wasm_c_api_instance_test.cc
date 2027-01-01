@@ -143,6 +143,11 @@ TEST_F(WasmCApiInstanceTest, null_import_element_fails_the_link)
     wasm_extern_vec_delete(&imports_with_null);
 }
 
+TEST_F(WasmCApiInstanceTest, delete_null_instance)
+{
+    wasm_instance_delete(nullptr);
+}
+
 TEST_F(WasmCApiEmptyInstanceTest, empty_module_instantiates_with_no_exports)
 {
     wasm_extern_vec_t no_imports = { 0 };

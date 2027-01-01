@@ -4930,6 +4930,10 @@ wasm_instance_delete_internal(wasm_instance_t *instance)
 void
 wasm_instance_delete(wasm_instance_t *inst)
 {
+    if (!inst) {
+        return;
+    }
+
     DELETE_HOST_INFO(inst)
     /* will release instance when releasing the store */
 }
