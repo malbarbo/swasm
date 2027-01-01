@@ -6320,7 +6320,8 @@ results_to_argv(WASMModuleInstanceCommon *module_inst, uint32 *out_argv,
 static void
 raise_trap(WASMModuleInstance *module_inst, wasm_trap_t *trap)
 {
-    if (trap->message->data) {
+    /* wasm_trap_new may get no message */
+    if (trap->message && trap->message->data) {
         /* since trap->message->data does not end with '\0' */
         char trap_message[108] = { 0 };
         uint32 max_size_to_copy = (uint32)sizeof(trap_message) - 1;

@@ -554,4 +554,24 @@ TEST_F(WasmCApiStartTest, the_imports_of_an_instance_that_fails)
     EXPECT_EQ(nullptr, wasm_func_call(func, &none, &none));
 }
 
+TEST_F(WasmCApiStartTest, a_trap_with_no_message)
+{
+    wasm_trap_t *trap = wasm_trap_new(store, nullptr);
+    ASSERT_NE(nullptr, trap);
+    wasm_message_t message;
+    wasm_trap_message(trap, &message);
+    EXPECT_EQ(0u, message.size);
+    wasm_trap_delete(trap);
+
+    host_call.run = []() -> wasm_trap_t * { return nullptr; };
+    instance.init(store, module, imports);
+    ASSERT_NE(nullptr, instance.get());
+    host_call.run = [&] { return wasm_trap_new(store, nullptr); };
+    wasm_val_vec_t none = { 0, nullptr, 0, 0, nullptr };
+    trap = wasm_func_call(wasm_extern_as_func(instance.export_by_name("call")),
+                          &none, &none);
+    ASSERT_NE(nullptr, trap);
+    EXPECT_NE("", take_message(trap));
+}
+
 } // namespace

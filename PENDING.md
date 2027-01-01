@@ -14,9 +14,6 @@ closes an item deletes its line; the commit that opens an item adds it.
   locks of the clusters, until the thread leaves its blocking operation, and one that no
   signal ends, such as `getaddrinfo` of glibc, keeps every user of the thread manager
   waiting. To set the flags with the locks, and to wake the threads without them.
-- **A function of the C API that returns a trap with no message is not checked**:
-  `wasm_trap_new(store, NULL)` leaves `message` null, and `raise_trap` reads it. The API
-  asks for a message.
 - **The fuzzer has only the features of `c/crate.txt`**: the branch hints, the
   custom name section, SIMD, threads, memory64, multi-memory and stringref are not
   fuzzed.
