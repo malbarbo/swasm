@@ -1,6 +1,6 @@
 # Globals of the host
 
-Status: reviewed
+Status: in progress, from `51db0b54`
 
 Reviewed, by a subagent, which checked each claim against the code and wrote a prototype of the
 steps, but for "Decisions", 1, in a worktree outside the repository. It ran there
