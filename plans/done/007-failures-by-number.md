@@ -1,6 +1,6 @@
 # Failures by number
 
-Status: in progress, from `bde08d0`
+Status: done, on 2026-12-31, from `bde08d0` to `38467fb`
 
 Reviewed, by a subagent, which checked each claim against the code and ran probes
 over the C of the crate, with no prototype of the change. It found that the trap of the C API
@@ -273,3 +273,35 @@ crate, and no prototype of the change:
 2. Decided by the user on 2026-12-31: each limit of the loader that refuses a valid module is
    told from the others. The options were to keep them as modules that are not valid, or to
    give all of them as `Error::Full`.
+
+## What landed
+
+The six steps, in `7561588` to `129ba42`. No code of `c/` or `src/` compares the text of a
+failure any more. What was decided on the way:
+
+- A lock that does not start, and a module with too many types, are `NO_MEMORY`.
+- "create rtt object failed" and "create func object failed" are exceptions, with a number of
+  their own. The second had the one of an invalid function object in step 1, and a test of
+  step 3 found it.
+- The limit of the size of a translated function is `FunctionSize`. The load refuses what is
+  over half of it, so it does not wait for the first call.
+- `wasm_runtime_register_module` still needs an error to write to, and its doc says so.
+- `Limit::Parameters`, `Results`, `Fields` and `TypeReferences` never come from a `Session`,
+  as wasmparser refuses such a module before the C does. `PENDING.md` has it.
+
+`/code-review medium` found three: an include that the general `invokeNative` lacked, a
+`struct.new` with no memory for its type that said that the module is invalid, and a doc.
+They are in `edd237d` to `97fde3b`. `/simplify` put the prefixes of the errors, the raise of a
+trap of the C API and the change of a `Failure` to an `Error` in one place each (`738a6ac`),
+and made the clear of an exception write only its number (`38467fb`). It left the class of an
+exception, which the C and the crate list apart, and `is_aot`, for `PENDING.md`.
+
+`check.py --slow`, `--coverage` (81.1% of `c/`, 96.6% of `src/`) and `--sanitize` pass, as does
+`accept.py run` on the three interpreters, and with `--test-gc 97` on the classic and the fast
+ones. The crate passes in Wine, and on AArch64 but for the test of
+`bugs/qemu-empty-vector-offset`. Each fuzz program was built and ran one module. macOS and MSVC
+were not tried.
+
+The 16 loads of `run.py measure`, with one run at each of 4 starts of the stack, on the two
+interpreters and two alignments of the code: the cycles of each load change by less than 2.6%,
+up or down, and the instructions grow by less than 0.1%.
