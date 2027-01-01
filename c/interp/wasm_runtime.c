@@ -110,49 +110,30 @@ static bool
 resolve_import_func(const WASMModule *module, WASMFunctionImport *function,
                     const ResolvingImport *resolving);
 
-/* Find the function a registered module exports with the name, where it is
-   defined, through the modules that import it and export it again. A wasm
-   function goes to *p_function and its module to *p_defining_module; a
-   native function the defining module imports goes to *p_native. An import
-   of the way not linked yet, as one of a native function registered after
-   the load, is resolved first, unless resolving already started there or
-   went through MAX_RESOLVING_DEPTH imports. */
+/* Find the function `index` of a module where it is defined, through the
+   modules that import it and export it again. A wasm function goes to
+   *p_function and its module to *p_defining_module; a native function the
+   defining module imports goes to *p_native. An import of the way not linked
+   yet, as one of a native function registered after the load, is resolved
+   first, unless resolving already started there or went through
+   MAX_RESOLVING_DEPTH imports. */
 static bool
-wasm_resolve_function(const WASMModule *parent_module, WASMName module_name,
-                      WASMName function_name,
-                      const WASMFuncType *expected_function_type,
+wasm_resolve_function(const WASMModule *parent_module, WASMModule *module,
+                      uint32 index, const WASMFuncType *expected_function_type,
                       const ResolvingImport *resolving,
                       WASMFunction **p_function,
                       const WASMFunctionImport **p_native,
                       const WASMModule **p_defining_module, WASMError *error)
 {
-    WASMModuleCommon *module_reg;
     WASMFunction *function = NULL;
     const WASMFunctionImport *native = NULL;
-    WASMExport *export = NULL;
-    WASMModule *module = NULL;
     WASMFuncType *target_function_type = NULL;
-
-    module_reg = wasm_runtime_find_module_registered(module_name);
-    if (!module_reg || module_reg->module_type != Wasm_Module_Bytecode) {
-        LOG_DEBUG("can not find a module named %.*s for function %.*s",
-                  WASM_NAME_ARGS(module_name), WASM_NAME_ARGS(function_name));
-        set_error(error, "unknown import");
-        return false;
-    }
-
-    module = (WASMModule *)module_reg;
-    export = loader_find_export((WASMModuleCommon *)module, module_name,
-                                function_name, EXPORT_KIND_FUNC, error);
-    if (!export) {
-        return false;
-    }
 
     /* A function the module imports and exports again is checked with the
        type and in the module it is defined with */
-    while (export->index < module->import_function_count) {
+    while (index < module->import_function_count) {
         WASMFunctionImport *import =
-            &module->import_functions[export->index].u.function;
+            &module->import_functions[index].u.function;
 
         if (!import->import_module && !import->func_ptr_linked) {
             const ResolvingImport *r = resolving;
@@ -167,18 +148,13 @@ wasm_resolve_function(const WASMModule *parent_module, WASMName module_name,
         if (!import->import_module)
             break;
         module = import->import_module;
-        export =
-            loader_find_export((WASMModuleCommon *)module, import->module_name,
-                               import->field_name, EXPORT_KIND_FUNC, error);
-        if (!export) {
-            return false;
-        }
+        index = import->import_index;
     }
 
     /* resolve function type and function */
-    if (export->index < module->import_function_count) {
+    if (index < module->import_function_count) {
         const WASMFunctionImport *import =
-            &module->import_functions[export->index].u.function;
+            &module->import_functions[index].u.function;
 
         if (import->native_import) {
             module = (WASMModule *)import->native_module;
@@ -191,8 +167,7 @@ wasm_resolve_function(const WASMModule *parent_module, WASMName module_name,
             native = import;
     }
     else {
-        function =
-            module->functions[export->index - module->import_function_count];
+        function = module->functions[index - module->import_function_count];
         target_function_type = function->func_type;
     }
 
@@ -208,8 +183,6 @@ wasm_resolve_function(const WASMModule *parent_module, WASMName module_name,
                          (WASMType *)target_function_type, module->types,
                          module->type_count)) {
 #endif
-        LOG_DEBUG("%.*s.%.*s failed the type check",
-                  WASM_NAME_ARGS(module_name), WASM_NAME_ARGS(function_name));
         set_error(error, "incompatible import type");
         return false;
     }
@@ -248,6 +221,44 @@ link_registered_import(const WASMModule *module, WASMFunctionImport *function,
     return ret;
 }
 
+/* Links an import of module to the function `index` of sub_module */
+static bool
+link_import_func(const WASMModule *module, WASMFunctionImport *function,
+                 WASMModule *sub_module, uint32 index,
+                 const ResolvingImport *resolving, WASMError *error)
+{
+    WASMFunction *linked = NULL;
+    const WASMFunctionImport *native = NULL;
+    const WASMModule *defining_module = NULL;
+
+    if (!wasm_resolve_function(module, sub_module, index, function->func_type,
+                               resolving, &linked, &native, &defining_module,
+                               error))
+        return false;
+
+    if (native) {
+        /* as if this module imported it: like any native function, it gets
+           the instance that calls it */
+        function->func_ptr_linked = native->func_ptr_linked;
+        function->signature = native->signature;
+        function->attachment = native->attachment;
+        function->call_conv_raw = native->call_conv_raw;
+        function->native_import = native;
+        function->native_module = defining_module;
+    }
+    else {
+        function->import_func_linked = linked;
+        function->import_module = sub_module;
+        function->import_index = index;
+    }
+#if WASM_ENABLE_GC != 0
+    function->linked_func_type = native ? native->func_type : linked->func_type;
+    function->linked_type_idx = native ? native->type_idx : linked->type_idx;
+    function->linked_type_module = (WASMModule *)defining_module;
+#endif
+    return true;
+}
+
 /* Resolves the import of module, or, with resolving set, the import of a
    registered module that the resolution of another import goes through:
    that one is resolved in a copy, from the modules already loaded, and
@@ -262,9 +273,7 @@ resolve_import_func(const WASMModule *module, WASMFunctionImport *function,
     WASMFunctionImport resolved = *function;
     WASMError error;
     WASMModule *sub_module = NULL;
-    WASMFunction *linked = NULL;
-    const WASMFunctionImport *native = NULL;
-    const WASMModule *defining_module = NULL;
+    const WASMExport *export = NULL;
 
     resolved.func_ptr_linked = wasm_native_resolve_symbol(
         resolved.module_name, resolved.field_name, resolved.func_type,
@@ -286,35 +295,20 @@ resolve_import_func(const WASMModule *module, WASMFunctionImport *function,
             return false;
         }
     }
-    if (!wasm_resolve_function(module, resolved.module_name,
-                               resolved.field_name, resolved.func_type,
-                               &resolving_function, &linked, &native,
-                               &defining_module, &error)) {
+    if (!sub_module)
+        set_error(&error, "unknown import");
+    else
+        export = loader_find_export((WASMModuleCommon *)sub_module,
+                                    resolved.module_name, resolved.field_name,
+                                    EXPORT_KIND_FUNC, &error);
+    if (!export
+        || !link_import_func(module, &resolved, sub_module, export->index,
+                             &resolving_function, &error)) {
         LOG_WARNING("failed to link function (%.*s, %.*s): %s",
                     WASM_NAME_ARGS(resolved.module_name),
                     WASM_NAME_ARGS(resolved.field_name), error.text);
         return false;
     }
-
-    if (native) {
-        /* as if this module imported it: like any native function, it gets
-           the instance that calls it */
-        resolved.func_ptr_linked = native->func_ptr_linked;
-        resolved.signature = native->signature;
-        resolved.attachment = native->attachment;
-        resolved.call_conv_raw = native->call_conv_raw;
-        resolved.native_import = native;
-        resolved.native_module = defining_module;
-    }
-    else {
-        resolved.import_func_linked = linked;
-        resolved.import_module = sub_module;
-    }
-#if WASM_ENABLE_GC != 0
-    resolved.linked_func_type = native ? native->func_type : linked->func_type;
-    resolved.linked_type_idx = native ? native->type_idx : linked->type_idx;
-    resolved.linked_type_module = (WASMModule *)defining_module;
-#endif
 
 link:
     if (resolving)
@@ -680,12 +674,8 @@ memories_instantiate(const WASMModule *module, WASMModuleInstance *module_inst,
                 return NULL;
             }
 
-            if (!(memories[mem_index++] = wasm_lookup_memory(
-                      module_inst_linked, import->u.memory.field_name))) {
-                set_error(error, "unknown memory");
-                memories_deinstantiate(module_inst, memories, memory_count);
-                return NULL;
-            }
+            memories[mem_index++] =
+                module_inst_linked->memories[import->u.memory.import_index];
         }
         else
 #endif
@@ -755,7 +745,6 @@ tables_instantiate(const WASMModule *module, WASMModuleInstance *module_inst,
     for (i = 0; i < module->import_table_count; i++, import++) {
         uint32 max_size_fixed = 0;
 #if WASM_ENABLE_MULTI_MODULE != 0
-        WASMTableInstance *table_inst_linked = NULL;
         WASMModuleInstance *module_inst_linked = NULL;
 
         if (import->u.table.import_module) {
@@ -765,14 +754,9 @@ tables_instantiate(const WASMModule *module, WASMModuleInstance *module_inst,
                 goto fail;
             }
 
-            if (!(table_inst_linked = wasm_lookup_table(
-                      module_inst_linked, import->u.table.field_name))) {
-                set_error(error, "unknown table");
-                goto fail;
-            }
-
             /* the table of the other instance itself */
-            tables[table_index++] = table_inst_linked;
+            tables[table_index++] =
+                module_inst_linked->tables[import->u.table.import_index];
             continue;
         }
 #endif
@@ -937,8 +921,8 @@ functions_instantiate(const WASMModule *module, WASMModuleInstance *module_inst,
 
             if (function->import_module_inst) {
                 function->import_func_inst =
-                    wasm_lookup_function(function->import_module_inst,
-                                         import->u.function.field_name);
+                    function->import_module_inst->e->functions
+                    + import->u.function.import_index;
             }
             /* A function the sub module imports and exports again is
                called in the module it is defined in */
@@ -1497,12 +1481,8 @@ tags_instantiate(const WASMModule *module, WASMModuleInstance *module_inst,
                 goto fail;
             }
 
-            if (!(tag->import_tag_inst =
-                      wasm_lookup_tag(tag->import_module_inst,
-                                      import->u.tag.field_name, NULL))) {
-                set_error(error, "unknown tag");
-                goto fail;
-            }
+            tag->import_tag_inst =
+                tag->import_module_inst->e->tags + import->u.tag.import_index;
 
             /* Copy the imported tag to current instance */
             module_inst->e->import_tag_ptrs[i] =
@@ -2275,11 +2255,8 @@ globals_instantiate(WASMModule *module, WASMModuleInstance *module_inst,
                 goto fail;
             }
 
-            if (!(global->import_global_inst = wasm_lookup_global(
-                      global->import_module_inst, global_import->field_name))) {
-                set_error(error, "unknown global");
-                goto fail;
-            }
+            global->import_global_inst = global->import_module_inst->e->globals
+                                         + global_import->import_index;
             /* A global the sub module imports and exports again is the one
                of the module it is defined in */
             if (global->import_global_inst->import_global_inst) {

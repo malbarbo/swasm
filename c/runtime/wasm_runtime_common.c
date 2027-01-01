@@ -6538,7 +6538,13 @@ wasm_runtime_register_sub_module(const WASMModuleCommon *parent_module,
     WASMRegisteredModule *node = NULL;
     bh_list_status ret = BH_LIST_ERROR;
 
-    if (wasm_runtime_search_sub_module(parent_module, sub_module_name)) {
+    if (parent_module->module_type == Wasm_Module_Bytecode) {
+        node = bh_list_first_elem(
+            ((WASMModule *)parent_module)->import_module_list);
+    }
+    while (node && node->module != sub_module)
+        node = bh_list_elem_next(node);
+    if (node) {
         LOG_DEBUG("%.*s has been registered in its parent",
                   WASM_NAME_ARGS(sub_module_name));
         return true;

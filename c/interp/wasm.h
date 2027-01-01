@@ -661,6 +661,8 @@ typedef struct WASMTableImport {
     WASMTableType table_type;
 #if WASM_ENABLE_MULTI_MODULE != 0
     WASMModule *import_module;
+    /* the index, in import_module, of what the import is linked to */
+    uint32 import_index;
 #endif
 } WASMTableImport;
 
@@ -670,6 +672,8 @@ typedef struct WASMMemoryImport {
     WASMMemoryType mem_type;
 #if WASM_ENABLE_MULTI_MODULE != 0
     WASMModule *import_module;
+    /* the index, in import_module, of what the import is linked to */
+    uint32 import_index;
     WASMMemory *import_memory_linked;
 #endif
 } WASMMemoryImport;
@@ -702,6 +706,8 @@ typedef struct WASMFunctionImport {
     bool is_declared_ref;
 #if WASM_ENABLE_MULTI_MODULE != 0
     WASMModule *import_module;
+    /* the index, in import_module, of what the import is linked to */
+    uint32 import_index;
     WASMFunction *import_func_linked;
     /* Of a native function linked through modules that export it again:
        the import that got it from the host, and its module, whose type it
@@ -723,6 +729,8 @@ typedef struct WASMTagImport {
 #if WASM_ENABLE_MULTI_MODULE != 0
     /* imported tag  pointer after linked */
     WASMModule *import_module;
+    /* the index, in import_module, of what the import is linked to */
+    uint32 import_index;
     WASMTag *import_tag_linked;
 #endif
 } WASMTagImport;
@@ -747,6 +755,8 @@ typedef struct WASMGlobalImport {
     /* imported function pointer after linked */
     /* TODO: remove if not needed */
     WASMModule *import_module;
+    /* the index, in import_module, of what the import is linked to */
+    uint32 import_index;
 #endif
 } WASMGlobalImport;
 
