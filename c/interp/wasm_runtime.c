@@ -2404,50 +2404,6 @@ export_functions_instantiate(const WASMModule *module,
     return export_funcs;
 }
 
-#if WASM_ENABLE_TAGS != 0
-/**
- * Destroy export function instances.
- */
-static void
-export_tags_deinstantiate(WASMExportTagInstance *tags)
-{
-    if (tags)
-        wasm_runtime_free(tags);
-}
-
-/**
- * Instantiate export functions in a module.
- */
-static WASMExportTagInstance *
-export_tags_instantiate(const WASMModule *module,
-                        WASMModuleInstance *module_inst,
-                        uint32 export_tag_count, WASMError *error)
-{
-    WASMExportTagInstance *export_tags, *export_tag;
-    WASMExport *export = module->exports;
-    uint32 i;
-    uint64 total_size =
-        sizeof(WASMExportTagInstance) * (uint64)export_tag_count;
-
-    if (!(export_tag = export_tags = runtime_malloc(total_size, error))) {
-        return NULL;
-    }
-
-    for (i = 0; i < module->export_count; i++, export ++)
-        if (export->kind == EXPORT_KIND_TAG) {
-            export_tag->name = export->name;
-
-            bh_assert(module_inst->e->tags);
-
-            export_tag->tag = &module_inst->e->tags[export->index];
-            export_tag++;
-        }
-
-    bh_assert((uint32)(export_tag - export_tags) == export_tag_count);
-    return export_tags;
-}
-#endif /* end of WASM_ENABLE_TAGS != 0 */
-
 #if WASM_ENABLE_MULTI_MEMORY != 0
 static void
 export_memories_deinstantiate(WASMExportMemInstance *memories)
@@ -2483,42 +2439,6 @@ export_memories_instantiate(const WASMModule *module,
     return export_memories;
 }
 #endif /* end of if WASM_ENABLE_MULTI_MEMORY != 0 */
-
-#if WASM_ENABLE_MULTI_MODULE != 0
-static void
-export_globals_deinstantiate(WASMExportGlobInstance *globals)
-{
-    if (globals)
-        wasm_runtime_free(globals);
-}
-
-static WASMExportGlobInstance *
-export_globals_instantiate(const WASMModule *module,
-                           WASMModuleInstance *module_inst,
-                           uint32 export_glob_count, WASMError *error)
-{
-    WASMExportGlobInstance *export_globals, *export_global;
-    WASMExport *export = module->exports;
-    uint32 i;
-    uint64 total_size =
-        sizeof(WASMExportGlobInstance) * (uint64)export_glob_count;
-
-    if (!(export_global = export_globals = runtime_malloc(total_size, error))) {
-        return NULL;
-    }
-
-    for (i = 0; i < module->export_count; i++, export ++)
-        if (export->kind == EXPORT_KIND_GLOBAL) {
-            export_global->name = export->name;
-            export_global->global = &module_inst->e->globals[export->index];
-            export_global++;
-        }
-
-    bh_assert((uint32)(export_global - export_globals) == export_glob_count);
-    return export_globals;
-}
-
-#endif /* end of if WASM_ENABLE_MULTI_MODULE != 0 */
 
 static WASMFunctionInstance *
 lookup_post_instantiate_func(WASMModuleInstance *module_inst,
@@ -3438,16 +3358,6 @@ wasm_instantiate(WASMModule *module, WASMModuleInstance *parent,
     module_inst->export_memory_count =
         get_export_count(module, EXPORT_KIND_MEMORY);
 #endif
-#if WASM_ENABLE_MULTI_MODULE != 0
-    module_inst->export_table_count =
-        get_export_count(module, EXPORT_KIND_TABLE);
-#if WASM_ENABLE_TAGS != 0
-    module_inst->e->export_tag_count =
-        get_export_count(module, EXPORT_KIND_TAG);
-#endif
-    module_inst->export_global_count =
-        get_export_count(module, EXPORT_KIND_GLOBAL);
-#endif
 
     /* Instantiate memories/tables/functions/tags */
     if ((module_inst->memory_count > 0
@@ -3468,16 +3378,6 @@ wasm_instantiate(WASMModule *module, WASMModuleInstance *parent,
         || (module_inst->e->tag_count > 0
             && !(module_inst->e->tags =
                      tags_instantiate(module, module_inst, error)))
-        || (module_inst->e->export_tag_count > 0
-            && !(module_inst->e->export_tags = export_tags_instantiate(
-                     module, module_inst, module_inst->e->export_tag_count,
-                     error)))
-#endif
-#if WASM_ENABLE_MULTI_MODULE != 0
-        || (module_inst->export_global_count > 0
-            && !(module_inst->export_globals = export_globals_instantiate(
-                     module, module_inst, module_inst->export_global_count,
-                     error)))
 #endif
 #if WASM_ENABLE_MULTI_MEMORY != 0
         || (module_inst->export_memory_count > 0
@@ -3967,14 +3867,6 @@ wasm_deinstantiate(WASMModuleInstance *module_inst, bool is_sub_inst)
 #endif
     globals_deinstantiate(module_inst->e->globals);
     export_functions_deinstantiate(module_inst->export_functions);
-#if WASM_ENABLE_TAGS != 0
-    export_tags_deinstantiate(module_inst->e->export_tags);
-#endif
-
-#if WASM_ENABLE_MULTI_MODULE != 0
-    export_globals_deinstantiate(module_inst->export_globals);
-#endif
-
 #if WASM_ENABLE_MULTI_MEMORY != 0
     export_memories_deinstantiate(module_inst->export_memories);
 #endif
@@ -4054,43 +3946,6 @@ wasm_lookup_memory(const WASMModuleInstance *module_inst, WASMName name)
     return module_inst->memories[0];
 #endif
 }
-
-#if WASM_ENABLE_MULTI_MODULE != 0
-WASMGlobalInstance *
-wasm_lookup_global(const WASMModuleInstance *module_inst, WASMName name)
-{
-    uint32 i;
-    for (i = 0; i < module_inst->export_global_count; i++)
-        if (wasm_name_equal(module_inst->export_globals[i].name, name))
-            return module_inst->export_globals[i].global;
-    return NULL;
-}
-
-WASMTableInstance *
-wasm_lookup_table(const WASMModuleInstance *module_inst, WASMName name)
-{
-    const WASMExport *export =
-        loader_find_export((WASMModuleCommon *)module_inst->module,
-                           wasm_name_of(""), name, EXPORT_KIND_TABLE, NULL);
-
-    return export ? module_inst->tables[export->index] : NULL;
-}
-
-#if WASM_ENABLE_TAGS != 0
-WASMTagInstance *
-wasm_lookup_tag(const WASMModuleInstance *module_inst, WASMName name,
-                const char *signature)
-{
-    uint32 i;
-    for (i = 0; i < module_inst->e->export_tag_count; i++)
-        if (wasm_name_equal(module_inst->e->export_tags[i].name, name))
-            return module_inst->e->export_tags[i].tag;
-    (void)signature;
-    return NULL;
-}
-#endif
-
-#endif
 
 #ifdef OS_ENABLE_HW_BOUND_CHECK
 static void

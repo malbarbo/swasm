@@ -293,27 +293,10 @@ typedef struct WASMExportFuncInstance {
     WASMFunctionInstance *function;
 } WASMExportFuncInstance;
 
-typedef struct WASMExportGlobInstance {
-    WASMName name;
-    WASMGlobalInstance *global;
-} WASMExportGlobInstance;
-
-typedef struct WASMExportTabInstance {
-    WASMName name;
-    WASMTableInstance *table;
-} WASMExportTabInstance;
-
 typedef struct WASMExportMemInstance {
     WASMName name;
     WASMMemoryInstance *memory;
 } WASMExportMemInstance;
-
-#if WASM_ENABLE_TAGS != 0
-typedef struct WASMExportTagInstance {
-    WASMName name;
-    WASMTagInstance *tag;
-} WASMExportTagInstance;
-#endif
 
 /* wasm-c-api import function info */
 typedef struct CApiFuncImport {
@@ -433,9 +416,7 @@ typedef struct WASMModuleInstanceExtra {
 
 #if WASM_ENABLE_TAGS != 0
     uint32 tag_count;
-    uint32 export_tag_count;
     WASMTagInstance *tags;
-    WASMExportTagInstance *export_tags;
     void **import_tag_ptrs;
 #endif
 
@@ -477,14 +458,10 @@ struct WASMModuleInstance {
     DefPointer(uint32 *, func_type_indexes);
 
     uint32 export_func_count;
-    uint32 export_global_count;
     uint32 export_memory_count;
-    uint32 export_table_count;
     /* For AOTModuleInstance, it denotes `AOTFunctionInstance *` */
     DefPointer(WASMExportFuncInstance *, export_functions);
-    DefPointer(WASMExportGlobInstance *, export_globals);
     DefPointer(WASMExportMemInstance *, export_memories);
-    DefPointer(WASMExportTabInstance *, export_tables);
 
     WASMException cur_exception;
 
@@ -633,21 +610,6 @@ wasm_lookup_function(const WASMModuleInstance *module_inst, WASMName name);
 
 WASMMemoryInstance *
 wasm_lookup_memory(const WASMModuleInstance *module_inst, WASMName name);
-
-#if WASM_ENABLE_MULTI_MODULE != 0
-WASMGlobalInstance *
-wasm_lookup_global(const WASMModuleInstance *module_inst, WASMName name);
-
-WASMTableInstance *
-wasm_lookup_table(const WASMModuleInstance *module_inst, WASMName name);
-
-#if WASM_ENABLE_TAGS != 0
-WASMTagInstance *
-wasm_lookup_tag(const WASMModuleInstance *module_inst, WASMName name,
-                const char *signature);
-#endif
-
-#endif
 
 bool
 wasm_call_function(WASMExecEnv *exec_env, WASMFunctionInstance *function,
