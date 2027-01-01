@@ -15,7 +15,7 @@ What changed in the plan: the frame that waits for another instance, whose `ip` 
 innermost frame, which has to be left out by a rule, as its `ip` can be the end of a call; the
 classic interpreter and `create_call_stack`, which are out; where the check of each call goes; the
 message of the example; what the new revision of swasm changes in srepl and sgleam; and
-"Decisions", 3 and 4. Not tried: the page of sgleam with the shared file, `run.py measure`, the
+"Decisions". Not tried: the page of sgleam with the shared file, `run.py measure`, the
 coverage, `--test-gc`, AArch64, Windows and macOS.
 
 ## Goal
@@ -44,7 +44,7 @@ With it a stack overflow of sgleam shows the line of each call. Today this progr
 
 shows `at size (tree.gleam)`, and with the plan `at size (tree.gleam:10)`, the line of `let a`. The
 call of the line 8 is a tail call, which leaves no frame. With `1 + size(...)` there, the message
-has the two lines, 10 and 8.
+is `at size (tree.gleam:8, 10)`.
 
 Not here:
 
@@ -146,8 +146,8 @@ with images has 300 to 420 kB and up to 4,000 calls, so its table takes at most 
    place of its own, and `swasm/call_sites.rs` goes, with the `callee` that only it used. It works
    in the REPL: each frame has the name of its program, and a call into another program needs
    nothing more. No snapshot of today changes, as all of them have calls on one line. The item of
-   its `PENDING.md` ends. What a message shows when the lines do not repeat is "Decisions", 4. With
-   the new revision a tail call to another program takes no stack, so the test
+   its `PENDING.md` ends. `first_cycle` of `stack_overflow.rs` compares the functions, and each one
+   shows once with its lines, as "Decisions" says. With the new revision a tail call to another program takes no stack, so the test
    `tail_calls_between_two_programs_overflow_the_stack` never ends, and changes.
 
 Steps 3 and 4 are in other repositories and wait for a push of swasm, as srepl names it by its
@@ -169,7 +169,8 @@ revision.
 - In a debug build, an assertion in `STORE_RETURN_POINT` that the call has an entry, and that the
   wasm has a call there. In the copy of the stack alone it would test nothing in `accept.py`, whose
   programs do not copy it. In the prototype it held for the 825 programs of the three compilers.
-- In sgleam, a test with the `size` above, and one with `1 + size(...)`, seen failing first.
+- In sgleam, a test with the `size` above, one with `1 + size(...)`, one of a recursion that takes
+  one of two calls by its data, and one of two functions that call each other, seen failing first.
 
 ## Measurements
 
@@ -191,10 +192,11 @@ Open, for the user:
    interpreter, a value of `wasm_frame_func_offset` and `wasm_frame_module_offset` for no offset,
    and another way to test where an access out of bounds traps, which `trap-call-stack` reads from
    there. It would go to `PENDING.md`.
-4. **What sgleam shows when the lines of a recursion do not repeat in order.** Today two calls of
-   one function on two lines have the same text, so they are a cycle of one. With the lines, a
-   recursion that takes one or the other by its data showed 100 calls in the prototype, and with
-   another number only one of the two lines, as the last two calls were equal. Recommended: look for
-   the cycle in the functions, and show each function of it once, with all its lines. The other
-   option is to look for it in the lines, as the page does today, and show the function with no line
-   when there is none.
+
+Taken by the user:
+
+- **sgleam looks for the cycle of a recursion in the functions, and shows each function of it once,
+  with all the lines of its calls**, such as `at search (tree.gleam:10, 12)`. With the lines alone,
+  a recursion that takes one call or the other by its data showed 100 calls in the prototype, and
+  with another number only one of the two lines, as the last two calls were equal. The page does
+  the same, as it has the same code.
