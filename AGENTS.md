@@ -293,6 +293,7 @@ After an update of `flake.lock`, build in new directories.
     tests/check.py --slow       # all the tests, in some minutes
     tests/check.py --coverage   # the quick ones: fails under 80% of c/ or src/
     tests/check.py --sanitize   # the C with ASan, with its leak check, and UBSan
+    tests/analyze.py            # the analyzer of GCC over the C, in check.py --slow
     tests/spec/run.py --help    # one suite, or one case
     tests/programs/accept.py    # see the README there
 

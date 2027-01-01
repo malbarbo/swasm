@@ -3,9 +3,10 @@
 
 With no option, those that end in less than a minute, for each change: the crate
 with glibc, the unit tests but for SLOW_UNIT_TESTS, and QUICK_SPEC_RUNS. --slow runs
-all the tests. --coverage builds the quick ones with coverage, and fails when they
-run less than the minimum of the lines of c/, or of src/. --sanitize builds those of
-the C, but for the slow spec cases, with ASan and UBSan.
+all the tests, and the analyzer of analyze.py. --coverage builds the quick ones with
+coverage, and fails when they run less than the minimum of the lines of c/, or of
+src/. --sanitize builds those of the C, but for the slow spec cases, with ASan and
+UBSan.
 Builds and logs stay in build/check*, so that a second run builds less.
 """
 
@@ -156,6 +157,12 @@ def reference(out: Path, jobs: int) -> Step:
     )
 
 
+def analyzer(out: Path, jobs: int) -> Step:
+    """The analyzer of GCC over the C, which is no test."""
+    command = [sys.executable, str(ROOT / "tests/analyze.py"), "-j", str(jobs)]
+    return Step("analyze", [[*command, "--out", str(out / "analyze")]], counts=False)
+
+
 def says_coverage(percent: float, what: str) -> bool:
     passed = percent >= MINIMUM_COVERAGE
     label = "ok" if passed else "FAILED"
@@ -298,7 +305,7 @@ def main() -> int:
         steps.append(crate(jobs, quick))
     # ASan has no musl
     if args.slow and not args.sanitize:
-        steps += [reference(out, jobs), unit_musl(out, jobs)]
+        steps += [reference(out, jobs), unit_musl(out, jobs), analyzer(out, jobs)]
     # The harness uses one processor, and the quick spec runs are few, so both share
     # the time of the others
     with concurrent.futures.ThreadPoolExecutor(at_once + (2 if quick else 1)) as pool:
