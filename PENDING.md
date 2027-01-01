@@ -89,8 +89,6 @@ closes an item deletes its line; the commit that opens an item adds it.
 - **The unit suites repeat the load, the call of `run` and the end**, and the
   builders of modules: `tests/unit/common` would serve them.
 
-- **The crate knows a failure by its text** (`TrapKind::of`, `Failure::of`): the C
-  has a number for each exception, and throws it away.
 - **The crate writes the imports and the exports of a module again**, as the C
   links by names that are of the whole process and gives a meaning to some names
   of exports. The caller of the load could give the value of each import instead,

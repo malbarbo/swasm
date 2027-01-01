@@ -8,11 +8,11 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
-use crate::error::{Error, StartError, Trap};
-use crate::ffi::{self, ExportType, ImportType, Instance, Module, Name};
+use crate::error::{Error, Exception, Failure, StartError, Trap};
+use crate::ffi::{self, ExceptionId, ExportType, ImportType, Instance, Module, Name};
 use crate::frames::NameSections;
 use crate::host::{Exit, HostFunction};
-use crate::instance::{Env, Failure, InstanceArgs, exception};
+use crate::instance::{Env, InstanceArgs, exception};
 use crate::options::{Options, WasiTexts};
 use crate::process::{self, LoadedModule, Registered};
 use crate::relink::{
@@ -126,7 +126,8 @@ impl<T: 'static> Session<T> {
             stdio: None,
         };
         let empty = b"\0asm\x01\0\0\0".to_vec();
-        let loaded = LoadedModule::load(empty, &session.name(0)).map_err(StartError)?;
+        let loaded = LoadedModule::load(empty, &session.name(0))
+            .map_err(|failure| StartError(failure.into_text()))?;
         let args = InstanceArgs::new(options.start_stack);
         let args = args.map_err(|error| StartError(error.to_string()))?;
         let instance = match options.wasi {
@@ -139,7 +140,7 @@ impl<T: 'static> Session<T> {
         };
         session.modules.push(SessionModule {
             loaded,
-            instance: Some(instance.map_err(StartError)?),
+            instance: Some(instance.map_err(|failure| StartError(failure.into_text()))?),
         });
         Ok(session)
     }
@@ -214,8 +215,9 @@ impl<T: 'static> Session<T> {
         let index = self.modules.len();
         let loaded =
             LoadedModule::load(relinked.wasm, &self.name(index)).map_err(
-                |error| match Failure::of(&error) {
-                    Failure::Ran(message) | Failure::NotLinked(message) => Error::Invalid(message),
+                |failure| match failure {
+                    Failure::Ran(exception) => Error::Invalid(exception.text),
+                    Failure::Invalid(message) => Error::Invalid(message),
                     Failure::NoMemory(message) => Error::Full(message),
                 },
             )?;
@@ -235,10 +237,10 @@ impl<T: 'static> Session<T> {
         });
         let module = &self.modules[index].loaded;
         let (result, state) = self.run_state().during(|| args.instantiate(module));
-        let instance = result.map_err(|error| match Failure::of(&error) {
+        let instance = result.map_err(|failure| match failure {
             Failure::Ran(exception) => state.ended(exception),
             Failure::NoMemory(message) => Error::Full(message),
-            Failure::NotLinked(message) => Error::Invalid(message),
+            Failure::Invalid(message) => Error::Invalid(message),
         })?;
         self.modules[index].instance = Some(instance);
         Ok(InstanceId {
@@ -310,7 +312,10 @@ impl<T: 'static> Session<T> {
         if returned {
             return Ok(());
         }
-        Err(state.ended(exception.unwrap_or_else(|| "unknown exception".to_string())))
+        Err(state.ended(exception.unwrap_or_else(|| Exception {
+            id: ExceptionId::NONE,
+            text: "unknown exception".to_string(),
+        })))
     }
 
     /// The name of the module `index` of this session, which no other of the

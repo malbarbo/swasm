@@ -2,6 +2,8 @@
 
 use std::fmt;
 
+use crate::ffi::{self, CError, CException, ExceptionId};
+
 /// Why a [`Session`](crate::Session) or a [`Program`](crate::Program) did not
 /// start.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -109,28 +111,97 @@ pub enum TrapKind {
     Other,
 }
 
-/// The exception of a `throw` that nothing caught yet.
-pub(crate) const UNCAUGHT: &str = "uncaught wasm exception";
-
 impl TrapKind {
-    /// What stopped the code, of which the C says only a text.
-    pub(crate) fn of(exception: &str) -> TrapKind {
+    /// What the number of an exception of the C says.
+    pub(crate) fn of(exception: ExceptionId) -> TrapKind {
         match exception {
-            "wasm operand stack overflow" | "native stack overflow" => TrapKind::StackOverflow,
-            "out of bounds memory access" => TrapKind::MemoryOutOfBounds,
-            "integer divide by zero" => TrapKind::IntegerDivisionByZero,
-            "integer overflow" => TrapKind::IntegerOverflow,
-            "indirect call type mismatch" => TrapKind::BadSignature,
-            "uninitialized element" => TrapKind::IndirectCallToNull,
-            "undefined element" | "out of bounds table access" => TrapKind::TableOutOfBounds,
-            "unreachable" => TrapKind::Unreachable,
-            UNCAUGHT => TrapKind::UncaughtException,
-            "out of memory" | "allocate memory failed" => TrapKind::FullHeap,
-            // Such as "create struct object failed".
-            _ if exception.starts_with("create ") && exception.ends_with(" failed") => {
-                TrapKind::FullHeap
+            ExceptionId::OPERAND_STACK_OVERFLOW | ExceptionId::NATIVE_STACK_OVERFLOW => {
+                TrapKind::StackOverflow
             }
+            ExceptionId::MEMORY_OUT_OF_BOUNDS => TrapKind::MemoryOutOfBounds,
+            ExceptionId::INTEGER_DIVIDE_BY_ZERO => TrapKind::IntegerDivisionByZero,
+            ExceptionId::INTEGER_OVERFLOW => TrapKind::IntegerOverflow,
+            ExceptionId::CALL_TYPE_MISMATCH => TrapKind::BadSignature,
+            ExceptionId::UNINITIALIZED_ELEMENT => TrapKind::IndirectCallToNull,
+            ExceptionId::UNDEFINED_ELEMENT | ExceptionId::TABLE_OUT_OF_BOUNDS => {
+                TrapKind::TableOutOfBounds
+            }
+            ExceptionId::UNREACHABLE => TrapKind::Unreachable,
+            ExceptionId::UNCAUGHT => TrapKind::UncaughtException,
+            ExceptionId::ALLOCATE_MEMORY
+            | ExceptionId::OUT_OF_MEMORY
+            | ExceptionId::CREATE_RTT_TYPE
+            | ExceptionId::CREATE_RTT_OBJECT
+            | ExceptionId::CREATE_STRUCT
+            | ExceptionId::CREATE_ARRAY
+            | ExceptionId::CREATE_FUNC
+            | ExceptionId::CREATE_EXTERNREF
+            | ExceptionId::CREATE_EXTERN
+            | ExceptionId::CREATE_ANYREF
+            | ExceptionId::CREATE_EXCEPTION
+            | ExceptionId::CREATE_STRING
+            | ExceptionId::CREATE_STRINGREF
+            | ExceptionId::CREATE_STRINGVIEW_WTF8
+            | ExceptionId::CREATE_STRINGVIEW_WTF16
+            | ExceptionId::CREATE_STRINGVIEW_ITER
+            | ExceptionId::CREATE_EXEC_ENV => TrapKind::FullHeap,
             _ => TrapKind::Other,
+        }
+    }
+}
+
+/// An exception of the C, which ended code.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Exception {
+    pub id: ExceptionId,
+    /// Only for who reads it.
+    pub text: String,
+}
+
+impl Exception {
+    fn new(id: ExceptionId, text: &str) -> Exception {
+        // The C writes it before the text of an exception of an instance.
+        let text = text.strip_prefix("Exception: ").unwrap_or(text);
+        Exception {
+            id,
+            text: text.to_string(),
+        }
+    }
+
+    pub fn of(exception: &CException) -> Exception {
+        Exception::new(exception.id, &ffi::text_of(&exception.text))
+    }
+
+    pub fn kind(&self) -> TrapKind {
+        TrapKind::of(self.id)
+    }
+}
+
+/// Why a module was not loaded or instantiated.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Failure {
+    /// Its code stopped, or what comes before it: a segment, or the initializer
+    /// of a global.
+    Ran(Exception),
+    NoMemory(String),
+    /// It is not valid, or does not link.
+    Invalid(String),
+}
+
+impl Failure {
+    pub fn of(error: &CError) -> Failure {
+        match error.kind {
+            ffi::ERROR_TRAP => Failure::Ran(Exception::new(error.exception, &error.reason())),
+            ffi::ERROR_NO_MEMORY => Failure::NoMemory(error.reason()),
+            _ => Failure::Invalid(error.text()),
+        }
+    }
+
+    /// What a person reads.
+    pub fn into_text(self) -> String {
+        match self {
+            Failure::Ran(exception) => exception.text,
+            Failure::NoMemory(text) | Failure::Invalid(text) => text,
         }
     }
 }
@@ -150,18 +221,48 @@ pub struct Frame {
 mod tests {
     use super::*;
 
+    /// An error of the C whose text is `text` from `reason` on, after what failed.
+    fn error(kind: u32, exception: ExceptionId, failed: &str, reason: &str) -> CError {
+        let mut error = CError::new();
+        error.kind = kind;
+        error.exception = exception;
+        error.reason = failed.len() as u32;
+        let text = format!("{failed}{reason}");
+        error.text[..text.len()].copy_from_slice(text.as_bytes());
+        error
+    }
+
     #[test]
-    fn what_the_c_says_of_a_full_heap_is_known() {
-        for exception in [
-            "allocate memory failed",
-            "create array object failed",
-            "create exception object failed",
-            "create externref object failed",
-            "create rtt type failed",
-            "create struct object failed",
-            "out of memory",
-        ] {
-            assert_eq!(TrapKind::of(exception), TrapKind::FullHeap, "{exception}");
+    fn a_failure_is_told_by_its_number_and_not_by_its_text() {
+        // The path of a directory can have any text.
+        let text = "a failed: Exception: unreachable";
+        let failed = "WASM module instantiate failed: ";
+        let of = |kind, exception| Failure::of(&error(kind, exception, failed, text));
+        assert_eq!(
+            of(0, ExceptionId::NONE),
+            Failure::Invalid(format!("{failed}{text}"))
+        );
+        assert_eq!(
+            of(ffi::ERROR_NO_MEMORY, ExceptionId::NONE),
+            Failure::NoMemory(text.to_string())
+        );
+        let of_trap = error(
+            ffi::ERROR_TRAP,
+            ExceptionId::INTEGER_OVERFLOW,
+            failed,
+            "Exception: unreachable",
+        );
+        let Failure::Ran(exception) = Failure::of(&of_trap) else {
+            panic!("not a trap");
+        };
+        assert_eq!(exception.kind(), TrapKind::IntegerOverflow);
+        assert_eq!(exception.text, "unreachable");
+    }
+
+    #[test]
+    fn a_number_that_is_not_known_is_another_trap() {
+        for id in [ExceptionId::NONE, ExceptionId(u32::MAX)] {
+            assert_eq!(TrapKind::of(id), TrapKind::Other);
         }
     }
 

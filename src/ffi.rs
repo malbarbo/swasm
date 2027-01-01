@@ -118,11 +118,81 @@ pub(crate) struct ValueType {
     pub heap_type: i32,
 }
 
+/// `WASMExceptionId` of `wasm_exception.h`: what stopped code.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ExceptionId(pub u32);
+
+/// Declares the numbers that the crate knows, each with its place in the list of
+/// the C.
+macro_rules! exceptions {
+    ($($name:ident = $number:literal)*) => {
+        impl ExceptionId {
+            $(pub const $name: ExceptionId = ExceptionId($number);)*
+            #[cfg(test)]
+            pub const KNOWN: &[(ExceptionId, &str)] =
+                &[$((ExceptionId::$name, concat!("WASM_EXCE_", stringify!($name)))),*];
+        }
+    };
+}
+exceptions! {
+    NONE = 0
+    UNREACHABLE = 1
+    MEMORY_OUT_OF_BOUNDS = 2
+    TABLE_OUT_OF_BOUNDS = 3
+    INTEGER_DIVIDE_BY_ZERO = 6
+    INTEGER_OVERFLOW = 7
+    UNDEFINED_ELEMENT = 9
+    UNINITIALIZED_ELEMENT = 10
+    CALL_TYPE_MISMATCH = 11
+    UNCAUGHT = 28
+    OPERAND_STACK_OVERFLOW = 31
+    NATIVE_STACK_OVERFLOW = 32
+    ALLOCATE_MEMORY = 35
+    OUT_OF_MEMORY = 36
+    CREATE_RTT_TYPE = 37
+    CREATE_RTT_OBJECT = 38
+    CREATE_STRUCT = 39
+    CREATE_ARRAY = 40
+    CREATE_FUNC = 41
+    CREATE_EXTERNREF = 42
+    CREATE_EXTERN = 43
+    CREATE_ANYREF = 44
+    CREATE_EXCEPTION = 45
+    CREATE_STRING = 46
+    CREATE_STRINGREF = 47
+    CREATE_STRINGVIEW_WTF8 = 48
+    CREATE_STRINGVIEW_WTF16 = 49
+    CREATE_STRINGVIEW_ITER = 50
+    CREATE_EXEC_ENV = 51
+}
+
+/// `WASMException` of `wasm_runtime.h`.
+#[repr(C)]
+pub(crate) struct CException {
+    pub id: ExceptionId,
+    pub text: [u8; 128],
+}
+
+impl CException {
+    pub fn new() -> CException {
+        CException {
+            id: ExceptionId::NONE,
+            text: [0; 128],
+        }
+    }
+}
+
+/// `WASMErrorKind`, but for `WASM_ERROR_INVALID`, which is any other.
+pub(crate) const ERROR_NO_MEMORY: u32 = 1;
+pub(crate) const ERROR_TRAP: u32 = 2;
+
 /// `WASMError` of `wasm_exception.h`.
 #[repr(C)]
 pub(crate) struct CError {
     pub kind: u32,
-    pub exception: u32,
+    /// Of an [`ERROR_TRAP`].
+    pub exception: ExceptionId,
     /// Where the reason begins in the text.
     pub reason: u32,
     pub text: [u8; 256],
@@ -132,7 +202,7 @@ impl CError {
     pub fn new() -> CError {
         CError {
             kind: 0,
-            exception: 0,
+            exception: ExceptionId::NONE,
             reason: 0,
             text: [0; 256],
         }
@@ -140,6 +210,11 @@ impl CError {
 
     pub fn text(&self) -> String {
         text_of(&self.text)
+    }
+
+    /// The text without what failed.
+    pub fn reason(&self) -> String {
+        text_of(&self.text[self.reason as usize..])
     }
 }
 
@@ -273,8 +348,11 @@ unsafe extern "C" {
     /// pointer into the instance.
     pub(crate) fn wasm_runtime_copy_exception(
         instance: *mut Instance,
-        exception: *mut c_char,
+        exception: *mut CException,
     ) -> bool;
+    /// The name of a number, or null if the C does not have it.
+    #[cfg(test)]
+    pub(crate) fn wasm_exception_name(id: ExceptionId) -> *const c_char;
     pub(crate) fn wasm_copy_callstack(
         env: *mut ExecEnv,
         frames: *mut CallFrame,
@@ -282,4 +360,45 @@ unsafe extern "C" {
         skip: u32,
         error: *mut CError,
     ) -> u32;
+}
+
+#[cfg(test)]
+mod tests {
+    use std::ffi::CStr;
+
+    use super::{ExceptionId, wasm_exception_name};
+    use crate::error::TrapKind;
+
+    fn name(id: ExceptionId) -> Option<String> {
+        // SAFETY: the C gives a constant text, or null.
+        let name = unsafe {
+            let name = wasm_exception_name(id);
+            (!name.is_null()).then(|| CStr::from_ptr(name))
+        };
+        name.map(|name| name.to_str().expect("an identifier").to_string())
+    }
+
+    #[test]
+    fn each_number_is_the_one_of_the_c() {
+        for (id, expected) in ExceptionId::KNOWN {
+            if *id != ExceptionId::NONE {
+                assert_eq!(name(*id).as_deref(), Some(*expected));
+            }
+        }
+    }
+
+    #[test]
+    fn what_the_c_does_not_create_is_a_full_heap() {
+        let all: Vec<_> = (1..)
+            .map(ExceptionId)
+            .map_while(|id| name(id).map(|name| (id, name)))
+            .collect();
+        let created = all
+            .iter()
+            .filter(|(_, name)| name.starts_with("WASM_EXCE_CREATE_"));
+        assert!(created.clone().count() > 0);
+        for (id, name) in created {
+            assert_eq!(TrapKind::of(*id), TrapKind::FullHeap, "{name}");
+        }
+    }
 }

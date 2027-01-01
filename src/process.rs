@@ -10,7 +10,7 @@ use std::ptr::null;
 use std::rc::Rc;
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 
-use crate::error::StartError;
+use crate::error::{Failure, StartError};
 use crate::ffi::{self, CError, Module, Name, NativeSymbol};
 use crate::host::{Bound, HostFunction};
 use crate::relink::Provided;
@@ -178,17 +178,18 @@ pub(crate) struct LoadedModule {
 }
 
 impl LoadedModule {
-    /// Loads a module and registers it as `name`. An `Err` is the text of the C.
-    pub fn load(mut bytes: Vec<u8>, name: &str) -> Result<LoadedModule, String> {
+    /// Loads a module and registers it as `name`.
+    pub fn load(mut bytes: Vec<u8>, name: &str) -> Result<LoadedModule, Failure> {
         let mut error = CError::new();
-        let size = u32::try_from(bytes.len()).map_err(|_| "the module is too large")?;
+        let size = u32::try_from(bytes.len())
+            .map_err(|_| Failure::Invalid("the module is too large".to_string()))?;
         let functions = functions();
         // SAFETY: `bytes` has the size given, and lives in the module until it is
         // unloaded.
         let module = unsafe { ffi::wasm_runtime_load(bytes.as_mut_ptr(), size, &mut error) };
         drop(functions);
         if module.is_null() {
-            return Err(error.text());
+            return Err(Failure::of(&error));
         }
         // SAFETY: the module is loaded, and the C copies the name.
         if !unsafe {
@@ -196,7 +197,7 @@ impl LoadedModule {
         } {
             // The C unloads only what is registered, and here it had no memory
             // for that.
-            return Err(error.text());
+            return Err(Failure::of(&error));
         }
         Ok(LoadedModule {
             module,

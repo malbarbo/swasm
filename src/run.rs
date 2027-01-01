@@ -8,7 +8,7 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use crate::error::{Error, Trap, TrapKind, UNCAUGHT};
+use crate::error::{Error, Exception, Trap, TrapKind};
 use crate::ffi::{self, CError, CallFrame, ExecEnv, Name};
 use crate::frames::{Call, NameSections, frames};
 use crate::host::{Bound, Exit};
@@ -70,16 +70,16 @@ impl State {
     }
 
     /// How the code that `exception` stopped ended.
-    pub fn ended(&self, exception: String) -> Error {
+    pub fn ended(&self, exception: Exception) -> Error {
         if let Some(code) = self.exit {
             return Error::Exit(code);
         }
-        let kind = match TrapKind::of(&exception) {
+        let kind = match exception.kind() {
             // The code stops itself with `unreachable` when it is told of a stop.
             TrapKind::Unreachable if self.interrupted => TrapKind::Interrupt,
             kind => kind,
         };
-        Error::Trap(self.trap(kind, exception))
+        Error::Trap(self.trap(kind, exception.text))
     }
 
     fn trap(&self, kind: TrapKind, message: String) -> Trap {
@@ -243,12 +243,13 @@ unsafe fn overflow_of(env: *mut ExecEnv, f: *mut c_void, x: *mut c_void) -> Opti
         if ffi::wasm_runtime_call_func_ref(env, f, cells.len() as u32, cells.as_mut_ptr()) {
             return None;
         }
-        let exception = exception(instance).unwrap_or_default();
-        if TrapKind::of(&exception) != TrapKind::StackOverflow {
+        let exception = exception(instance);
+        let kind = exception.as_ref().map(Exception::kind);
+        let Some(exception) = exception.filter(|_| kind == Some(TrapKind::StackOverflow)) else {
             // The code can still catch an exception that it threw.
-            with_state(|state| state.settled = exception != UNCAUGHT);
+            with_state(|state| state.settled = kind != Some(TrapKind::UncaughtException));
             return None;
-        }
+        };
         ffi::wasm_runtime_clear_exception(instance);
         if ffi::wasm_exec_env_is_stopped(env) {
             // The code ends when this function returns.
@@ -259,7 +260,7 @@ unsafe fn overflow_of(env: *mut ExecEnv, f: *mut c_void, x: *mut c_void) -> Opti
             record_failed_call(env);
         }
         Some(with_state(|state| {
-            state.trap(TrapKind::StackOverflow, exception)
+            state.trap(TrapKind::StackOverflow, exception.text)
         }))
     }
 }
@@ -301,10 +302,15 @@ pub(crate) extern "C" fn record_failed_call(env: *mut ExecEnv) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ffi::ExceptionId;
 
     #[test]
     fn an_unreachable_is_an_interrupt_only_after_the_code_was_told_of_a_stop() {
-        let kind = |state: &State| match state.ended("unreachable".to_string()) {
+        let exception = || Exception {
+            id: ExceptionId::UNREACHABLE,
+            text: "unreachable".to_string(),
+        };
+        let kind = |state: &State| match state.ended(exception()) {
             Error::Trap(trap) => trap.kind,
             other => panic!("not a trap: {other:?}"),
         };

@@ -6,8 +6,8 @@ use std::ffi::{CString, c_char};
 use std::fs::File;
 use std::ptr::null_mut;
 
-use crate::error::{Error, TrapKind};
-use crate::ffi::{self, CError, ExecEnv, Instance, InstantiationArgs, WasiDir};
+use crate::error::{Error, Exception, Failure};
+use crate::ffi::{self, CError, CException, ExecEnv, Instance, InstantiationArgs, WasiDir};
 use crate::options::WasiTexts;
 use crate::process::LoadedModule;
 use crate::stdio;
@@ -45,13 +45,12 @@ impl InstanceArgs {
     }
 
     /// Makes an instance of `module`, which owns the WASI of `texts` and `stdio`.
-    /// An `Err` is the text of the C.
     pub fn instantiate_with_wasi(
         &self,
         module: &LoadedModule,
         texts: &WasiTexts,
         stdio: &[File; 3],
-    ) -> Result<*mut Instance, String> {
+    ) -> Result<*mut Instance, Failure> {
         let pointers = |texts: &[CString]| -> Vec<*const c_char> {
             texts.iter().map(|t| t.as_ptr()).collect()
         };
@@ -82,14 +81,14 @@ impl InstanceArgs {
         self.instantiate(module)
     }
 
-    /// Makes an instance of `module`. An `Err` is the text of the C.
-    pub fn instantiate(&self, module: &LoadedModule) -> Result<*mut Instance, String> {
+    /// Makes an instance of `module`.
+    pub fn instantiate(&self, module: &LoadedModule) -> Result<*mut Instance, Failure> {
         let mut error = CError::new();
         // SAFETY: the module is loaded, and the arguments are alive.
         let instance =
             unsafe { ffi::wasm_runtime_instantiate_ex2(module.as_ptr(), self.0, &mut error) };
         if instance.is_null() {
-            Err(error.text())
+            Err(Failure::of(&error))
         } else {
             Ok(instance)
         }
@@ -134,71 +133,14 @@ impl Drop for Env {
     }
 }
 
-/// What the C writes before the text of an exception.
-const EXCEPTION: &str = "Exception: ";
-
-/// The text of the exception of `instance`, if it has one.
+/// The exception of `instance`, if it has one.
 ///
 /// # Safety
 ///
 /// `instance` is alive.
-pub(crate) unsafe fn exception(instance: *mut Instance) -> Option<String> {
-    let mut text = [0; 128];
-    // SAFETY: the instance is alive, and the text of an exception fits.
-    unsafe { ffi::wasm_runtime_copy_exception(instance, text.as_mut_ptr().cast()) }.then(|| {
-        let text = ffi::text_of(&text);
-        text.strip_prefix(EXCEPTION).unwrap_or(&text).to_string()
-    })
-}
-
-/// Why a module was not loaded or instantiated, of which the C says only a text.
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) enum Failure {
-    /// Its code stopped, or what comes before it: a segment, or the initializer
-    /// of a global.
-    Ran(String),
-    NoMemory(String),
-    NotLinked(String),
-}
-
-impl Failure {
-    pub fn of(error: &str) -> Failure {
-        if let Some((_, exception)) = error.split_once(EXCEPTION) {
-            return Failure::Ran(exception.to_string());
-        }
-        let text = error
-            .split_once(" failed: ")
-            .map_or(error, |(_, text)| text);
-        match text {
-            "allocate memory failed"
-            | "allocate linear memory failed"
-            | "failed to allocate bitmaps"
-            | "too many linked functions" => Failure::NoMemory(text.to_string()),
-            _ if TrapKind::of(text) != TrapKind::Other => Failure::Ran(text.to_string()),
-            _ => Failure::NotLinked(error.to_string()),
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_failure_is_told_by_the_text_of_the_c() {
-        let of = |text: &str| Failure::of(&format!("WASM module instantiate failed: {text}"));
-        let ran = |text: &str| Failure::Ran(text.to_string());
-        assert_eq!(of("Exception: unreachable"), ran("unreachable"));
-        for text in ["out of bounds table access", "create struct object failed"] {
-            assert_eq!(of(text), ran(text));
-        }
-        for text in [
-            "allocate memory failed",
-            "allocate linear memory failed",
-            "failed to allocate bitmaps",
-            "too many linked functions",
-        ] {
-            assert_eq!(of(text), Failure::NoMemory(text.to_string()));
-        }
-    }
+pub(crate) unsafe fn exception(instance: *mut Instance) -> Option<Exception> {
+    let mut exception = CException::new();
+    // SAFETY: the instance is alive.
+    unsafe { ffi::wasm_runtime_copy_exception(instance, &mut exception) }
+        .then(|| Exception::of(&exception))
 }

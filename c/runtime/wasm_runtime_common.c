@@ -2863,19 +2863,13 @@ wasm_runtime_get_exception(WASMModuleInstanceCommon *module_inst_comm)
 
 bool
 wasm_runtime_copy_exception(WASMModuleInstanceCommon *module_inst_comm,
-                            char *exception_buf)
+                            WASMException *exception)
 {
-    WASMModuleInstance *module_inst = (WASMModuleInstance *)module_inst_comm;
-
     bh_assert(module_inst_comm->module_type == Wasm_Module_Bytecode
               || module_inst_comm->module_type == Wasm_Module_AoT);
-    WASMException exception;
-    bool has_exception = wasm_copy_exception(module_inst, &exception);
 
-    if (has_exception && exception_buf)
-        bh_memcpy_s(exception_buf, sizeof(exception.text), exception.text,
-                    sizeof(exception.text));
-    return has_exception;
+    return wasm_copy_exception((WASMModuleInstance *)module_inst_comm,
+                               exception);
 }
 
 void
