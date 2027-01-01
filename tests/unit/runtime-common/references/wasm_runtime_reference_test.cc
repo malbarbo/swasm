@@ -134,16 +134,15 @@ class wasm_runtime_reference_suite : public testing::Test
 
         buf = (uint8_t *)bh_read_file_to_buffer(path.c_str(), &size);
         ASSERT_NE(nullptr, buf);
-        module = wasm_runtime_load(buf, size, error, sizeof(error));
-        ASSERT_NE(nullptr, module) << error;
+        module = wasm_runtime_load(buf, size, &error);
+        ASSERT_NE(nullptr, module) << error.text;
     }
 
     void instantiate(const char *file = "references.wasm")
     {
         ASSERT_NO_FATAL_FAILURE(load(file));
-        inst = wasm_runtime_instantiate(module, 16 * 1024, 0, error,
-                                        sizeof(error));
-        ASSERT_NE(nullptr, inst) << error;
+        inst = wasm_runtime_instantiate(module, 16 * 1024, 0, &error);
+        ASSERT_NE(nullptr, inst) << error.text;
         exec_env = wasm_runtime_create_exec_env(inst, 16 * 1024);
         ASSERT_NE(nullptr, exec_env);
     }
@@ -221,7 +220,7 @@ class wasm_runtime_reference_suite : public testing::Test
     wasm_module_t module = nullptr;
     wasm_module_inst_t inst = nullptr;
     wasm_exec_env_t exec_env = nullptr;
-    char error[128] = { 0 };
+    WASMError error = {};
     int object = 0, other = 0;
 };
 

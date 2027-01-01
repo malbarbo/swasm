@@ -65,11 +65,10 @@ class MultiModuleTest : public testing::Test
 
         ASSERT_TRUE(
             read_module(Wasm_Module_Bytecode, wasm_name_of(name), &buf, &size));
-        module = wasm_runtime_load(buf, size, error_buf, sizeof(error_buf));
-        ASSERT_NE(module, nullptr) << error_buf;
-        inst = wasm_runtime_instantiate(module, 8192, 0, error_buf,
-                                        sizeof(error_buf));
-        ASSERT_NE(inst, nullptr) << error_buf;
+        module = wasm_runtime_load(buf, size, &error);
+        ASSERT_NE(module, nullptr) << error.text;
+        inst = wasm_runtime_instantiate(module, 8192, 0, &error);
+        ASSERT_NE(inst, nullptr) << error.text;
         exec_env = wasm_runtime_create_exec_env(inst, 8192);
         ASSERT_NE(exec_env, nullptr);
     }
@@ -119,7 +118,7 @@ class MultiModuleTest : public testing::Test
     wasm_module_t module = nullptr;
     wasm_module_inst_t inst = nullptr;
     wasm_exec_env_t exec_env = nullptr;
-    char error_buf[128] = { 0 };
+    WASMError error = {};
 };
 
 /* A native function a module imports and exports is the native function to
@@ -164,16 +163,15 @@ TEST_F(MultiModuleTest, native_function_registered_late)
 
     ASSERT_TRUE(read_module(Wasm_Module_Bytecode, wasm_name_of("late"),
                             &late_buf, &size));
-    late = wasm_runtime_load(late_buf, size, error_buf, sizeof(error_buf));
-    ASSERT_NE(late, nullptr) << error_buf;
+    late = wasm_runtime_load(late_buf, size, &error);
+    ASSERT_NE(late, nullptr) << error.text;
 
     ASSERT_TRUE(wasm_runtime_register_natives(wasm_name_of("host_late"),
                                               late_symbols, 1));
     EXPECT_TRUE(wasm_runtime_resolve_symbols(late));
 
-    late_inst =
-        wasm_runtime_instantiate(late, 8192, 0, error_buf, sizeof(error_buf));
-    ASSERT_NE(late_inst, nullptr) << error_buf;
+    late_inst = wasm_runtime_instantiate(late, 8192, 0, &error);
+    ASSERT_NE(late_inst, nullptr) << error.text;
     late_exec_env = wasm_runtime_create_exec_env(late_inst, 8192);
     ASSERT_NE(late_exec_env, nullptr);
     EXPECT_TRUE(wasm_runtime_call_wasm(
@@ -200,8 +198,8 @@ TEST_F(MultiModuleTest, reexport_cycle)
 
     ASSERT_TRUE(read_module(Wasm_Module_Bytecode, wasm_name_of("cycle_a"),
                             &cycle_buf, &size));
-    cycle = wasm_runtime_load(cycle_buf, size, error_buf, sizeof(error_buf));
-    ASSERT_NE(cycle, nullptr) << error_buf;
+    cycle = wasm_runtime_load(cycle_buf, size, &error);
+    ASSERT_NE(cycle, nullptr) << error.text;
     EXPECT_FALSE(wasm_runtime_resolve_symbols(cycle));
     wasm_runtime_unload(cycle);
     wasm_runtime_free(cycle_buf);
@@ -218,8 +216,8 @@ TEST_F(MultiModuleTest, unlinked_import_read_once)
     host_late_reads = 0;
     ASSERT_TRUE(read_module(Wasm_Module_Bytecode, wasm_name_of("late"),
                             &late_buf, &size));
-    late = wasm_runtime_load(late_buf, size, error_buf, sizeof(error_buf));
-    ASSERT_NE(late, nullptr) << error_buf;
+    late = wasm_runtime_load(late_buf, size, &error);
+    ASSERT_NE(late, nullptr) << error.text;
     EXPECT_FALSE(wasm_runtime_resolve_symbols(late));
     EXPECT_FALSE(wasm_runtime_resolve_symbols(late));
     EXPECT_EQ(host_late_reads, 1u);
@@ -237,9 +235,8 @@ TEST_F(MultiModuleTest, command_as_sub_module)
 
         ASSERT_TRUE(read_module(Wasm_Module_Bytecode, wasm_name_of(name),
                                 &command_buf, &size));
-        command =
-            wasm_runtime_load(command_buf, size, error_buf, sizeof(error_buf));
-        EXPECT_NE(command, nullptr) << error_buf;
+        command = wasm_runtime_load(command_buf, size, &error);
+        EXPECT_NE(command, nullptr) << error.text;
         if (command) {
             EXPECT_EQ(wasm_runtime_resolve_symbols(command),
                       !strcmp(name, "command"))
@@ -332,4 +329,23 @@ TEST(FailingAllocOfASubModule, load_and_registration)
         wasm_runtime_destroy();
         EXPECT_EQ(failing_alloc_live_blocks, blocks) << n;
     }
+}
+
+/* An import of bytes that are no module has no value, and the reason says so */
+TEST_F(FailingAllocTest, a_sub_module_that_is_no_module)
+{
+    LinkedModules modules({ { "m", { 'n', 'o', 'n', 'e', 0, 0, 0, 0 } } });
+    Bytes bytes = module_with({}, {}, {}, {});
+    WASMError error = {};
+    wasm_module_t module =
+        wasm_runtime_load(bytes.data(), (uint32_t)bytes.size(), &error);
+
+    ASSERT_NE(module, nullptr) << error.text;
+    EXPECT_EQ(
+        wasm_runtime_load_depended_module(module, wasm_name_of("m"), &error),
+        nullptr);
+    EXPECT_STREQ(
+        error.text,
+        "WASM module load failed: the sub module m is not a WASM module");
+    wasm_runtime_unload(module);
 }

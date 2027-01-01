@@ -56,17 +56,16 @@ class ThreadModuleFixture : public testing::Test
             return false;
         }
 
-        module = wasm_runtime_load(file_buf, file_size, error_buf,
-                                   sizeof(error_buf));
+        module = wasm_runtime_load(file_buf, file_size, &error);
         if (!module) {
-            printf("Load %s failed: %s\n", path.c_str(), error_buf);
+            printf("Load %s failed: %s\n", path.c_str(), error.text);
             return false;
         }
 
-        module_inst = wasm_runtime_instantiate(module, 64 * 1024, 16 * 1024,
-                                               error_buf, sizeof(error_buf));
+        module_inst =
+            wasm_runtime_instantiate(module, 64 * 1024, 16 * 1024, &error);
         if (!module_inst) {
-            printf("Instantiate %s failed: %s\n", path.c_str(), error_buf);
+            printf("Instantiate %s failed: %s\n", path.c_str(), error.text);
             return false;
         }
 
@@ -96,7 +95,7 @@ class ThreadModuleFixture : public testing::Test
 
     RuntimeInitArgs init_args;
     char heap_buf[512 * 1024];
-    char error_buf[256];
+    WASMError error = {};
     uint8 *file_buf = NULL;
     wasm_module_t module = NULL;
     wasm_module_inst_t module_inst = NULL;

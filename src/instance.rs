@@ -7,9 +7,9 @@ use std::fs::File;
 use std::ptr::null_mut;
 
 use crate::error::{Error, TrapKind};
-use crate::ffi::{self, ExecEnv, Instance, InstantiationArgs, WasiDir};
+use crate::ffi::{self, CError, ExecEnv, Instance, InstantiationArgs, WasiDir};
 use crate::options::WasiTexts;
-use crate::process::{ErrorText, LoadedModule};
+use crate::process::LoadedModule;
 use crate::stdio;
 
 /// The arguments of an instantiation.
@@ -84,17 +84,10 @@ impl InstanceArgs {
 
     /// Makes an instance of `module`. An `Err` is the text of the C.
     pub fn instantiate(&self, module: &LoadedModule) -> Result<*mut Instance, String> {
-        let mut error = ErrorText::new();
-        // SAFETY: the module is loaded, the arguments are alive, and `error` has
-        // the size given.
-        let instance = unsafe {
-            ffi::wasm_runtime_instantiate_ex2(
-                module.as_ptr(),
-                self.0,
-                error.as_mut_ptr(),
-                ErrorText::SIZE,
-            )
-        };
+        let mut error = CError::new();
+        // SAFETY: the module is loaded, and the arguments are alive.
+        let instance =
+            unsafe { ffi::wasm_runtime_instantiate_ex2(module.as_ptr(), self.0, &mut error) };
         if instance.is_null() {
             Err(error.text())
         } else {
@@ -150,10 +143,10 @@ const EXCEPTION: &str = "Exception: ";
 ///
 /// `instance` is alive.
 pub(crate) unsafe fn exception(instance: *mut Instance) -> Option<String> {
-    let mut error = ErrorText::new();
+    let mut text = [0; 128];
     // SAFETY: the instance is alive, and the text of an exception fits.
-    unsafe { ffi::wasm_runtime_copy_exception(instance, error.as_mut_ptr()) }.then(|| {
-        let text = error.text();
+    unsafe { ffi::wasm_runtime_copy_exception(instance, text.as_mut_ptr().cast()) }.then(|| {
+        let text = ffi::text_of(&text);
         text.strip_prefix(EXCEPTION).unwrap_or(&text).to_string()
     })
 }

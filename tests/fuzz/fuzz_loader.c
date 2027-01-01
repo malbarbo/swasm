@@ -23,30 +23,33 @@
 #error "the loader does not translate later without an atomic pointer"
 #endif
 
-/* What the loader says, or an empty text if it accepts the module */
-typedef char LoadError[128];
+/* What the loader says has an empty text if it accepts the module */
+static bool
+is_refused(const WASMError *error)
+{
+    return error->text[0] != '\0';
+}
 
 /* The load only validates the functions but for those that the start function
    calls. */
 static void
-translate(WASMModule *module, LoadError error)
+translate(WASMModule *module, WASMError *error)
 {
 #if WASM_ENABLE_LAZY_TRANSLATION != 0
     uint32 i;
 
     for (i = 0; i < module->function_count; i++) {
-        if (!wasm_loader_translate_function(module, i, error,
-                                            sizeof(LoadError)))
+        if (!wasm_loader_translate_function(module, i, error))
             return;
         /* A function with too many cells is translated twice, and the first
            time leaves its message */
-        error[0] = '\0';
+        error->text[0] = '\0';
     }
 #endif
 }
 
 static void
-load(const uint8 *bytes, size_t size, bool lazy, LoadError error)
+load(const uint8 *bytes, size_t size, bool lazy, WASMError *error)
 {
     /* With the options of the crate */
     LoadArgs args = { .name = "", .lazy_validation = lazy };
@@ -55,17 +58,16 @@ load(const uint8 *bytes, size_t size, bool lazy, LoadError error)
     uint8 *copy = malloc(size);
     wasm_module_t module;
 
-    error[0] = '\0';
+    error->text[0] = '\0';
     memcpy(copy, bytes, size);
-    if ((module = wasm_runtime_load_ex(copy, (uint32)size, &args, error,
-                                       sizeof(LoadError)))) {
+    if ((module = wasm_runtime_load_ex(copy, (uint32)size, &args, error))) {
         /* A warning of an import with no value */
-        error[0] = '\0';
+        error->text[0] = '\0';
         translate((WASMModule *)module, error);
         if (!wasm_runtime_unload_registered_module(module))
             finding("a module that does not unload");
     }
-    else if (error[0] == '\0')
+    else if (!is_refused(error))
         finding("a refusal with no message");
     free(copy);
 }
@@ -79,28 +81,28 @@ different(const char *what, const char *loader, const char *other)
 }
 
 static void
-compare_with_reference(const uint8 *bytes, size_t size, const char *error)
+compare_with_reference(const uint8 *bytes, size_t size, const WASMError *error)
 {
     struct Answer answer =
         reference_answer(bytes, size, WASM_ENABLE_FAST_INTERP == 0);
-    bool accepted = error[0] == '\0';
+    bool accepted = !is_refused(error);
 
     if (answer.verdict == PAST_LIMIT
         || accepted == (answer.verdict == ACCEPTED))
         return;
     if (accepted)
         different("an invalid module is accepted", "", answer.message);
-    if (is_allowed_refusal(error, answer.causes))
+    if (is_allowed_refusal(error->text, answer.causes))
         return;
-    different("a valid module is refused", error, "");
+    different("a valid module is refused", error->text, "");
 }
 
 int
 LLVMFuzzerTestOneInput(const uint8_t *input, size_t size)
 {
-    LoadError error;
+    WASMError error;
 #if WASM_ENABLE_LAZY_TRANSLATION != 0
-    LoadError lazy_error;
+    WASMError lazy_error;
 #endif
 
     /* With no module there is no block for the copy */
@@ -108,7 +110,7 @@ LLVMFuzzerTestOneInput(const uint8_t *input, size_t size)
         return -1;
     start_runtime(0);
     failing = input[0];
-    load(input + 1, size - 1, false, error);
+    load(input + 1, size - 1, false, &error);
     failing = 0;
     end_runtime();
     if (input[0] != 0)
@@ -116,13 +118,13 @@ LLVMFuzzerTestOneInput(const uint8_t *input, size_t size)
 
 #if WASM_ENABLE_LAZY_TRANSLATION != 0
     start_runtime(0);
-    load(input + 1, size - 1, true, lazy_error);
+    load(input + 1, size - 1, true, &lazy_error);
     end_runtime();
     /* Of a module with two errors, each load may say the other one */
-    if ((error[0] == '\0') != (lazy_error[0] == '\0'))
-        different("the lazy translation answers another thing", error,
-                  lazy_error);
+    if (is_refused(&error) != is_refused(&lazy_error))
+        different("the lazy translation answers another thing", error.text,
+                  lazy_error.text);
 #endif
-    compare_with_reference(input + 1, size - 1, error);
+    compare_with_reference(input + 1, size - 1, &error);
     return 0;
 }

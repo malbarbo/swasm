@@ -2539,8 +2539,8 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
                 PUSH_I32(wasm_get_func_ref(module, func_idx));
 #else
                 SYNC_ALL_TO_FRAME();
-                if (!(gc_obj = wasm_create_func_obj(module, func_idx, true,
-                                                    NULL, 0))) {
+                if (!(gc_obj =
+                          wasm_create_func_obj(module, func_idx, true, NULL))) {
                     goto got_exception;
                 }
                 PUSH_REF(gc_obj);

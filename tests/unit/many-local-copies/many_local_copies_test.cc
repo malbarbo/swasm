@@ -47,8 +47,8 @@ dead_copies(uint32_t times)
    or on the call; return whether the load and the call succeeded, with its i32
    result, or the low half of its i64, in result, and else the error */
 static bool
-call_run(Bytes bytes, bool translate_at_load, uint32_t *result, char *error,
-         uint32_t error_size)
+call_run(Bytes bytes, bool translate_at_load, uint32_t *result,
+         WASMError *error)
 {
     LoadArgs args = {};
     uint32_t argv[2] = { 0 };
@@ -56,11 +56,11 @@ call_run(Bytes bytes, bool translate_at_load, uint32_t *result, char *error,
 
     args.wasm_binary_freeable = translate_at_load;
     wasm_module_t module = wasm_runtime_load_ex(
-        bytes.data(), (uint32_t)bytes.size(), &args, error, error_size);
+        bytes.data(), (uint32_t)bytes.size(), &args, error);
     if (!module)
         return false;
     wasm_module_inst_t inst =
-        wasm_runtime_instantiate(module, 1024 * 1024, 0, error, error_size);
+        wasm_runtime_instantiate(module, 1024 * 1024, 0, error);
     if (inst) {
         wasm_exec_env_t exec_env =
             wasm_runtime_create_exec_env(inst, 1024 * 1024);
@@ -69,7 +69,8 @@ call_run(Bytes bytes, bool translate_at_load, uint32_t *result, char *error,
             exec_env, wasm_runtime_lookup_function(inst, wasm_name_of("run")),
             0, argv);
         if (!ok)
-            snprintf(error, error_size, "%s", wasm_runtime_get_exception(inst));
+            snprintf(error->text, sizeof(error->text), "%s",
+                     wasm_runtime_get_exception(inst));
         wasm_runtime_destroy_exec_env(exec_env);
         wasm_runtime_deinstantiate(inst);
     }
@@ -82,12 +83,11 @@ call_run(Bytes bytes, bool translate_at_load, uint32_t *result, char *error,
 static uint32_t
 run(Bytes bytes, bool translate_at_load)
 {
-    char error[128] = { 0 };
+    WASMError error = {};
     uint32_t result = 0;
 
-    EXPECT_TRUE(
-        call_run(bytes, translate_at_load, &result, error, sizeof(error)))
-        << error;
+    EXPECT_TRUE(call_run(bytes, translate_at_load, &result, &error))
+        << error.text;
     return result;
 }
 

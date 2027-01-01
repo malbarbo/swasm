@@ -35,7 +35,7 @@ TEST_P(AllocatorExportsTest, Load)
     Bytes m = { 0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00 };
     Bytes functions, exports, codes;
     uint8_t count = 0;
-    char error_buf[128] = { 0 };
+    WASMError error = {};
 
     for (const std::string &function : GetParam().exports) {
         bool frees = function == "free" || function == "__release"
@@ -55,9 +55,9 @@ TEST_P(AllocatorExportsTest, Load)
     append_section(m, 0x07, vec(count, exports));
     append_section(m, 0x0a, vec(count, codes));
 
-    wasm_module_t loaded = wasm_runtime_load(m.data(), (uint32_t)m.size(),
-                                             error_buf, sizeof(error_buf));
-    ASSERT_NE(loaded, nullptr) << error_buf;
+    wasm_module_t loaded =
+        wasm_runtime_load(m.data(), (uint32_t)m.size(), &error);
+    ASSERT_NE(loaded, nullptr) << error.text;
     WASMModule *module = (WASMModule *)loaded;
     EXPECT_EQ(exported(module->malloc_function), GetParam().malloc);
     EXPECT_EQ(exported(module->retain_function), GetParam().retain);

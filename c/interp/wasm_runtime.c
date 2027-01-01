@@ -11,6 +11,7 @@
 #include "util/bh_common.h"
 #include "util/bh_log.h"
 #include "util/mem_alloc.h"
+#include "runtime/wasm_error.h"
 #include "runtime/wasm_runtime_common.h"
 #include "runtime/wasm_memory.h"
 #if WASM_ENABLE_GC != 0
@@ -23,28 +24,37 @@
 #include "threads/thread_manager.h"
 #endif
 
+#define INSTANTIATE_FAILED "WASM module instantiate failed: "
+
 static void
-set_error_buf(char *error_buf, uint32 error_buf_size, const char *string)
+set_error(WASMError *error, const char *text)
 {
-    if (error_buf != NULL) {
-        snprintf(error_buf, error_buf_size,
-                 "WASM module instantiate failed: %s", string);
-    }
+    wasm_set_error(error, WASM_ERROR_INVALID, INSTANTIATE_FAILED, "%s", text);
 }
 
-__attribute__((format(printf, 3, 4))) static void
-set_error_buf_v(char *error_buf, uint32 error_buf_size, const char *format, ...)
+static void
+set_error_no_memory(WASMError *error, const char *text)
+{
+    wasm_set_error(error, WASM_ERROR_NO_MEMORY, INSTANTIATE_FAILED, "%s", text);
+}
+
+#if WASM_ENABLE_REF_TYPES != 0 || WASM_ENABLE_GC != 0
+static void
+set_error_trap(WASMError *error, WASMExceptionId id)
+{
+    wasm_set_error_trap(error, INSTANTIATE_FAILED, id, wasm_exception_text(id));
+}
+#endif
+
+__attribute__((format(printf, 2, 3))) static void
+set_error_v(WASMError *error, const char *format, ...)
 {
     va_list args;
-    char buf[128];
 
-    if (error_buf != NULL) {
-        va_start(args, format);
-        vsnprintf(buf, sizeof(buf), format, args);
-        va_end(args);
-        snprintf(error_buf, error_buf_size,
-                 "WASM module instantiate failed: %s", buf);
-    }
+    va_start(args, format);
+    wasm_set_error_args(error, WASM_ERROR_INVALID, INSTANTIATE_FAILED, format,
+                        args);
+    va_end(args);
 }
 
 WASMModule *
@@ -52,21 +62,19 @@ wasm_load(uint8 *buf, uint32 size,
 #if WASM_ENABLE_MULTI_MODULE != 0
           bool main_module,
 #endif
-          const LoadArgs *name, char *error_buf, uint32 error_buf_size)
+          const LoadArgs *name, WASMError *error)
 {
     return wasm_loader_load(buf, size,
 #if WASM_ENABLE_MULTI_MODULE != 0
                             main_module,
 #endif
-                            name, error_buf, error_buf_size);
+                            name, error);
 }
 
 WASMModule *
-wasm_load_from_sections(WASMSection *section_list, char *error_buf,
-                        uint32 error_buf_size)
+wasm_load_from_sections(WASMSection *section_list, WASMError *error)
 {
-    return wasm_loader_load_from_sections(section_list, error_buf,
-                                          error_buf_size);
+    return wasm_loader_load_from_sections(section_list, error);
 }
 
 void
@@ -126,8 +134,7 @@ wasm_resolve_function(const WASMModule *parent_module, WASMName module_name,
                       const ResolvingImport *resolving,
                       WASMFunction **p_function,
                       const WASMFunctionImport **p_native,
-                      const WASMModule **p_defining_module, char *error_buf,
-                      uint32 error_buf_size)
+                      const WASMModule **p_defining_module, WASMError *error)
 {
     WASMModuleCommon *module_reg;
     WASMFunction *function = NULL;
@@ -140,14 +147,13 @@ wasm_resolve_function(const WASMModule *parent_module, WASMName module_name,
     if (!module_reg || module_reg->module_type != Wasm_Module_Bytecode) {
         LOG_DEBUG("can not find a module named %.*s for function %.*s",
                   WASM_NAME_ARGS(module_name), WASM_NAME_ARGS(function_name));
-        set_error_buf(error_buf, error_buf_size, "unknown import");
+        set_error(error, "unknown import");
         return false;
     }
 
     module = (WASMModule *)module_reg;
     export = loader_find_export((WASMModuleCommon *)module, module_name,
-                                function_name, EXPORT_KIND_FUNC, error_buf,
-                                error_buf_size);
+                                function_name, EXPORT_KIND_FUNC, error);
     if (!export) {
         return false;
     }
@@ -171,9 +177,9 @@ wasm_resolve_function(const WASMModule *parent_module, WASMName module_name,
         if (!import->import_module)
             break;
         module = import->import_module;
-        export = loader_find_export(
-            (WASMModuleCommon *)module, import->module_name, import->field_name,
-            EXPORT_KIND_FUNC, error_buf, error_buf_size);
+        export =
+            loader_find_export((WASMModuleCommon *)module, import->module_name,
+                               import->field_name, EXPORT_KIND_FUNC, error);
         if (!export) {
             return false;
         }
@@ -214,12 +220,12 @@ wasm_resolve_function(const WASMModule *parent_module, WASMName module_name,
 #endif
         LOG_DEBUG("%.*s.%.*s failed the type check",
                   WASM_NAME_ARGS(module_name), WASM_NAME_ARGS(function_name));
-        set_error_buf(error_buf, error_buf_size, "incompatible import type");
+        set_error(error, "incompatible import type");
         return false;
     }
 
     if (!function && !native) {
-        set_error_buf(error_buf, error_buf_size, "unknown import");
+        set_error(error, "unknown import");
         return false;
     }
 
@@ -264,7 +270,7 @@ resolve_import_func(const WASMModule *module, WASMFunctionImport *function,
                                            resolving ? resolving->depth + 1
                                                      : 1 };
     WASMFunctionImport resolved = *function;
-    char error_buf[128];
+    WASMError error;
     WASMModule *sub_module = NULL;
     WASMFunction *linked = NULL;
     const WASMFunctionImport *native = NULL;
@@ -284,20 +290,19 @@ resolve_import_func(const WASMModule *module, WASMFunctionImport *function,
     }
     else if (!wasm_runtime_is_built_in_module(resolved.module_name)) {
         sub_module = (WASMModule *)wasm_runtime_load_depended_module(
-            (WASMModuleCommon *)module, resolved.module_name, error_buf,
-            sizeof(error_buf));
+            (WASMModuleCommon *)module, resolved.module_name, &error);
         if (!sub_module) {
-            LOG_WARNING("failed to load sub module: %s", error_buf);
+            LOG_WARNING("failed to load sub module: %s", error.text);
             return false;
         }
     }
-    if (!wasm_resolve_function(
-            module, resolved.module_name, resolved.field_name,
-            resolved.func_type, &resolving_function, &linked, &native,
-            &defining_module, error_buf, sizeof(error_buf))) {
+    if (!wasm_resolve_function(module, resolved.module_name,
+                               resolved.field_name, resolved.func_type,
+                               &resolving_function, &linked, &native,
+                               &defining_module, &error)) {
         LOG_WARNING("failed to link function (%.*s, %.*s): %s",
                     WASM_NAME_ARGS(resolved.module_name),
-                    WASM_NAME_ARGS(resolved.field_name), error_buf);
+                    WASM_NAME_ARGS(resolved.field_name), error.text);
         return false;
     }
 
@@ -345,12 +350,12 @@ wasm_resolve_import_func(const WASMModule *module, WASMFunctionImport *function)
 #endif
 
 static void *
-runtime_malloc(uint64 size, char *error_buf, uint32 error_buf_size)
+runtime_malloc(uint64 size, WASMError *error)
 {
     void *mem;
 
     if (size >= UINT32_MAX || !(mem = wasm_runtime_malloc((uint32)size))) {
-        set_error_buf(error_buf, error_buf_size, "allocate memory failed");
+        set_error_no_memory(error, "allocate memory failed");
         return NULL;
     }
 
@@ -420,7 +425,7 @@ memory_instantiate(WASMModuleInstance *module_inst, WASMModuleInstance *parent,
                    WASMMemoryInstance *memory, uint32 memory_idx,
                    uint32 num_bytes_per_page, uint32 init_page_count,
                    uint32 max_page_count, uint32 heap_size, uint32 flags,
-                   char *error_buf, uint32 error_buf_size)
+                   WASMError *error)
 {
     WASMModule *module = module_inst->module;
     uint32 inc_page_count, global_idx, default_max_page;
@@ -472,9 +477,8 @@ memory_instantiate(WASMModuleInstance *module_inst, WASMModuleInstance *parent,
          * host managed heap */
         if (heap_size > 0
             && heap_offset == GET_MAX_LINEAR_MEMORY_SIZE(memory->is_memory64)) {
-            set_error_buf(error_buf, error_buf_size,
-                          "failed to insert app heap into linear memory, "
-                          "try using `--heap-size=0` option");
+            set_error(error, "failed to insert app heap into linear memory, "
+                             "try using `--heap-size=0` option");
             return NULL;
         }
 
@@ -483,9 +487,9 @@ memory_instantiate(WASMModuleInstance *module_inst, WASMModuleInstance *parent,
                the app heap to the end of linear memory, enlarge the
                num_bytes_per_page, and don't change the page count */
             if (heap_size > UINT32_MAX - num_bytes_per_page) {
-                set_error_buf(error_buf, error_buf_size,
-                              "failed to insert app heap into linear memory, "
-                              "try using `--heap-size=0` option");
+                set_error(error,
+                          "failed to insert app heap into linear memory, "
+                          "try using `--heap-size=0` option");
                 return NULL;
             }
             heap_offset = num_bytes_per_page;
@@ -555,9 +559,9 @@ memory_instantiate(WASMModuleInstance *module_inst, WASMModuleInstance *parent,
             init_page_count += inc_page_count;
             max_page_count += inc_page_count;
             if (init_page_count > default_max_page) {
-                set_error_buf(error_buf, error_buf_size,
-                              "failed to insert app heap into linear memory, "
-                              "try using `--heap-size=0` option");
+                set_error(error,
+                          "failed to insert app heap into linear memory, "
+                          "try using `--heap-size=0` option");
                 return NULL;
             }
 
@@ -585,8 +589,7 @@ memory_instantiate(WASMModuleInstance *module_inst, WASMModuleInstance *parent,
                                     init_page_count, max_page_count,
                                     &memory_data_size)
         != BHT_OK) {
-        set_error_buf(error_buf, error_buf_size,
-                      "allocate linear memory failed");
+        set_error_no_memory(error, "allocate linear memory failed");
         return NULL;
     }
 
@@ -606,14 +609,14 @@ memory_instantiate(WASMModuleInstance *module_inst, WASMModuleInstance *parent,
     if (has_heap && heap_size > 0) {
         uint32 heap_struct_size = mem_allocator_get_heap_struct_size();
 
-        if (!(memory->heap_handle = runtime_malloc(
-                  (uint64)heap_struct_size, error_buf, error_buf_size))) {
+        if (!(memory->heap_handle =
+                  runtime_malloc((uint64)heap_struct_size, error))) {
             goto fail1;
         }
         if (!mem_allocator_create_with_struct_and_pool(
                 memory->heap_handle, heap_struct_size, memory->heap_data,
                 heap_size)) {
-            set_error_buf(error_buf, error_buf_size, "init app heap failed");
+            set_error(error, "init app heap failed");
             goto fail2;
         }
     }
@@ -648,8 +651,7 @@ fail1:
 static WASMMemoryInstance **
 memories_instantiate(const WASMModule *module, WASMModuleInstance *module_inst,
                      WASMModuleInstance *parent, uint32 heap_size,
-                     uint32 max_memory_pages, char *error_buf,
-                     uint32 error_buf_size)
+                     uint32 max_memory_pages, WASMError *error)
 {
     WASMImport *import;
     uint32 mem_index = 0, i,
@@ -659,7 +661,7 @@ memories_instantiate(const WASMModule *module, WASMModuleInstance *module_inst,
 
     total_size = sizeof(WASMMemoryInstance *) * (uint64)memory_count;
 
-    if (!(memories = runtime_malloc(total_size, error_buf, error_buf_size))) {
+    if (!(memories = runtime_malloc(total_size, error))) {
         return NULL;
     }
 
@@ -683,14 +685,14 @@ memories_instantiate(const WASMModule *module, WASMModuleInstance *module_inst,
 
             if (!(module_inst_linked = get_sub_module_inst(
                       module_inst, import->u.memory.import_module))) {
-                set_error_buf(error_buf, error_buf_size, "unknown memory");
+                set_error(error, "unknown memory");
                 memories_deinstantiate(module_inst, memories, memory_count);
                 return NULL;
             }
 
             if (!(memories[mem_index++] = wasm_lookup_memory(
                       module_inst_linked, import->u.memory.field_name))) {
-                set_error_buf(error_buf, error_buf_size, "unknown memory");
+                set_error(error, "unknown memory");
                 memories_deinstantiate(module_inst, memories, memory_count);
                 return NULL;
             }
@@ -701,7 +703,7 @@ memories_instantiate(const WASMModule *module, WASMModuleInstance *module_inst,
             if (!(memories[mem_index] = memory_instantiate(
                       module_inst, parent, memory, mem_index,
                       num_bytes_per_page, init_page_count, max_page_count,
-                      actual_heap_size, flags, error_buf, error_buf_size))) {
+                      actual_heap_size, flags, error))) {
                 memories_deinstantiate(module_inst, memories, memory_count);
                 return NULL;
             }
@@ -718,8 +720,7 @@ memories_instantiate(const WASMModule *module, WASMModuleInstance *module_inst,
                   module_inst, parent, memory, mem_index,
                   module->memories[i].num_bytes_per_page,
                   module->memories[i].init_page_count, max_page_count,
-                  heap_size, module->memories[i].flags, error_buf,
-                  error_buf_size))) {
+                  heap_size, module->memories[i].flags, error))) {
             memories_deinstantiate(module_inst, memories, memory_count);
             return NULL;
         }
@@ -747,8 +748,7 @@ tables_deinstantiate(WASMModuleInstance *module_inst)
  */
 static WASMTableInstance **
 tables_instantiate(const WASMModule *module, WASMModuleInstance *module_inst,
-                   WASMTableInstance *first_table, char *error_buf,
-                   uint32 error_buf_size)
+                   WASMTableInstance *first_table, WASMError *error)
 {
     WASMImport *import;
     uint32 table_index = 0, i;
@@ -756,7 +756,7 @@ tables_instantiate(const WASMModule *module, WASMModuleInstance *module_inst,
     uint64 total_size = (uint64)sizeof(WASMTableInstance *) * table_count;
     WASMTableInstance **tables, *table = first_table;
 
-    if (!(tables = runtime_malloc(total_size, error_buf, error_buf_size))) {
+    if (!(tables = runtime_malloc(total_size, error))) {
         return NULL;
     }
 
@@ -771,13 +771,13 @@ tables_instantiate(const WASMModule *module, WASMModuleInstance *module_inst,
         if (import->u.table.import_module) {
             if (!(module_inst_linked = get_sub_module_inst(
                       module_inst, import->u.table.import_module))) {
-                set_error_buf(error_buf, error_buf_size, "unknown table");
+                set_error(error, "unknown table");
                 goto fail;
             }
 
             if (!(table_inst_linked = wasm_lookup_table(
                       module_inst_linked, import->u.table.field_name))) {
-                set_error_buf(error_buf, error_buf_size, "unknown table");
+                set_error(error, "unknown table");
                 goto fail;
             }
 
@@ -913,7 +913,7 @@ set_call_info(WASMFunctionInstance *function, const WASMFuncType *type)
  */
 static WASMFunctionInstance *
 functions_instantiate(const WASMModule *module, WASMModuleInstance *module_inst,
-                      char *error_buf, uint32 error_buf_size)
+                      WASMError *error)
 {
     WASMImport *import;
     uint32 i,
@@ -921,14 +921,14 @@ functions_instantiate(const WASMModule *module, WASMModuleInstance *module_inst,
     uint64 total_size = sizeof(WASMFunctionInstance) * (uint64)function_count;
     WASMFunctionInstance *functions, *function;
 
-    if (!(functions = runtime_malloc(total_size, error_buf, error_buf_size))) {
+    if (!(functions = runtime_malloc(total_size, error))) {
         return NULL;
     }
 
     total_size = sizeof(void *) * (uint64)module->import_function_count;
     if (total_size > 0
         && !(module_inst->import_func_ptrs =
-                 runtime_malloc(total_size, error_buf, error_buf_size))) {
+                 runtime_malloc(total_size, error))) {
         wasm_runtime_free(functions);
         return NULL;
     }
@@ -1472,21 +1472,21 @@ tags_deinstantiate(WASMTagInstance *tags, void **import_tag_ptrs)
  */
 static WASMTagInstance *
 tags_instantiate(const WASMModule *module, WASMModuleInstance *module_inst,
-                 char *error_buf, uint32 error_buf_size)
+                 WASMError *error)
 {
     WASMImport *import;
     uint32 i, tag_count = module->import_tag_count + module->tag_count;
     uint64 total_size = sizeof(WASMTagInstance) * (uint64)tag_count;
     WASMTagInstance *tags, *tag;
 
-    if (!(tags = runtime_malloc(total_size, error_buf, error_buf_size))) {
+    if (!(tags = runtime_malloc(total_size, error))) {
         return NULL;
     }
 
     total_size = sizeof(void *) * (uint64)module->import_tag_count;
     if (total_size > 0
         && !(module_inst->e->import_tag_ptrs =
-                 runtime_malloc(total_size, error_buf, error_buf_size))) {
+                 runtime_malloc(total_size, error))) {
         wasm_runtime_free(tags);
         return NULL;
     }
@@ -1503,14 +1503,14 @@ tags_instantiate(const WASMModule *module, WASMModuleInstance *module_inst,
         if (import->u.tag.import_module) {
             if (!(tag->import_module_inst = get_sub_module_inst(
                       module_inst, import->u.tag.import_module))) {
-                set_error_buf(error_buf, error_buf_size, "unknown tag");
+                set_error(error, "unknown tag");
                 goto fail;
             }
 
             if (!(tag->import_tag_inst =
                       wasm_lookup_tag(tag->import_module_inst,
                                       import->u.tag.field_name, NULL))) {
-                set_error_buf(error_buf, error_buf_size, "unknown tag");
+                set_error(error, "unknown tag");
                 goto fail;
             }
 
@@ -1643,7 +1643,7 @@ wasm_get_elem_seg_item(const WASMModuleInstance *module_inst,
    first of the linked instances. */
 static bool
 number_funcs(WASMModuleInstance *module_inst, WASMModuleInstance *root,
-             char *error_buf, uint32 error_buf_size)
+             WASMError *error)
 {
     const WASMModule *module = module_inst->module;
     uint32 function_count =
@@ -1653,7 +1653,7 @@ number_funcs(WASMModuleInstance *module_inst, WASMModuleInstance *root,
         root = module_inst;
 
     if (function_count > NULL_REF - root->e->func_ref_end) {
-        set_error_buf(error_buf, error_buf_size, "too many linked functions");
+        set_error_no_memory(error, "too many linked functions");
         return false;
     }
 
@@ -1703,11 +1703,10 @@ globals_deinstantiate(WASMGlobalInstance *globals)
 
 static bool
 check_global_init_expr(const WASMModule *module, uint32 global_index,
-                       char *error_buf, uint32 error_buf_size)
+                       WASMError *error)
 {
     if (global_index >= module->import_global_count + module->global_count) {
-        set_error_buf_v(error_buf, error_buf_size, "unknown global %d",
-                        global_index);
+        set_error_v(error, "unknown global %d", global_index);
         return false;
     }
 
@@ -1721,8 +1720,7 @@ check_global_init_expr(const WASMModule *module, uint32 global_index,
      */
     if (global_index >= module->import_global_count
         || (module->import_globals + global_index)->u.global.type.is_mutable) {
-        set_error_buf(error_buf, error_buf_size,
-                      "constant expression required");
+        set_error(error, "constant expression required");
         return false;
     }
 #endif
@@ -1733,8 +1731,7 @@ check_global_init_expr(const WASMModule *module, uint32 global_index,
 #if WASM_ENABLE_GC != 0
 static WASMObjectRef
 new_struct_of_const_expr(WASMModule *module, WASMModuleInstance *module_inst,
-                         uint32 type_idx, char *error_buf,
-                         uint32 error_buf_size)
+                         uint32 type_idx, WASMError *error)
 {
     WASMRttType *rtt_type;
     WASMStructObjectRef struct_obj;
@@ -1742,13 +1739,13 @@ new_struct_of_const_expr(WASMModule *module, WASMModuleInstance *module_inst,
     if (!(rtt_type = wasm_rtt_type_new(module->types[type_idx], type_idx,
                                        module->rtt_types, module->type_count,
                                        &module->rtt_type_lock))) {
-        set_error_buf(error_buf, error_buf_size, "create rtt object failed");
+        set_error_trap(error, WASM_EXCE_CREATE_RTT_OBJECT);
         return NULL;
     }
 
     if (!(struct_obj = wasm_struct_obj_new_internal(
               module_inst->e->common.gc_heap_handle, rtt_type))) {
-        set_error_buf(error_buf, error_buf_size, "create struct object failed");
+        set_error_trap(error, WASM_EXCE_CREATE_STRUCT);
         return NULL;
     }
     return (WASMObjectRef)struct_obj;
@@ -1757,7 +1754,7 @@ new_struct_of_const_expr(WASMModule *module, WASMModuleInstance *module_inst,
 static WASMObjectRef
 new_array_of_const_expr(WASMModule *module, WASMModuleInstance *module_inst,
                         uint32 type_idx, uint32 len, WASMValue *fill_value,
-                        char *error_buf, uint32 error_buf_size)
+                        WASMError *error)
 {
     WASMRttType *rtt_type;
     WASMArrayObjectRef array_obj;
@@ -1765,14 +1762,14 @@ new_array_of_const_expr(WASMModule *module, WASMModuleInstance *module_inst,
     if (!(rtt_type = wasm_rtt_type_new(module->types[type_idx], type_idx,
                                        module->rtt_types, module->type_count,
                                        &module->rtt_type_lock))) {
-        set_error_buf(error_buf, error_buf_size, "create rtt object failed");
+        set_error_trap(error, WASM_EXCE_CREATE_RTT_OBJECT);
         return NULL;
     }
 
     if (!(array_obj =
               wasm_array_obj_new_internal(module_inst->e->common.gc_heap_handle,
                                           rtt_type, len, fill_value))) {
-        set_error_buf(error_buf, error_buf_size, "create array object failed");
+        set_error_trap(error, WASM_EXCE_CREATE_ARRAY);
         return NULL;
     }
     return (WASMObjectRef)array_obj;
@@ -1785,23 +1782,21 @@ static bool
 eval_const_expr_leaf(WASMModule *module, WASMModuleInstance *module_inst,
                      const WASMGlobalInstance *globals, uint8 flag,
                      const WASMValue *value, WASMValue *out_value,
-                     char *error_buf, uint32 error_buf_size)
+                     WASMError *error)
 {
     (void)module_inst;
 
     switch (flag) {
         case INIT_EXPR_TYPE_GET_GLOBAL:
-            if (!check_global_init_expr(module, value->global_index, error_buf,
-                                        error_buf_size)) {
+            if (!check_global_init_expr(module, value->global_index, error)) {
                 return false;
             }
             *out_value = globals[value->global_index].initial_value;
             return true;
 #if WASM_ENABLE_GC != 0
         case INIT_EXPR_TYPE_STRUCT_NEW_DEFAULT:
-            out_value->gc_obj =
-                new_struct_of_const_expr(module, module_inst, value->type_index,
-                                         error_buf, error_buf_size);
+            out_value->gc_obj = new_struct_of_const_expr(
+                module, module_inst, value->type_index, error);
             return out_value->gc_obj != NULL;
         case INIT_EXPR_TYPE_I31_NEW:
             out_value->gc_obj = (WASMObjectRef)wasm_i31_obj_new(value->i32);
@@ -1813,8 +1808,7 @@ eval_const_expr_leaf(WASMModule *module, WASMModuleInstance *module_inst,
                 return true;
             }
             out_value->gc_obj = (WASMObjectRef)wasm_create_func_obj(
-                module_inst, value->ref_index, false, error_buf,
-                error_buf_size);
+                module_inst, value->ref_index, false, error);
             return out_value->gc_obj != NULL;
 #endif
         default:
@@ -1900,8 +1894,7 @@ const_expr_has_operands(uint8 flag)
 static ConstExprStep
 step_const_expr_array(WASMModule *module, WASMModuleInstance *module_inst,
                       ConstExprFrame *frame, WASMValue *value,
-                      ConstExprOperand *operand, char *error_buf,
-                      uint32 error_buf_size)
+                      ConstExprOperand *operand, WASMError *error)
 {
     const WASMArrayNewInitValues *init_values =
         (const WASMArrayNewInitValues *)frame->op.value->data;
@@ -1935,7 +1928,7 @@ step_const_expr_array(WASMModule *module, WASMModuleInstance *module_inst,
     if (frame->step == 2) {
         if (!(frame->obj = new_array_of_const_expr(
                   module, module_inst, init_values->type_idx, frame->array_len,
-                  value, error_buf, error_buf_size))) {
+                  value, error))) {
             return CONST_EXPR_FAILED;
         }
         elem_idx = 0;
@@ -1963,8 +1956,7 @@ step_const_expr_array(WASMModule *module, WASMModuleInstance *module_inst,
 static ConstExprStep
 step_const_expr(WASMModule *module, WASMModuleInstance *module_inst,
                 ConstExprFrame *frame, WASMValue *value,
-                ConstExprOperand *operand, char *error_buf,
-                uint32 error_buf_size)
+                ConstExprOperand *operand, WASMError *error)
 {
     uint8 flag = frame->op.flag;
 
@@ -1977,8 +1969,7 @@ step_const_expr(WASMModule *module, WASMModuleInstance *module_inst,
 
             if (frame->step == 0) {
                 if (!(frame->obj = new_struct_of_const_expr(
-                          module, module_inst, init_values->type_idx, error_buf,
-                          error_buf_size))) {
+                          module, module_inst, init_values->type_idx, error))) {
                     return CONST_EXPR_FAILED;
                 }
             }
@@ -2000,7 +1991,7 @@ step_const_expr(WASMModule *module, WASMModuleInstance *module_inst,
         case INIT_EXPR_TYPE_ARRAY_NEW_DEFAULT:
         case INIT_EXPR_TYPE_ARRAY_NEW_FIXED:
             return step_const_expr_array(module, module_inst, frame, value,
-                                         operand, error_buf, error_buf_size);
+                                         operand, error);
         case INIT_EXPR_TYPE_I31_NEW_EXPR:
         case INIT_EXPR_TYPE_ANY_CONVERT_EXTERN:
         case INIT_EXPR_TYPE_EXTERN_CONVERT_ANY:
@@ -2036,8 +2027,7 @@ step_const_expr(WASMModule *module, WASMModuleInstance *module_inst,
                       wasm_internal_obj_to_externref_obj_internal(
                           module_inst->e->common.gc_heap_handle,
                           value->gc_obj))) {
-                set_error_buf(error_buf, error_buf_size,
-                              "create externref object failed");
+                set_error_trap(error, WASM_EXCE_CREATE_EXTERNREF);
                 return CONST_EXPR_FAILED;
             }
             return CONST_EXPR_VALUE;
@@ -2095,7 +2085,7 @@ static bool
 eval_const_expr(WASMModule *module, WASMModuleInstance *module_inst,
                 const WASMGlobalInstance *globals,
                 const InitializerExpression *expr, WASMValue *out_value,
-                char *error_buf, uint32 error_buf_size)
+                WASMError *error)
 {
     ConstExprFrame data[WASM_CONST_EXPR_STACK_SIZE];
     ConstExprFrame *frames = data;
@@ -2111,7 +2101,7 @@ eval_const_expr(WASMModule *module, WASMModuleInstance *module_inst,
         else if (!const_expr_has_operands(operand.flag)) {
             if (!eval_const_expr_leaf(module, module_inst, globals,
                                       operand.flag, operand.value, &value,
-                                      error_buf, error_buf_size)) {
+                                      error)) {
                 step = CONST_EXPR_FAILED;
                 break;
             }
@@ -2120,8 +2110,7 @@ eval_const_expr(WASMModule *module, WASMModuleInstance *module_inst,
         else {
             if (frame_count == frame_size) {
                 uint64 size = (uint64)sizeof(ConstExprFrame) * frame_size;
-                ConstExprFrame *new_frames =
-                    runtime_malloc(size * 2, error_buf, error_buf_size);
+                ConstExprFrame *new_frames = runtime_malloc(size * 2, error);
 
                 if (!new_frames) {
                     step = CONST_EXPR_FAILED;
@@ -2141,7 +2130,7 @@ eval_const_expr(WASMModule *module, WASMModuleInstance *module_inst,
         if (frame_count > 0) {
             step =
                 step_const_expr(module, module_inst, &frames[frame_count - 1],
-                                &value, &operand, error_buf, error_buf_size);
+                                &value, &operand, error);
             if (step == CONST_EXPR_VALUE)
                 frame_count--;
         }
@@ -2161,11 +2150,11 @@ static bool
 eval_const_expr(WASMModule *module, WASMModuleInstance *module_inst,
                 const WASMGlobalInstance *globals,
                 const InitializerExpression *expr, WASMValue *out_value,
-                char *error_buf, uint32 error_buf_size)
+                WASMError *error)
 {
     return eval_const_expr_leaf(module, module_inst, globals,
                                 expr->init_expr_type, &expr->u.unary.v,
-                                out_value, error_buf, error_buf_size);
+                                out_value, error);
 }
 #endif /* end of WASM_ENABLE_GC != 0 || WASM_ENABLE_EXTENDED_CONST_EXPR != 0 \
         */
@@ -2190,8 +2179,7 @@ eval_const_expr(WASMModule *module, WASMModuleInstance *module_inst,
  */
 bool
 wasm_resolve_elem_segments(WASMModuleInstance *module_inst,
-                           WASMGlobalInstance *globals, char *error_buf,
-                           uint32 error_buf_size)
+                           WASMGlobalInstance *globals, WASMError *error)
 {
     WASMModule *module = module_inst->module;
     uint32 seg_count = module->table_seg_count, i, j;
@@ -2206,7 +2194,7 @@ wasm_resolve_elem_segments(WASMModuleInstance *module_inst,
 
     total_size = (uint64)sizeof(WASMObjectRef *) * seg_count
                  + (uint64)sizeof(WASMObjectRef) * total_values;
-    if (!(seg_refs = runtime_malloc(total_size, error_buf, error_buf_size)))
+    if (!(seg_refs = runtime_malloc(total_size, error)))
         return false;
     module_inst->e->common.elem_seg_refs = seg_refs;
 
@@ -2230,7 +2218,7 @@ wasm_resolve_elem_segments(WASMModuleInstance *module_inst,
             }
 
             if (!eval_const_expr(module, module_inst, globals, init_expr,
-                                 &value, error_buf, error_buf_size)) {
+                                 &value, error)) {
                 return false;
             }
             refs[j] = value.gc_obj;
@@ -2245,20 +2233,17 @@ wasm_resolve_elem_segments(WASMModuleInstance *module_inst,
 #endif /* end of WASM_ENABLE_GC != 0 */
 
 static void
-set_unlinked_import_error(char *error_buf, uint32 error_buf_size,
-                          const char *kind, WASMName module_name,
-                          WASMName field_name)
+set_unlinked_import_error(WASMError *error, const char *kind,
+                          WASMName module_name, WASMName field_name)
 {
 #if WASM_ENABLE_SPEC_TEST != 0
     (void)kind;
     (void)module_name;
     (void)field_name;
-    set_error_buf(error_buf, error_buf_size,
-                  "unknown import or incompatible import type");
+    set_error(error, "unknown import or incompatible import type");
 #else
-    set_error_buf_v(error_buf, error_buf_size,
-                    "failed to link import %s (%.*s, %.*s)", kind,
-                    WASM_NAME_ARGS(module_name), WASM_NAME_ARGS(field_name));
+    set_error_v(error, "failed to link import %s (%.*s, %.*s)", kind,
+                WASM_NAME_ARGS(module_name), WASM_NAME_ARGS(field_name));
 #endif
 }
 
@@ -2270,8 +2255,7 @@ set_unlinked_import_error(char *error_buf, uint32 error_buf_size,
 static WASMGlobalInstance *
 globals_instantiate(WASMModule *module, WASMModuleInstance *module_inst,
                     const WASMModuleInstance *parent,
-                    const CApiGlobalImport *c_api_imports, char *error_buf,
-                    uint32 error_buf_size)
+                    const CApiGlobalImport *c_api_imports, WASMError *error)
 {
     WASMImport *import;
     uint32 global_data_offset = 0;
@@ -2279,7 +2263,7 @@ globals_instantiate(WASMModule *module, WASMModuleInstance *module_inst,
     uint64 total_size = sizeof(WASMGlobalInstance) * (uint64)global_count;
     WASMGlobalInstance *globals, *global;
 
-    if (!(globals = runtime_malloc(total_size, error_buf, error_buf_size))) {
+    if (!(globals = runtime_malloc(total_size, error))) {
         return NULL;
     }
 
@@ -2297,13 +2281,13 @@ globals_instantiate(WASMModule *module, WASMModuleInstance *module_inst,
         if (global_import->import_module) {
             if (!(global->import_module_inst = get_sub_module_inst(
                       module_inst, global_import->import_module))) {
-                set_error_buf(error_buf, error_buf_size, "unknown global");
+                set_error(error, "unknown global");
                 goto fail;
             }
 
             if (!(global->import_global_inst = wasm_lookup_global(
                       global->import_module_inst, global_import->field_name))) {
-                set_error_buf(error_buf, error_buf_size, "unknown global");
+                set_error(error, "unknown global");
                 goto fail;
             }
             /* A global the sub module imports and exports again is the one
@@ -2333,7 +2317,7 @@ globals_instantiate(WASMModule *module, WASMModuleInstance *module_inst,
                 /* native globals share their initial_values in one module */
                 global->initial_value = global_import->global_data_linked;
             else {
-                set_unlinked_import_error(error_buf, error_buf_size, "global",
+                set_unlinked_import_error(error, "global",
                                           global_import->module_name,
                                           global_import->field_name);
                 goto fail;
@@ -2367,8 +2351,7 @@ globals_instantiate(WASMModule *module, WASMModuleInstance *module_inst,
 #endif
         {
             if (!eval_const_expr(module, module_inst, globals, init_expr,
-                                 &global->initial_value, error_buf,
-                                 error_buf_size)) {
+                                 &global->initial_value, error)) {
                 goto fail;
             }
         }
@@ -2428,8 +2411,7 @@ cmp_export_func_inst(const void *a, const void *b)
 static WASMExportFuncInstance *
 export_functions_instantiate(const WASMModule *module,
                              WASMModuleInstance *module_inst,
-                             uint32 export_func_count, char *error_buf,
-                             uint32 error_buf_size)
+                             uint32 export_func_count, WASMError *error)
 {
     WASMExportFuncInstance *export_funcs, *export_func;
     WASMExport *export = module->exports;
@@ -2437,8 +2419,7 @@ export_functions_instantiate(const WASMModule *module,
     uint64 total_size =
         sizeof(WASMExportFuncInstance) * (uint64)export_func_count;
 
-    if (!(export_func = export_funcs =
-              runtime_malloc(total_size, error_buf, error_buf_size))) {
+    if (!(export_func = export_funcs = runtime_malloc(total_size, error))) {
         return NULL;
     }
 
@@ -2473,8 +2454,7 @@ export_tags_deinstantiate(WASMExportTagInstance *tags)
 static WASMExportTagInstance *
 export_tags_instantiate(const WASMModule *module,
                         WASMModuleInstance *module_inst,
-                        uint32 export_tag_count, char *error_buf,
-                        uint32 error_buf_size)
+                        uint32 export_tag_count, WASMError *error)
 {
     WASMExportTagInstance *export_tags, *export_tag;
     WASMExport *export = module->exports;
@@ -2482,8 +2462,7 @@ export_tags_instantiate(const WASMModule *module,
     uint64 total_size =
         sizeof(WASMExportTagInstance) * (uint64)export_tag_count;
 
-    if (!(export_tag = export_tags =
-              runtime_malloc(total_size, error_buf, error_buf_size))) {
+    if (!(export_tag = export_tags = runtime_malloc(total_size, error))) {
         return NULL;
     }
 
@@ -2513,8 +2492,7 @@ export_memories_deinstantiate(WASMExportMemInstance *memories)
 static WASMExportMemInstance *
 export_memories_instantiate(const WASMModule *module,
                             WASMModuleInstance *module_inst,
-                            uint32 export_mem_count, char *error_buf,
-                            uint32 error_buf_size)
+                            uint32 export_mem_count, WASMError *error)
 {
     WASMExportMemInstance *export_memories, *export_memory;
     WASMExport *export = module->exports;
@@ -2523,7 +2501,7 @@ export_memories_instantiate(const WASMModule *module,
         sizeof(WASMExportMemInstance) * (uint64)export_mem_count;
 
     if (!(export_memory = export_memories =
-              runtime_malloc(total_size, error_buf, error_buf_size))) {
+              runtime_malloc(total_size, error))) {
         return NULL;
     }
 
@@ -2550,8 +2528,7 @@ export_globals_deinstantiate(WASMExportGlobInstance *globals)
 static WASMExportGlobInstance *
 export_globals_instantiate(const WASMModule *module,
                            WASMModuleInstance *module_inst,
-                           uint32 export_glob_count, char *error_buf,
-                           uint32 error_buf_size)
+                           uint32 export_glob_count, WASMError *error)
 {
     WASMExportGlobInstance *export_globals, *export_global;
     WASMExport *export = module->exports;
@@ -2559,8 +2536,7 @@ export_globals_instantiate(const WASMModule *module,
     uint64 total_size =
         sizeof(WASMExportGlobInstance) * (uint64)export_glob_count;
 
-    if (!(export_global = export_globals =
-              runtime_malloc(total_size, error_buf, error_buf_size))) {
+    if (!(export_global = export_globals = runtime_malloc(total_size, error))) {
         return NULL;
     }
 
@@ -2946,8 +2922,7 @@ execute_free_function(WASMModuleInstance *module_inst, WASMExecEnv *exec_env,
    which is the better message for somebody running a module and the wrong one
    for the assertion. */
 static bool
-check_linked_symbol(WASMModuleInstance *module_inst, char *error_buf,
-                    uint32 error_buf_size)
+check_linked_symbol(WASMModuleInstance *module_inst, WASMError *error)
 {
     WASMModule *module = module_inst->module;
     uint32 i;
@@ -2974,8 +2949,8 @@ check_linked_symbol(WASMModuleInstance *module_inst, char *error_buf,
             && !table->import_module
 #endif
         ) {
-            set_unlinked_import_error(error_buf, error_buf_size, "table",
-                                      table->module_name, table->field_name);
+            set_unlinked_import_error(error, "table", table->module_name,
+                                      table->field_name);
             return false;
         }
     }
@@ -2988,8 +2963,8 @@ check_linked_symbol(WASMModuleInstance *module_inst, char *error_buf,
             && !memory->import_memory_linked
 #endif
         ) {
-            set_unlinked_import_error(error_buf, error_buf_size, "memory",
-                                      memory->module_name, memory->field_name);
+            set_unlinked_import_error(error, "memory", memory->module_name,
+                                      memory->field_name);
             return false;
         }
     }
@@ -3000,8 +2975,8 @@ check_linked_symbol(WASMModuleInstance *module_inst, char *error_buf,
         WASMTagImport *tag = &((module->import_tags + i)->u.tag);
 
         if (!tag->import_tag_linked) {
-            set_unlinked_import_error(error_buf, error_buf_size, "tag",
-                                      tag->module_name, tag->field_name);
+            set_unlinked_import_error(error, "tag", tag->module_name,
+                                      tag->field_name);
             return false;
         }
     }
@@ -3019,25 +2994,17 @@ check_linked_symbol(WASMModuleInstance *module_inst, char *error_buf,
    which also reaches the right instance when threads are in play. */
 static void
 set_func_obj_error(WASMModuleInstance *module_inst, bool throw_exce,
-                   char *error_buf, uint32 error_buf_size, const char *format,
-                   ...)
+                   WASMError *error, WASMExceptionId id)
 {
-    va_list args;
-    char buf[128];
-
-    va_start(args, format);
-    vsnprintf(buf, sizeof(buf), format, args);
-    va_end(args);
-
     if (throw_exce)
-        wasm_set_exception_text(module_inst, WASM_EXCE_FUNCTION_OBJECT, buf);
+        wasm_set_exception(module_inst, id);
     else
-        set_error_buf(error_buf, error_buf_size, buf);
+        set_error_trap(error, id);
 }
 
 void *
 wasm_create_func_obj(WASMModuleInstance *module_inst, uint32 func_idx,
-                     bool throw_exce, char *error_buf, uint32 error_buf_size)
+                     bool throw_exce, WASMError *error)
 {
     WASMModule *module = module_inst->module, *type_module = module;
     WASMRttTypeRef rtt_type;
@@ -3054,8 +3021,8 @@ wasm_create_func_obj(WASMModuleInstance *module_inst, uint32 func_idx,
         return func_obj;
 
     if (func_idx >= module->import_function_count + module->function_count) {
-        set_func_obj_error(module_inst, throw_exce, error_buf, error_buf_size,
-                           "unknown function %d", func_idx);
+        set_func_obj_error(module_inst, throw_exce, error,
+                           WASM_EXCE_FUNCTION_OBJECT);
         return NULL;
     }
 
@@ -3076,16 +3043,16 @@ wasm_create_func_obj(WASMModuleInstance *module_inst, uint32 func_idx,
     if (!(rtt_type = wasm_rtt_type_new(
               (WASMType *)func_type, type_idx, type_module->rtt_types,
               type_module->type_count, &type_module->rtt_type_lock))) {
-        set_func_obj_error(module_inst, throw_exce, error_buf, error_buf_size,
-                           "create rtt object failed");
+        set_func_obj_error(module_inst, throw_exce, error,
+                           WASM_EXCE_CREATE_RTT_OBJECT);
         return NULL;
     }
 
     if (!(func_obj = wasm_func_obj_new_internal(
               module_inst->e->common.gc_heap_handle, rtt_type,
               (WASMModuleInstanceCommon *)module_inst, func_idx))) {
-        set_func_obj_error(module_inst, throw_exce, error_buf, error_buf_size,
-                           "create func object failed");
+        set_func_obj_error(module_inst, throw_exce, error,
+                           WASM_EXCE_CREATE_FUNC);
         return NULL;
     }
 
@@ -3258,8 +3225,7 @@ wasm_set_running_mode(WASMModuleInstance *module_inst, RunningMode running_mode)
    instances it is linked to */
 static bool
 instantiate_wasi(WASMModuleInstance *module_inst, const WASMModule *module,
-                 const struct InstantiationArgs2 *args, char *error_buf,
-                 uint32 error_buf_size)
+                 const struct InstantiationArgs2 *args, WASMError *error)
 {
     const WASIArguments *wasi_args = &args->wasi;
 
@@ -3279,9 +3245,8 @@ instantiate_wasi(WASMModuleInstance *module_inst, const WASMModule *module,
 
     if (module->wasi_args.set_by_user) {
         if (wasi_args->set_by_user) {
-            set_error_buf(error_buf, error_buf_size,
-                          "WASI configuration was given via both of module "
-                          "and InstantiationArgs2");
+            set_error(error, "WASI configuration was given via both of module "
+                             "and InstantiationArgs2");
             return false;
         }
         wasi_args = &module->wasi_args;
@@ -3291,8 +3256,7 @@ instantiate_wasi(WASMModuleInstance *module_inst, const WASMModule *module,
         wasi_args->dir_count, wasi_args->env, wasi_args->env_count,
         wasi_args->addr_pool, wasi_args->addr_count, wasi_args->ns_lookup_pool,
         wasi_args->ns_lookup_count, wasi_args->argv, wasi_args->argc,
-        wasi_args->stdio[0], wasi_args->stdio[1], wasi_args->stdio[2],
-        error_buf, error_buf_size);
+        wasi_args->stdio[0], wasi_args->stdio[1], wasi_args->stdio[2], error);
 }
 #endif
 
@@ -3302,8 +3266,7 @@ instantiate_wasi(WASMModuleInstance *module_inst, const WASMModule *module,
 WASMModuleInstance *
 wasm_instantiate(WASMModule *module, WASMModuleInstance *parent,
                  WASMExecEnv *exec_env_main,
-                 const struct InstantiationArgs2 *args, char *error_buf,
-                 uint32 error_buf_size)
+                 const struct InstantiationArgs2 *args, WASMError *error)
 {
     WASMModuleInstance *module_inst;
     WASMGlobalInstance *globals = NULL, *global;
@@ -3380,8 +3343,7 @@ wasm_instantiate(WASMModule *module, WASMModuleInstance *parent,
 
     /* Allocate the memory for module instance with memory instances,
        global data, table data appended at the end */
-    if (!(module_inst =
-              runtime_malloc(total_size, error_buf, error_buf_size))) {
+    if (!(module_inst = runtime_malloc(total_size, error))) {
         return NULL;
     }
 
@@ -3403,7 +3365,7 @@ wasm_instantiate(WASMModule *module, WASMModuleInstance *parent,
        heap of its own: no reference reaches it from another thread, as
        globals and tables are per instance and shared memory holds none */
     if (!wasm_runtime_create_gc_heap((WASMModuleInstanceCommon *)module_inst,
-                                     args, error_buf, error_buf_size))
+                                     args, error))
         goto fail;
 #endif
 
@@ -3413,8 +3375,7 @@ wasm_instantiate(WASMModule *module, WASMModuleInstance *parent,
 #if WASM_ENABLE_GC == 0
     /* before the sub modules, so that those of the root come first */
     if (!number_funcs(module_inst,
-                      (WASMModuleInstance *)args->first_linked_inst, error_buf,
-                      error_buf_size))
+                      (WASMModuleInstance *)args->first_linked_inst, error))
         goto fail;
 #endif
 #endif
@@ -3423,15 +3384,13 @@ wasm_instantiate(WASMModule *module, WASMModuleInstance *parent,
        fails goes between them, as the link to the first instance, which tells
        that the context is of that one, is made there. The sub-instance will get
        the wasi_ctx from main-instance. */
-    if (!is_sub_inst
-        && !instantiate_wasi(module_inst, module, args, error_buf,
-                             error_buf_size))
+    if (!is_sub_inst && !instantiate_wasi(module_inst, module, args, error))
         goto fail;
 #endif
 #if WASM_ENABLE_MULTI_MODULE != 0
     ret = wasm_runtime_sub_module_instantiate(
         (WASMModuleCommon *)module, (WASMModuleInstanceCommon *)module_inst,
-        args, error_buf, error_buf_size);
+        args, error);
     if (!ret) {
         LOG_DEBUG("build a sub module list failed");
         goto fail;
@@ -3448,8 +3407,7 @@ wasm_instantiate(WASMModule *module, WASMModuleInstance *parent,
             bh_bitmap_new(0, module->data_seg_count);
         if (module_inst->e->common.data_dropped == NULL) {
             LOG_DEBUG("failed to allocate bitmaps");
-            set_error_buf(error_buf, error_buf_size,
-                          "failed to allocate bitmaps");
+            set_error_no_memory(error, "failed to allocate bitmaps");
             goto fail;
         }
         for (i = 0; i < module->data_seg_count; i++) {
@@ -3464,8 +3422,7 @@ wasm_instantiate(WASMModule *module, WASMModuleInstance *parent,
             bh_bitmap_new(0, module->table_seg_count);
         if (module_inst->e->common.elem_dropped == NULL) {
             LOG_DEBUG("failed to allocate bitmaps");
-            set_error_buf(error_buf, error_buf_size,
-                          "failed to allocate bitmaps");
+            set_error_no_memory(error, "failed to allocate bitmaps");
             goto fail;
         }
         for (i = 0; i < module->table_seg_count; i++) {
@@ -3477,8 +3434,8 @@ wasm_instantiate(WASMModule *module, WASMModuleInstance *parent,
 #endif
 
 #if WASM_ENABLE_DUMP_CALL_STACK != 0
-    if (!(module_inst->frames = runtime_malloc((uint64)sizeof(Vector),
-                                               error_buf, error_buf_size))) {
+    if (!(module_inst->frames =
+              runtime_malloc((uint64)sizeof(Vector), error))) {
         goto fail;
     }
 #endif
@@ -3486,9 +3443,9 @@ wasm_instantiate(WASMModule *module, WASMModuleInstance *parent,
     /* Instantiate global firstly to get the mutable data size */
     global_count = module->import_global_count + module->global_count;
     if (global_count
-        && !(globals = globals_instantiate(module, module_inst, parent,
-                                           args->c_api_global_imports,
-                                           error_buf, error_buf_size))) {
+        && !(globals =
+                 globals_instantiate(module, module_inst, parent,
+                                     args->c_api_global_imports, error))) {
         goto fail;
     }
     module_inst->e->global_count = global_count;
@@ -3527,40 +3484,39 @@ wasm_instantiate(WASMModule *module, WASMModuleInstance *parent,
 
     /* Instantiate memories/tables/functions/tags */
     if ((module_inst->memory_count > 0
-         && !(module_inst->memories = memories_instantiate(
-                  module, module_inst, parent, heap_size, max_memory_pages,
-                  error_buf, error_buf_size)))
+         && !(module_inst->memories =
+                  memories_instantiate(module, module_inst, parent, heap_size,
+                                       max_memory_pages, error)))
         || (module_inst->table_count > 0
-            && !(module_inst->tables =
-                     tables_instantiate(module, module_inst, first_table,
-                                        error_buf, error_buf_size)))
+            && !(module_inst->tables = tables_instantiate(module, module_inst,
+                                                          first_table, error)))
         || (module_inst->e->function_count > 0
-            && !(module_inst->e->functions = functions_instantiate(
-                     module, module_inst, error_buf, error_buf_size)))
+            && !(module_inst->e->functions =
+                     functions_instantiate(module, module_inst, error)))
         || (module_inst->export_func_count > 0
             && !(module_inst->export_functions = export_functions_instantiate(
                      module, module_inst, module_inst->export_func_count,
-                     error_buf, error_buf_size)))
+                     error)))
 #if WASM_ENABLE_TAGS != 0
         || (module_inst->e->tag_count > 0
-            && !(module_inst->e->tags = tags_instantiate(
-                     module, module_inst, error_buf, error_buf_size)))
+            && !(module_inst->e->tags =
+                     tags_instantiate(module, module_inst, error)))
         || (module_inst->e->export_tag_count > 0
             && !(module_inst->e->export_tags = export_tags_instantiate(
                      module, module_inst, module_inst->e->export_tag_count,
-                     error_buf, error_buf_size)))
+                     error)))
 #endif
 #if WASM_ENABLE_MULTI_MODULE != 0
         || (module_inst->export_global_count > 0
             && !(module_inst->export_globals = export_globals_instantiate(
                      module, module_inst, module_inst->export_global_count,
-                     error_buf, error_buf_size)))
+                     error)))
 #endif
 #if WASM_ENABLE_MULTI_MEMORY != 0
         || (module_inst->export_memory_count > 0
             && !(module_inst->export_memories = export_memories_instantiate(
                      module, module_inst, module_inst->export_memory_count,
-                     error_buf, error_buf_size)))
+                     error)))
 #endif
     ) {
         goto fail;
@@ -3616,7 +3572,7 @@ wasm_instantiate(WASMModule *module, WASMModuleInstance *parent,
         bh_assert(global_data <= global_data_end);
     }
 
-    if (!check_linked_symbol(module_inst, error_buf, error_buf_size)) {
+    if (!check_linked_symbol(module_inst, error)) {
         goto fail;
     }
 
@@ -3644,8 +3600,7 @@ wasm_instantiate(WASMModule *module, WASMModuleInstance *parent,
     /* Set running mode before executing wasm functions */
     if (!set_running_mode(module_inst, wasm_runtime_get_default_running_mode(),
                           true)) {
-        set_error_buf(error_buf, error_buf_size,
-                      "set instance running mode failed");
+        set_error(error, "set instance running mode failed");
         goto fail;
     }
 
@@ -3681,7 +3636,7 @@ wasm_instantiate(WASMModule *module, WASMModuleInstance *parent,
            ref.i31 or an extern conversion as much as a ref.func -- and only
            the kind the loader recorded says what its raw WASMValue means. */
         if (!eval_const_expr(module, module_inst, globals, &table->init_expr,
-                             &init_value, error_buf, error_buf_size)) {
+                             &init_value, error)) {
             goto fail;
         }
 
@@ -3697,8 +3652,7 @@ wasm_instantiate(WASMModule *module, WASMModuleInstance *parent,
     /* Every element segment is evaluated here, once, before any of it is laid
        down: what the segments offer from now on is references, and an active
        segment reads its own out of the same place `table.init` would. */
-    if (!wasm_resolve_elem_segments(module_inst, globals, error_buf,
-                                    error_buf_size)) {
+    if (!wasm_resolve_elem_segments(module_inst, globals, error)) {
         goto fail;
     }
 #endif
@@ -3745,16 +3699,14 @@ wasm_instantiate(WASMModule *module, WASMModuleInstance *parent,
 #if WASM_ENABLE_GC == 0
         if (tbl_elem_type != VALUE_TYPE_FUNCREF
             && tbl_elem_type != VALUE_TYPE_EXTERNREF) {
-            set_error_buf(error_buf, error_buf_size,
-                          "type mismatch: elements segment does not fit");
+            set_error(error, "type mismatch: elements segment does not fit");
             goto fail;
         }
 #elif WASM_ENABLE_GC != 0
         if (!wasm_reftype_is_subtype_of(
                 table_seg->elem_type, table_seg->elem_ref_type, tbl_elem_type,
                 tbl_elem_ref_type, module->types, module->type_count)) {
-            set_error_buf(error_buf, error_buf_size,
-                          "type mismatch: elements segment does not fit");
+            set_error(error, "type mismatch: elements segment does not fit");
             goto fail;
         }
 #endif
@@ -3777,8 +3729,7 @@ wasm_instantiate(WASMModule *module, WASMModuleInstance *parent,
 #endif
 
         if (!eval_const_expr(module, module_inst, globals,
-                             &table_seg->base_offset, &offset_value, error_buf,
-                             error_buf_size)) {
+                             &table_seg->base_offset, &offset_value, error)) {
             goto fail;
         }
 
@@ -3786,8 +3737,8 @@ wasm_instantiate(WASMModule *module, WASMModuleInstance *parent,
             if (!globals
                 || globals[table_seg->base_offset.u.unary.v.global_index].type
                        != VALUE_TYPE_I32) {
-                set_error_buf(error_buf, error_buf_size,
-                              "type mismatch: elements segment does not fit");
+                set_error(error,
+                          "type mismatch: elements segment does not fit");
                 goto fail;
             }
         }
@@ -3797,11 +3748,9 @@ wasm_instantiate(WASMModule *module, WASMModuleInstance *parent,
             LOG_DEBUG("base_offset(%d) > table->cur_size(%d)", offset_value.i32,
                       table->cur_size);
 #if WASM_ENABLE_REF_TYPES != 0 || WASM_ENABLE_GC != 0
-            set_error_buf(error_buf, error_buf_size,
-                          "out of bounds table access");
+            set_error_trap(error, WASM_EXCE_TABLE_OUT_OF_BOUNDS);
 #else
-            set_error_buf(error_buf, error_buf_size,
-                          "type mismatch: elements segment does not fit");
+            set_error(error, "type mismatch: elements segment does not fit");
 #endif
             goto fail;
         }
@@ -3812,11 +3761,9 @@ wasm_instantiate(WASMModule *module, WASMModuleInstance *parent,
             LOG_DEBUG("base_offset(%d) + length(%d)> table->cur_size(%d)",
                       offset_value.i32, length, table->cur_size);
 #if WASM_ENABLE_REF_TYPES != 0 || WASM_ENABLE_GC != 0
-            set_error_buf(error_buf, error_buf_size,
-                          "out of bounds table access");
+            set_error_trap(error, WASM_EXCE_TABLE_OUT_OF_BOUNDS);
 #else
-            set_error_buf(error_buf, error_buf_size,
-                          "type mismatch: elements segment does not fit");
+            set_error(error, "type mismatch: elements segment does not fit");
 #endif
             goto fail;
         }
@@ -3882,8 +3829,7 @@ wasm_instantiate(WASMModule *module, WASMModuleInstance *parent,
                                           : is_valid_i32_offset(offset_flag)));
 
         if (!eval_const_expr(module, module_inst, globals,
-                             &data_seg->base_offset, &offset_value, error_buf,
-                             error_buf_size)) {
+                             &data_seg->base_offset, &offset_value, error)) {
             goto fail;
         }
 
@@ -3892,8 +3838,7 @@ wasm_instantiate(WASMModule *module, WASMModuleInstance *parent,
                 || globals[data_seg->base_offset.u.unary.v.global_index].type
                        != (memory->is_memory64 ? VALUE_TYPE_I64
                                                : VALUE_TYPE_I32)) {
-                set_error_buf(error_buf, error_buf_size,
-                              "data segment does not fit");
+                set_error(error, "data segment does not fit");
                 goto fail;
             }
         }
@@ -3917,11 +3862,9 @@ wasm_instantiate(WASMModule *module, WASMModuleInstance *parent,
                       memory_size);
 #endif
 #if WASM_ENABLE_REF_TYPES != 0 || WASM_ENABLE_GC != 0
-            set_error_buf(error_buf, error_buf_size,
-                          "out of bounds memory access");
+            set_error_trap(error, WASM_EXCE_MEMORY_OUT_OF_BOUNDS);
 #else
-            set_error_buf(error_buf, error_buf_size,
-                          "data segment does not fit");
+            set_error(error, "data segment does not fit");
 #endif
             goto fail;
         }
@@ -3938,11 +3881,9 @@ wasm_instantiate(WASMModule *module, WASMModuleInstance *parent,
                       base_offset, length, memory_size);
 #endif
 #if WASM_ENABLE_REF_TYPES != 0 || WASM_ENABLE_GC != 0
-            set_error_buf(error_buf, error_buf_size,
-                          "out of bounds memory access");
+            set_error_trap(error, WASM_EXCE_MEMORY_OUT_OF_BOUNDS);
 #else
-            set_error_buf(error_buf, error_buf_size,
-                          "data segment does not fit");
+            set_error(error, "data segment does not fit");
 #endif
             goto fail;
         }
@@ -3965,9 +3906,12 @@ wasm_instantiate(WASMModule *module, WASMModuleInstance *parent,
 #endif
     if (!execute_post_instantiate_functions(module_inst, is_sub_inst,
                                             exec_env_main)) {
+        WASMException exception;
+
         wasm_explain_failed_call(module_inst);
-        set_error_buf(error_buf, error_buf_size,
-                      module_inst->cur_exception.text);
+        wasm_copy_exception(module_inst, &exception);
+        wasm_set_error_trap(error, INSTANTIATE_FAILED, exception.id,
+                            exception.text);
         goto fail;
     }
 
@@ -4160,7 +4104,7 @@ wasm_lookup_table(const WASMModuleInstance *module_inst, WASMName name)
 {
     const WASMExport *export =
         loader_find_export((WASMModuleCommon *)module_inst->module,
-                           wasm_name_of(""), name, EXPORT_KIND_TABLE, NULL, 0);
+                           wasm_name_of(""), name, EXPORT_KIND_TABLE, NULL);
 
     return export ? module_inst->tables[export->index] : NULL;
 }
@@ -4995,8 +4939,7 @@ wasm_get_module_inst_mem_consumption(const WASMModuleInstance *module_inst,
 #if WASM_ENABLE_COPY_CALL_STACK != 0
 uint32
 wasm_interp_copy_callstack(WASMExecEnv *exec_env, WASMCApiFrame *buffer,
-                           uint32 length, uint32 skip_n, char *error_buf,
-                           uint32_t error_buf_size)
+                           uint32 length, uint32 skip_n, WASMError *error)
 {
     /*
      * Note for devs: please refrain from such modifications inside of

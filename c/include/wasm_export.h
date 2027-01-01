@@ -586,14 +586,13 @@ wasm_runtime_set_module_reader(const module_reader reader,
  *
  * @param module_name indicate a name
  * @param module the target module
- * @param error_buf output of the exception info
- * @param error_buf_size the size of the exception string
+ * @param error output of why it failed, or NULL
  *
  * @return true means success, false means failed
  */
 WASM_RUNTIME_API_EXTERN bool
 wasm_runtime_register_module(WASMName module_name, wasm_module_t module,
-                             char *error_buf, uint32_t error_buf_size);
+                             WASMError *error);
 
 /**
  * Check if there is already a loaded module named module_name in the
@@ -638,21 +637,19 @@ wasm_runtime_unload_registered_module(wasm_module_t module);
  *        change its content for footprint and performance purpose, and
  *        it must be referenceable until wasm_runtime_unload is called
  * @param size the size of the buffer
- * @param error_buf output of the exception info
- * @param error_buf_size the size of the exception string
+ * @param error output of why it failed, or NULL
  *
  * @return return WASM module loaded, NULL if failed
  */
 WASM_RUNTIME_API_EXTERN wasm_module_t
-wasm_runtime_load(uint8_t *buf, uint32_t size, char *error_buf,
-                  uint32_t error_buf_size);
+wasm_runtime_load(uint8_t *buf, uint32_t size, WASMError *error);
 
 /**
  * Load a WASM module with specified load argument.
  */
 WASM_RUNTIME_API_EXTERN wasm_module_t
 wasm_runtime_load_ex(uint8_t *buf, uint32_t size, const LoadArgs *args,
-                     char *error_buf, uint32_t error_buf_size);
+                     WASMError *error);
 
 /**
  * Resolve symbols for a previously loaded WASM module. Only useful when the
@@ -665,14 +662,13 @@ wasm_runtime_resolve_symbols(wasm_module_t module);
  *
  * @param section_list the section list which contains each section data
  * @param is_aot whether the section list is AOT section list
- * @param error_buf output of the exception info
- * @param error_buf_size the size of the exception string
+ * @param error output of why it failed, or NULL
  *
  * @return return WASM module loaded, NULL if failed
  */
 WASM_RUNTIME_API_EXTERN wasm_module_t
 wasm_runtime_load_from_sections(wasm_section_list_t section_list, bool is_aot,
-                                char *error_buf, uint32_t error_buf_size);
+                                WASMError *error);
 
 /**
  * Unload a WASM module. In a build with SWASM_BUILD_MULTI_MODULE it does
@@ -760,16 +756,14 @@ wasm_runtime_set_wasi_ns_lookup_pool(wasm_module_t module,
  * @param host_managed_heap_size the default heap size of the module instance,
  *        a heap will be created besides the app memory space. Both wasm app
  *        and native function can allocate memory from the heap.
- * @param error_buf buffer to output the error info if failed
- * @param error_buf_size the size of the error buffer
+ * @param error output of why it failed, or NULL
  *
  * @return return the instantiated WASM module instance, NULL if failed
  */
 WASM_RUNTIME_API_EXTERN wasm_module_inst_t
 wasm_runtime_instantiate(const wasm_module_t module,
                          uint32_t default_stack_size,
-                         uint32_t host_managed_heap_size, char *error_buf,
-                         uint32_t error_buf_size);
+                         uint32_t host_managed_heap_size, WASMError *error);
 
 /**
  * Instantiate a WASM module, with specified instantiation arguments
@@ -779,8 +773,7 @@ wasm_runtime_instantiate(const wasm_module_t module,
  */
 WASM_RUNTIME_API_EXTERN wasm_module_inst_t
 wasm_runtime_instantiate_ex(const wasm_module_t module,
-                            const InstantiationArgs *args, char *error_buf,
-                            uint32_t error_buf_size);
+                            const InstantiationArgs *args, WASMError *error);
 
 /**
  * Create an InstantiationArgs2 object with default parameters.
@@ -885,7 +878,7 @@ wasm_runtime_instantiation_args_set_wasi_ns_lookup_pool(
 WASM_RUNTIME_API_EXTERN wasm_module_inst_t
 wasm_runtime_instantiate_ex2(const wasm_module_t module,
                              const struct InstantiationArgs2 *args,
-                             char *error_buf, uint32_t error_buf_size);
+                             WASMError *error);
 
 /**
  * Set the running mode of a WASM module instance, override the
@@ -1061,7 +1054,7 @@ wasm_runtime_destroy_exec_env(wasm_exec_env_t exec_env);
 WASM_RUNTIME_API_EXTERN uint32_t
 wasm_copy_callstack(const wasm_exec_env_t exec_env, WASMCApiFrame *buffer,
                     const uint32_t length, const uint32_t skip_n,
-                    char *error_buf, uint32_t error_buf_size);
+                    WASMError *error);
 
 /**
  * What gets a call from the host that ends with an exception, on the thread of
@@ -2442,7 +2435,7 @@ wasm_runtime_end_blocking_op(wasm_exec_env_t exec_env);
 
 WASM_RUNTIME_API_EXTERN bool
 wasm_runtime_set_module_name(wasm_module_t module, WASMName name,
-                             char *error_buf, uint32_t error_buf_size);
+                             WASMError *error);
 
 /* return the most recently set module name or "" if never set before */
 WASM_RUNTIME_API_EXTERN WASMName

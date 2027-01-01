@@ -60,7 +60,7 @@ struct addr_pool {
 
 bool
 fd_table_init(struct fd_table *);
-bool
+__wasi_errno_t
 fd_table_insert_existing(struct fd_table *, __wasi_fd_t, os_file_handle,
                          bool is_stdio);
 bool
@@ -81,7 +81,7 @@ fd_prestats_destroy(struct fd_prestats *pt);
 
 bool
 addr_pool_init(struct addr_pool *);
-bool
+__wasi_errno_t
 addr_pool_insert(struct addr_pool *, const char *, uint8 mask);
 bool
 addr_pool_search(struct addr_pool *, const char *);

@@ -707,13 +707,12 @@ wasm_runtime_is_xip_file(const uint8 *buf, uint32 size);
 
 /* See wasm_export.h for description */
 WASM_RUNTIME_API_EXTERN WASMModuleCommon *
-wasm_runtime_load(uint8 *buf, uint32 size, char *error_buf,
-                  uint32 error_buf_size);
+wasm_runtime_load(uint8 *buf, uint32 size, WASMError *error);
 
 /* See wasm_export.h for description */
 WASM_RUNTIME_API_EXTERN WASMModuleCommon *
 wasm_runtime_load_from_sections(WASMSection *section_list, bool is_aot,
-                                char *error_buf, uint32 error_buf_size);
+                                WASMError *error);
 
 /* See wasm_export.h for description */
 WASM_RUNTIME_API_EXTERN void
@@ -730,7 +729,7 @@ wasm_runtime_instantiate_internal(WASMModuleCommon *module,
                                   WASMModuleInstanceCommon *parent,
                                   WASMExecEnv *exec_env_main,
                                   const struct InstantiationArgs2 *args,
-                                  char *error_buf, uint32 error_buf_size);
+                                  WASMError *error);
 
 /* Internal API */
 void
@@ -740,14 +739,12 @@ wasm_runtime_deinstantiate_internal(WASMModuleInstanceCommon *module_inst,
 /* See wasm_export.h for description */
 WASM_RUNTIME_API_EXTERN WASMModuleInstanceCommon *
 wasm_runtime_instantiate(WASMModuleCommon *module, uint32 default_stack_size,
-                         uint32 host_managed_heap_size, char *error_buf,
-                         uint32 error_buf_size);
+                         uint32 host_managed_heap_size, WASMError *error);
 
 /* See wasm_export.h for description */
 WASM_RUNTIME_API_EXTERN WASMModuleInstanceCommon *
 wasm_runtime_instantiate_ex(WASMModuleCommon *module,
-                            const InstantiationArgs *args, char *error_buf,
-                            uint32 error_buf_size);
+                            const InstantiationArgs *args, WASMError *error);
 
 /* See wasm_export.h for description */
 WASM_RUNTIME_API_EXTERN
@@ -828,7 +825,7 @@ wasm_runtime_instantiation_args_set_wasi_ns_lookup_pool(
 WASM_RUNTIME_API_EXTERN WASMModuleInstanceCommon *
 wasm_runtime_instantiate_ex2(WASMModuleCommon *module,
                              const struct InstantiationArgs2 *args,
-                             char *error_buf, uint32 error_buf_size);
+                             WASMError *error);
 
 /* See wasm_export.h for description */
 WASM_RUNTIME_API_EXTERN bool
@@ -898,8 +895,7 @@ wasm_runtime_destroy_exec_env(WASMExecEnv *exec_env);
 #if WASM_ENABLE_COPY_CALL_STACK != 0
 WASM_RUNTIME_API_EXTERN uint32_t
 wasm_copy_callstack(const wasm_exec_env_t exec_env, WASMCApiFrame *buffer,
-                    const uint32 length, const uint32 skip_n, char *error_buf,
-                    uint32 error_buf_size);
+                    const uint32 length, const uint32 skip_n, WASMError *error);
 #endif // WASM_ENABLE_COPY_CALL_STACK
 
 /* See wasm_export.h for description */
@@ -1119,7 +1115,7 @@ wasm_runtime_register_module_internal(WASMName module_name,
                                       WASMModuleCommon *module,
                                       uint8 *orig_file_buf,
                                       uint32 orig_file_buf_size,
-                                      char *error_buf, uint32 error_buf_size);
+                                      WASMError *error);
 
 void
 wasm_runtime_unregister_module(const WASMModuleCommon *module);
@@ -1136,8 +1132,7 @@ void
 wasm_runtime_unlock_registered_modules(void);
 
 bool
-wasm_runtime_add_loading_module(WASMName module_name, char *error_buf,
-                                uint32 error_buf_size);
+wasm_runtime_add_loading_module(WASMName module_name, WASMError *error);
 
 void
 wasm_runtime_delete_loading_module(WASMName module_name);
@@ -1159,14 +1154,13 @@ wasm_runtime_register_sub_module(const WASMModuleCommon *parent_module,
 
 WASMModuleCommon *
 wasm_runtime_load_depended_module(const WASMModuleCommon *parent_module,
-                                  WASMName sub_module_name, char *error_buf,
-                                  uint32 error_buf_size);
+                                  WASMName sub_module_name, WASMError *error);
 
 bool
 wasm_runtime_sub_module_instantiate(WASMModuleCommon *module,
                                     WASMModuleInstanceCommon *module_inst,
                                     const struct InstantiationArgs2 *args,
-                                    char *error_buf, uint32 error_buf_size);
+                                    WASMError *error);
 void
 wasm_runtime_sub_module_deinstantiate(WASMModuleInstanceCommon *module_inst);
 
@@ -1186,8 +1180,7 @@ wasm_runtime_find_module_inst(WASMModuleInstanceCommon *module_inst,
 #if WASM_ENABLE_LIBC_WASI != 0 || WASM_ENABLE_MULTI_MODULE != 0
 WASMExport *
 loader_find_export(const WASMModuleCommon *module, WASMName module_name,
-                   WASMName field_name, uint8 export_kind, char *error_buf,
-                   uint32 error_buf_size);
+                   WASMName field_name, uint8 export_kind, WASMError *error);
 #endif /* WASM_ENABLE_MULTI_MODULE */
 
 bool
@@ -1238,8 +1231,7 @@ wasm_runtime_init_wasi(WASMModuleInstanceCommon *module_inst,
                        uint32 addr_pool_size, const char *ns_lookup_pool[],
                        uint32 ns_lookup_pool_size, char *argv[], uint32 argc,
                        os_raw_file_handle stdinfd, os_raw_file_handle stdoutfd,
-                       os_raw_file_handle stderrfd, char *error_buf,
-                       uint32 error_buf_size);
+                       os_raw_file_handle stderrfd, WASMError *error);
 
 void
 wasm_runtime_destroy_wasi(WASMModuleInstanceCommon *module_inst);
@@ -1270,7 +1262,7 @@ wasm_runtime_get_gc_heap_handle(WASMModuleInstanceCommon *module_inst);
 bool
 wasm_runtime_create_gc_heap(WASMModuleInstanceCommon *module_inst,
                             const struct InstantiationArgs2 *args,
-                            char *error_buf, uint32 error_buf_size);
+                            WASMError *error);
 
 void
 wasm_runtime_destroy_gc_heap(WASMModuleInstanceCommon *module_inst);

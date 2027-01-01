@@ -43,9 +43,9 @@ class wasm_running_modes_test_suite : public testing::TestWithParam<RunningMode>
         if (!wasm_file_buf)
             goto fail;
 
-        if (!(module = wasm_runtime_load(wasm_file_buf, wasm_file_size,
-                                         error_buf, sizeof(error_buf)))) {
-            printf("Load wasm module failed. error: %s\n", error_buf);
+        if (!(module =
+                  wasm_runtime_load(wasm_file_buf, wasm_file_size, &error))) {
+            printf("Load wasm module failed. error: %s\n", error.text);
             goto fail;
         }
         return true;
@@ -59,10 +59,9 @@ class wasm_running_modes_test_suite : public testing::TestWithParam<RunningMode>
 
     bool init_exec_env()
     {
-        if (!(module_inst =
-                  wasm_runtime_instantiate(module, stack_size, heap_size,
-                                           error_buf, sizeof(error_buf)))) {
-            printf("Instantiate wasm module failed. error: %s\n", error_buf);
+        if (!(module_inst = wasm_runtime_instantiate(module, stack_size,
+                                                     heap_size, &error))) {
+            printf("Instantiate wasm module failed. error: %s\n", error.text);
             goto fail;
         }
         if (!(exec_env =
@@ -214,7 +213,7 @@ class wasm_running_modes_test_suite : public testing::TestWithParam<RunningMode>
     wasm_module_t module = NULL;
     wasm_module_inst_t module_inst = NULL;
     wasm_exec_env_t exec_env = NULL;
-    char error_buf[128];
+    WASMError error = {};
     char global_heap_buf[512 * 1024];
     uint32_t stack_size = 8092, heap_size = 8092;
     bool cleanup = true;

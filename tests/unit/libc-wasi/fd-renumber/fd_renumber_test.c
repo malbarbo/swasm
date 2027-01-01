@@ -135,7 +135,8 @@ test_renumber_SameFd_Succeeds(void **state)
 {
     struct fixture *f = (struct fixture *)*state;
 
-    assert_true(fd_table_insert_existing(&f->ft, 3, 100, false));
+    assert_int_equal(fd_table_insert_existing(&f->ft, 3, 100, false),
+                     __WASI_ESUCCESS);
     assert_int_equal(f->ft.used, 1);
 
     assert_int_equal(
@@ -164,7 +165,8 @@ test_renumber_SamePreopenFd_KeepsPrestat(void **state)
     struct fixture *f = (struct fixture *)*state;
     struct fd_prestat *pre = NULL;
 
-    assert_true(fd_table_insert_existing(&f->ft, 3, 100, false));
+    assert_int_equal(fd_table_insert_existing(&f->ft, 3, 100, false),
+                     __WASI_ESUCCESS);
     assert_true(fd_prestats_insert(&f->pt, "/", 3));
 
     assert_int_equal(
@@ -182,8 +184,10 @@ test_renumber_DistinctFds_DecrementsUsedOnce(void **state)
 {
     struct fixture *f = (struct fixture *)*state;
 
-    assert_true(fd_table_insert_existing(&f->ft, 3, 100, false));
-    assert_true(fd_table_insert_existing(&f->ft, 4, 101, false));
+    assert_int_equal(fd_table_insert_existing(&f->ft, 3, 100, false),
+                     __WASI_ESUCCESS);
+    assert_int_equal(fd_table_insert_existing(&f->ft, 4, 101, false),
+                     __WASI_ESUCCESS);
     assert_int_equal(f->ft.used, 2);
 
     assert_int_equal(
@@ -205,10 +209,12 @@ test_renumber_Loop_NoHang(void **state)
     __wasi_fd_t unused = 0;
     int i;
 
-    assert_true(fd_table_insert_existing(&f->ft, 3, 100, false));
+    assert_int_equal(fd_table_insert_existing(&f->ft, 3, 100, false),
+                     __WASI_ESUCCESS);
 
     for (i = 0; i < 16; i++) {
-        assert_true(fd_table_insert_existing(&f->ft, 4, 200 + i, false));
+        assert_int_equal(fd_table_insert_existing(&f->ft, 4, 200 + i, false),
+                         __WASI_ESUCCESS);
         assert_int_equal(
             wasmtime_ssp_fd_renumber(TEST_EXEC_ENV, &f->ft, &f->pt, 4, 3),
             __WASI_ESUCCESS);

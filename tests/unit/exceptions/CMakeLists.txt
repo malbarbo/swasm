@@ -22,6 +22,8 @@ target_link_libraries(exceptions_test gtest_main)
 
 unit_test_copy_wasm_files(exceptions_test
   FILES ${CMAKE_CURRENT_SOURCE_DIR}/wasm-apps/traps.wasm
-        ${CMAKE_CURRENT_SOURCE_DIR}/wasm-apps/calls_traps.wasm)
+        ${CMAKE_CURRENT_SOURCE_DIR}/wasm-apps/calls_traps.wasm
+        ${CMAKE_CURRENT_SOURCE_DIR}/wasm-apps/constants.wasm
+        ${CMAKE_CURRENT_SOURCE_DIR}/wasm-apps/functions.wasm)
 
 gtest_discover_tests(exceptions_test)

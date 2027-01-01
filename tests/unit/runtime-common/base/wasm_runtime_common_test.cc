@@ -136,20 +136,18 @@ static wasm_module_inst_t
 instantiate_module_malloc(const std::string &file, wasm_module_t *p_module,
                           unsigned char **p_buf)
 {
-    char error_buf[128] = { 0 };
+    WASMError error = {};
     uint32 buf_size = 0;
 
     *p_buf = (unsigned char *)bh_read_file_to_buffer(file.c_str(), &buf_size);
     if (!*p_buf)
         return nullptr;
 
-    *p_module =
-        wasm_runtime_load(*p_buf, buf_size, error_buf, sizeof(error_buf));
+    *p_module = wasm_runtime_load(*p_buf, buf_size, &error);
     if (!*p_module)
         return nullptr;
 
-    return wasm_runtime_instantiate(*p_module, 8192, 0, error_buf,
-                                    sizeof(error_buf));
+    return wasm_runtime_instantiate(*p_module, 8192, 0, &error);
 }
 
 static void

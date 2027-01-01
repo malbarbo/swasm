@@ -130,20 +130,18 @@ load_module(Module &m, const char *name = MODULE_BASE)
     path += ".wasm";
 
     uint32 size = 0;
-    char error_buf[128] = { 0 };
+    WASMError error = {};
     m.file_buf = (uint8 *)bh_read_file_to_buffer(path.c_str(), &size);
     if (!m.file_buf) {
         return false;
     }
 
-    m.module =
-        wasm_runtime_load(m.file_buf, size, error_buf, sizeof(error_buf));
+    m.module = wasm_runtime_load(m.file_buf, size, &error);
     if (!m.module) {
         return false;
     }
 
-    m.inst = wasm_runtime_instantiate(m.module, 16 * 1024, 0, error_buf,
-                                      sizeof(error_buf));
+    m.inst = wasm_runtime_instantiate(m.module, 16 * 1024, 0, &error);
     if (!m.inst) {
         return false;
     }

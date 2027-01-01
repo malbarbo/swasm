@@ -56,8 +56,7 @@ class WasmGCTest : public testing::Test
         if (!wasm_file_buf)
             return false;
 
-        module = wasm_runtime_load(wasm_file_buf, wasm_file_size, error_buf,
-                                   sizeof(error_buf));
+        module = wasm_runtime_load(wasm_file_buf, wasm_file_size, &error);
         if (!module)
             return false;
 
@@ -71,15 +70,15 @@ class WasmGCTest : public testing::Test
     wasm_module_inst_t module_inst = NULL;
     wasm_function_inst_t func_inst = NULL;
     wasm_exec_env_t exec_env = NULL;
-    char error_buf[128];
+    WASMError error = {};
     char global_heap_buf[512 * 1024];
     bool cleanup = true;
 
   public:
     bool instantiate()
     {
-        module_inst = wasm_runtime_instantiate(module, 16 * 1024, 16 * 1024,
-                                               error_buf, sizeof(error_buf));
+        module_inst =
+            wasm_runtime_instantiate(module, 16 * 1024, 16 * 1024, &error);
         return module_inst != NULL;
     }
 
@@ -399,9 +398,8 @@ TEST_F(WasmGCTest, Test_reuse_holes)
 TEST_F(WasmGCTest, Test_get_table_func_inst_funcref_table)
 {
     ASSERT_TRUE(load_wasm_file("table_funcref.wasm"));
-    module_inst = wasm_runtime_instantiate(module, 8192, 8192, error_buf,
-                                           sizeof(error_buf));
-    ASSERT_NE(module_inst, nullptr) << error_buf;
+    module_inst = wasm_runtime_instantiate(module, 8192, 8192, &error);
+    ASSERT_NE(module_inst, nullptr) << error.text;
 
     EXPECT_NE(wasm_runtime_get_table_func_inst(module_inst, 1), nullptr);
     /* null element and out of range */
@@ -414,9 +412,8 @@ TEST_F(WasmGCTest, Test_get_table_func_inst_funcref_table)
 TEST_F(WasmGCTest, Test_get_table_func_inst_rejects_non_func_ref)
 {
     ASSERT_TRUE(load_wasm_file("table_anyref_i31.wasm"));
-    module_inst = wasm_runtime_instantiate(module, 8192, 8192, error_buf,
-                                           sizeof(error_buf));
-    ASSERT_NE(module_inst, nullptr) << error_buf;
+    module_inst = wasm_runtime_instantiate(module, 8192, 8192, &error);
+    ASSERT_NE(module_inst, nullptr) << error.text;
 
     exec_env = wasm_runtime_create_exec_env(module_inst, 8192);
     ASSERT_NE(exec_env, nullptr);
@@ -520,9 +517,8 @@ TEST_F(WasmGCTest, rec_group_beyond_section_count)
     }
     append_section(bytes, 0x01, vec(1, group));
 
-    module = wasm_runtime_load(bytes.data(), (uint32)bytes.size(), error_buf,
-                               sizeof(error_buf));
-    ASSERT_NE(module, nullptr) << error_buf;
+    module = wasm_runtime_load(bytes.data(), (uint32)bytes.size(), &error);
+    ASSERT_NE(module, nullptr) << error.text;
 
     WASMModule *wasm_module = (WASMModule *)module;
 

@@ -84,23 +84,21 @@ class LibcWasiTest : public ::testing::Test
                      uint32_t addr_pool_size = 0)
     {
         uint32_t buf_size = 0;
-        char error_buf[256] = { 0 };
+        WASMError error = {};
 
         file_buf = (uint8_t *)bh_read_file_to_buffer(wasm_file, &buf_size);
         ASSERT_NE(file_buf, nullptr) << "Cannot read " << wasm_file;
 
-        module =
-            wasm_runtime_load(file_buf, buf_size, error_buf, sizeof(error_buf));
-        ASSERT_NE(module, nullptr) << "Load failed: " << error_buf;
+        module = wasm_runtime_load(file_buf, buf_size, &error);
+        ASSERT_NE(module, nullptr) << "Load failed: " << error.text;
 
         wasm_runtime_set_wasi_args(module, nullptr, 0, nullptr, 0, nullptr, 0);
         if (addr_pool != nullptr)
             wasm_runtime_set_wasi_addr_pool(module, (const char **)addr_pool,
                                             addr_pool_size);
 
-        inst = wasm_runtime_instantiate(module, STACK_SIZE, HEAP_SIZE,
-                                        error_buf, sizeof(error_buf));
-        ASSERT_NE(inst, nullptr) << "Instantiate failed: " << error_buf;
+        inst = wasm_runtime_instantiate(module, STACK_SIZE, HEAP_SIZE, &error);
+        ASSERT_NE(inst, nullptr) << "Instantiate failed: " << error.text;
 
         exec_env = wasm_runtime_create_exec_env(inst, STACK_SIZE);
         ASSERT_NE(exec_env, nullptr);

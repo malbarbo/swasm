@@ -593,11 +593,10 @@ wasm_load(uint8 *buf, uint32 size,
 #if WASM_ENABLE_MULTI_MODULE != 0
           bool main_module,
 #endif
-          const LoadArgs *args, char *error_buf, uint32 error_buf_size);
+          const LoadArgs *args, WASMError *error);
 
 WASMModule *
-wasm_load_from_sections(WASMSection *section_list, char *error_buf,
-                        uint32 error_buf_size);
+wasm_load_from_sections(WASMSection *section_list, WASMError *error);
 
 void
 wasm_unload(WASMModule *module);
@@ -612,8 +611,7 @@ wasm_resolve_import_func(const WASMModule *module,
 WASMModuleInstance *
 wasm_instantiate(WASMModule *module, WASMModuleInstance *parent,
                  WASMExecEnv *exec_env_main,
-                 const struct InstantiationArgs2 *args, char *error_buf,
-                 uint32 error_buf_size);
+                 const struct InstantiationArgs2 *args, WASMError *error);
 
 void
 wasm_dump_perf_profiling(const WASMModuleInstance *module_inst);
@@ -702,6 +700,10 @@ wasm_copy_exception(WASMModuleInstance *module_inst, WASMException *exception);
 void
 wasm_store_exception(WASMModuleInstance *module_inst,
                      const WASMException *exception);
+
+/* The text that id has in the list */
+const char *
+wasm_exception_text(WASMExceptionId id);
 
 /* The exception id, with its own text if text is NULL */
 WASMException
@@ -960,7 +962,7 @@ wasm_link_table_elem(WASMModuleInstance *module_inst, table_elem_type_t elem,
 #if WASM_ENABLE_GC != 0
 void *
 wasm_create_func_obj(WASMModuleInstance *module_inst, uint32 func_idx,
-                     bool throw_exce, char *error_buf, uint32 error_buf_size);
+                     bool throw_exce, WASMError *error);
 
 #if WASM_ENABLE_MULTI_MODULE != 0
 /**
@@ -984,8 +986,7 @@ wasm_link_func_obj(WASMModuleInstance *module_inst, WASMFuncObjectRef func_obj,
    on the instance, in `e->common.elem_seg_refs`. */
 bool
 wasm_resolve_elem_segments(WASMModuleInstance *module_inst,
-                           WASMGlobalInstance *globals, char *error_buf,
-                           uint32 error_buf_size);
+                           WASMGlobalInstance *globals, WASMError *error);
 
 /* Forget the references of one element segment. The segment has been dropped
    -- by `elem.drop`, or by instantiation for an active or a declarative one --
@@ -1060,8 +1061,7 @@ wasm_interp_report_stop(WASMModuleInstance *module_inst,
 #if WASM_ENABLE_COPY_CALL_STACK != 0
 uint32
 wasm_interp_copy_callstack(WASMExecEnv *exec_env, WASMCApiFrame *buffer,
-                           uint32 length, uint32 skip_n, char *error_buf,
-                           uint32_t error_buf_size);
+                           uint32 length, uint32 skip_n, WASMError *error);
 #endif // WASM_ENABLE_COPY_CALL_STACK
 
 bool
@@ -1129,8 +1129,7 @@ exception_unlock(WASMModuleInstance *module_inst);
 #endif
 
 bool
-wasm_set_module_name(WASMModule *module, WASMName name, char *error_buf,
-                     uint32_t error_buf_size);
+wasm_set_module_name(WASMModule *module, WASMName name, WASMError *error);
 
 WASMName
 wasm_get_module_name(WASMModule *module);

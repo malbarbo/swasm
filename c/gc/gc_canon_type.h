@@ -37,7 +37,7 @@ wasm_canon_types_destroy(void);
  */
 bool
 wasm_canon_types_add_group(WASMType *const *types, uint32 begin,
-                           char *error_buf, uint32 error_buf_size);
+                           WASMError *error);
 
 /**
  * Count one user less of the entry of a rec group, and free it with the last

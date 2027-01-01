@@ -31,17 +31,16 @@ static int32_t
 instantiate_trapping_start(wasm_exec_env_t exec_env)
 {
     Bytes bytes = module_with_trapping_start();
-    char error_buf[128] = { 0 };
-    wasm_module_t module = wasm_runtime_load(
-        bytes.data(), (uint32_t)bytes.size(), error_buf, sizeof(error_buf));
+    WASMError error = {};
+    wasm_module_t module =
+        wasm_runtime_load(bytes.data(), (uint32_t)bytes.size(), &error);
 
     (void)exec_env;
     if (!module)
         return 1;
-    wasm_module_inst_t inst =
-        wasm_runtime_instantiate(module, 8192, 0, error_buf, sizeof(error_buf));
+    wasm_module_inst_t inst = wasm_runtime_instantiate(module, 8192, 0, &error);
     if (inst)
         wasm_runtime_deinstantiate(inst);
     wasm_runtime_unload(module);
-    return inst ? 2 : strstr(error_buf, "unreachable") ? 7 : 3;
+    return inst ? 2 : strstr(error.text, "unreachable") ? 7 : 3;
 }

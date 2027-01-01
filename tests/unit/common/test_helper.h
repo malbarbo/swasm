@@ -67,7 +67,7 @@ class WasmModule
   public:
     WasmModule(uint8_t *buffer, uint32_t size)
     {
-        module_ = wasm_runtime_load(buffer, size, NULL, 0);
+        module_ = wasm_runtime_load(buffer, size, NULL);
     }
 
     ~WasmModule() { wasm_runtime_unload(module_); }
@@ -84,8 +84,8 @@ class WasmInstance
     WasmInstance(WasmModule &module, uint32_t stack_size = 8192,
                  uint32_t heap_size = 8192)
     {
-        module_inst_ = wasm_runtime_instantiate(module.get(), stack_size,
-                                                heap_size, NULL, 0);
+        module_inst_ =
+            wasm_runtime_instantiate(module.get(), stack_size, heap_size, NULL);
     }
 
     ~WasmInstance() { wasm_runtime_deinstantiate(module_inst_); }

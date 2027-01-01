@@ -87,7 +87,7 @@ class WasiTest : public ::testing::Test
     wasm_module_t module = nullptr;
     wasm_module_inst_t inst = nullptr;
     wasm_exec_env_t exec_env = nullptr;
-    char error[256] = { 0 };
+    WASMError error = {};
     std::string trap;
 
     void SetUp() override
@@ -118,11 +118,11 @@ class WasiTest : public ::testing::Test
 
         file_buf = (uint8_t *)bh_read_file_to_buffer(path.c_str(), &size);
         ASSERT_NE(nullptr, file_buf) << path;
-        module = wasm_runtime_load(file_buf, size, error, sizeof(error));
-        ASSERT_NE(nullptr, module) << error;
+        module = wasm_runtime_load(file_buf, size, &error);
+        ASSERT_NE(nullptr, module) << error.text;
     }
 
-    /* Leave `inst` null and the reason in `error` when it cannot */
+    /* Leave `inst` null and the reason in `error.text` when it cannot */
     void try_instantiate(const InstanceOptions &options)
     {
         std::vector<const char *> args = pointers(options.args),
@@ -143,8 +143,7 @@ class WasiTest : public ::testing::Test
                                                      (uint32_t)dirs.size());
         wasm_runtime_instantiation_args_set_wasi_stdio(
             inst_args, options.stdio[0], options.stdio[1], options.stdio[2]);
-        inst = wasm_runtime_instantiate_ex2(module, inst_args, error,
-                                            sizeof(error));
+        inst = wasm_runtime_instantiate_ex2(module, inst_args, &error);
         wasm_runtime_instantiation_args_destroy(inst_args);
     }
 
@@ -152,7 +151,7 @@ class WasiTest : public ::testing::Test
     {
         ASSERT_NO_FATAL_FAILURE(load(name));
         ASSERT_NO_FATAL_FAILURE(try_instantiate(options));
-        ASSERT_NE(nullptr, inst) << error;
+        ASSERT_NE(nullptr, inst) << error.text;
         exec_env = wasm_runtime_create_exec_env(inst, STACK_SIZE);
         ASSERT_NE(nullptr, exec_env);
     }

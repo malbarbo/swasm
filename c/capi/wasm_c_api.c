@@ -9,6 +9,7 @@
 
 #include "util/bh_assert.h"
 #include "include/wasm_export.h"
+#include "runtime/wasm_error.h"
 #include "runtime/wasm_memory.h"
 #include "interp/wasm_runtime.h"
 #if WASM_ENABLE_GC != 0
@@ -2311,7 +2312,7 @@ module_to_module_ext(wasm_module_t *module)
 wasm_module_t *
 wasm_module_new_ex(wasm_store_t *store, wasm_byte_vec_t *binary, LoadArgs *args)
 {
-    char error_buf[128] = { 0 };
+    WASMError error = { 0 };
     wasm_module_ex_t *module_ex = NULL;
 
     bh_assert(singleton_engine);
@@ -2357,11 +2358,11 @@ wasm_module_new_ex(wasm_store_t *store, wasm_byte_vec_t *binary, LoadArgs *args)
 
     args->wasm_binary_freeable = !args->clone_wasm_binary;
     args->host_may_grow = true;
-    module_ex->module_comm_rt = wasm_runtime_load_ex(
-        (uint8 *)module_ex->binary->data, (uint32)module_ex->binary->size, args,
-        error_buf, (uint32)sizeof(error_buf));
+    module_ex->module_comm_rt =
+        wasm_runtime_load_ex((uint8 *)module_ex->binary->data,
+                             (uint32)module_ex->binary->size, args, &error);
     if (!(module_ex->module_comm_rt)) {
-        LOG_ERROR("%s", error_buf);
+        LOG_ERROR("%s", error.text);
         goto free_vec;
     }
 
@@ -2415,7 +2416,7 @@ wasm_module_validate(wasm_store_t *store, const wasm_byte_vec_t *binary)
 {
     wasm_byte_vec_t local_binary = { 0 };
     struct WASMModuleCommon *module_rt;
-    char error_buf[128] = { 0 };
+    WASMError error = { 0 };
     bool ret;
 
     bh_assert(singleton_engine);
@@ -2432,7 +2433,7 @@ wasm_module_validate(wasm_store_t *store, const wasm_byte_vec_t *binary)
         return false;
 
     module_rt = wasm_runtime_load((uint8 *)local_binary.data,
-                                  (uint32)local_binary.size, error_buf, 128);
+                                  (uint32)local_binary.size, &error);
     wasm_byte_vec_delete(&local_binary);
     if (module_rt) {
         wasm_runtime_unload(module_rt);
@@ -2440,7 +2441,7 @@ wasm_module_validate(wasm_store_t *store, const wasm_byte_vec_t *binary)
     }
     else {
         ret = false;
-        LOG_VERBOSE("%s", error_buf);
+        LOG_VERBOSE("%s", error.text);
     }
 
     return ret;
@@ -2670,8 +2671,7 @@ failed_importtype_new:
 /* Whether the API has the types of each export, or a message with the first one
    that it does not have */
 static bool
-check_export_types(const WASMModuleCommon *module_comm, char *error_buf,
-                   uint32 error_buf_size)
+check_export_types(const WASMModuleCommon *module_comm, WASMError *error)
 {
 #if WASM_ENABLE_GC != 0
     const WASMModule *module = (const WASMModule *)module_comm;
@@ -2712,19 +2712,19 @@ check_export_types(const WASMModuleCommon *module_comm, char *error_buf,
         for (j = 0; j < type_count; j++) {
             /* funcref has a kind of its own, and the others have this one */
             if (val_type_rt_2_valkind(types[j]) == WASM_EXTERNREF) {
-                snprintf(error_buf, error_buf_size,
-                         "with the GC, the C API does not have the type %s, "
-                         "of the export \"%.*s\"",
-                         wasm_loader_type_name(types[j]),
-                         WASM_NAME_ARGS(export->name));
+                wasm_set_error(
+                    error, WASM_ERROR_INVALID, "",
+                    "with the GC, the C API does not have the type %s, "
+                    "of the export \"%.*s\"",
+                    wasm_loader_type_name(types[j]),
+                    WASM_NAME_ARGS(export->name));
                 return false;
             }
         }
     }
 #else
     (void)module_comm;
-    (void)error_buf;
-    (void)error_buf_size;
+    (void)error;
 #endif
     return true;
 }
@@ -2732,7 +2732,7 @@ check_export_types(const WASMModuleCommon *module_comm, char *error_buf,
 void
 wasm_module_exports(const wasm_module_t *module, wasm_exporttype_vec_t *out)
 {
-    char error_buf[128] = { 0 };
+    WASMError error = { 0 };
     uint32 i, export_count = 0;
     wasm_byte_vec_t name = { 0 };
     wasm_externtype_t *extern_type = NULL;
@@ -2750,8 +2750,8 @@ wasm_module_exports(const wasm_module_t *module, wasm_exporttype_vec_t *out)
     }
     os_mutex_unlock(&module_ex->lock);
 
-    if (!check_export_types(*module, error_buf, sizeof(error_buf))) {
-        LOG_ERROR("%s failed: %s", __FUNCTION__, error_buf);
+    if (!check_export_types(*module, &error)) {
+        LOG_ERROR("%s failed: %s", __FUNCTION__, error.text);
         wasm_exporttype_vec_new_empty(out);
         return;
     }
@@ -2987,7 +2987,7 @@ wasm_shared_module_delete(own wasm_shared_module_t *shared_module)
 bool
 wasm_module_set_name(wasm_module_t *module, const char *name)
 {
-    char error_buf[256] = { 0 };
+    WASMError error = { 0 };
     wasm_module_ex_t *module_ex = NULL;
 
     if (!module)
@@ -2995,10 +2995,9 @@ wasm_module_set_name(wasm_module_t *module, const char *name)
 
     module_ex = module_to_module_ext(module);
     bool ret = wasm_runtime_set_module_name(module_ex->module_comm_rt,
-                                            wasm_name_of(name), error_buf,
-                                            sizeof(error_buf) - 1);
+                                            wasm_name_of(name), &error);
     if (!ret)
-        LOG_WARNING("set module name failed: %s", error_buf);
+        LOG_WARNING("set module name failed: %s", error.text);
     return ret;
 }
 
@@ -4690,8 +4689,8 @@ wasm_instance_new_with_args_ex(wasm_store_t *store, const wasm_module_t *module,
                                own wasm_trap_t **trap,
                                const InstantiationArgs *inst_args)
 {
-    char sub_error_buf[128] = { 0 };
-    char error_buf[256] = { 0 };
+    WASMError error = { 0 };
+    char text[sizeof(error.text) + 64];
     wasm_instance_t *instance = NULL;
     CApiFuncImport *func_import = NULL, *func_imports = NULL;
     CApiGlobalImport *global_imports = NULL;
@@ -4714,13 +4713,13 @@ wasm_instance_new_with_args_ex(wasm_store_t *store, const wasm_module_t *module,
     WASM_C_DUMP_PROC_MEM();
 
     /* before the start function runs */
-    if (!check_export_types(*module, sub_error_buf, sizeof(sub_error_buf)))
+    if (!check_export_types(*module, &error))
         goto failed;
 
     instance = malloc_internal(sizeof(wasm_instance_t));
     if (!instance) {
-        snprintf(sub_error_buf, sizeof(sub_error_buf),
-                 "Failed to malloc instance");
+        wasm_set_error(&error, WASM_ERROR_NO_MEMORY, "",
+                       "Failed to malloc instance");
         goto failed;
     }
 
@@ -4728,8 +4727,8 @@ wasm_instance_new_with_args_ex(wasm_store_t *store, const wasm_module_t *module,
         total_size = (uint64)sizeof(CApiGlobalImport)
                      * MODULE_INTERP(module)->import_global_count;
         if (total_size > 0 && !(global_imports = malloc_internal(total_size))) {
-            snprintf(sub_error_buf, sizeof(sub_error_buf),
-                     "Failed to create wasm-c-api global imports");
+            wasm_set_error(&error, WASM_ERROR_NO_MEMORY, "",
+                           "Failed to create wasm-c-api global imports");
             goto failed;
         }
     }
@@ -4737,14 +4736,14 @@ wasm_instance_new_with_args_ex(wasm_store_t *store, const wasm_module_t *module,
     /* executes the instantiate-time linking if provided */
     if (imports) {
         if (!do_link(instance, module, imports, global_imports)) {
-            snprintf(sub_error_buf, sizeof(sub_error_buf),
-                     "Failed to validate imports");
+            wasm_set_error(&error, WASM_ERROR_INVALID, "",
+                           "Failed to validate imports");
             goto failed;
         }
         /* before the start function, which may delete them */
         if (!keep_import_envs(instance, imports)) {
-            snprintf(sub_error_buf, sizeof(sub_error_buf),
-                     "Failed to keep the envs of the imports");
+            wasm_set_error(&error, WASM_ERROR_NO_MEMORY, "",
+                           "Failed to keep the envs of the imports");
             goto failed;
         }
     }
@@ -4759,8 +4758,8 @@ wasm_instance_new_with_args_ex(wasm_store_t *store, const wasm_module_t *module,
     total_size = (uint64)sizeof(CApiFuncImport) * import_func_count;
     if (total_size > 0
         && !(func_imports = func_import = malloc_internal(total_size))) {
-        snprintf(sub_error_buf, sizeof(sub_error_buf),
-                 "Failed to create wasm-c-api func imports");
+        wasm_set_error(&error, WASM_ERROR_NO_MEMORY, "",
+                       "Failed to create wasm-c-api func imports");
         goto failed;
     }
 
@@ -4793,8 +4792,8 @@ wasm_instance_new_with_args_ex(wasm_store_t *store, const wasm_module_t *module,
     inst_args2.v1 = *inst_args;
     inst_args2.c_api_func_imports = &func_imports;
     inst_args2.c_api_global_imports = global_imports;
-    instance->inst_comm_rt = wasm_runtime_instantiate_ex2(
-        *module, &inst_args2, sub_error_buf, sizeof(sub_error_buf));
+    instance->inst_comm_rt =
+        wasm_runtime_instantiate_ex2(*module, &inst_args2, &error);
     if (global_imports) {
         wasm_runtime_free(global_imports);
         global_imports = NULL;
@@ -4804,8 +4803,8 @@ wasm_instance_new_with_args_ex(wasm_store_t *store, const wasm_module_t *module,
     }
 
     if (!wasm_runtime_create_exec_env_singleton(instance->inst_comm_rt)) {
-        snprintf(sub_error_buf, sizeof(sub_error_buf),
-                 "Failed to create exec env singleton");
+        wasm_set_error(&error, WASM_ERROR_NO_MEMORY, "",
+                       "Failed to create exec env singleton");
         goto failed;
     }
 
@@ -4820,8 +4819,8 @@ wasm_instance_new_with_args_ex(wasm_store_t *store, const wasm_module_t *module,
         if (!interp_process_export(store,
                                    (WASMModuleInstance *)instance->inst_comm_rt,
                                    instance->exports)) {
-            snprintf(sub_error_buf, sizeof(sub_error_buf),
-                     "Interpreter failed to process exports");
+            wasm_set_error(&error, WASM_ERROR_INVALID, "",
+                           "Interpreter failed to process exports");
             goto failed;
         }
 
@@ -4833,15 +4832,15 @@ wasm_instance_new_with_args_ex(wasm_store_t *store, const wasm_module_t *module,
      * leads to below branch
      */
     if (!build_exported) {
-        snprintf(sub_error_buf, sizeof(sub_error_buf),
-                 "Incorrect filetype and compilation flags");
+        wasm_set_error(&error, WASM_ERROR_INVALID, "",
+                       "Incorrect filetype and compilation flags");
         goto failed;
     }
 
     /* add it to a watching list in store */
     if (!bh_vector_append((Vector *)store->instances, &instance)) {
-        snprintf(sub_error_buf, sizeof(sub_error_buf),
-                 "Failed to add to store instances");
+        wasm_set_error(&error, WASM_ERROR_NO_MEMORY, "",
+                       "Failed to add to store instances");
         goto failed;
     }
 
@@ -4889,15 +4888,16 @@ failed:
         wasm_runtime_free(func_imports);
     if (global_imports)
         wasm_runtime_free(global_imports);
-    snprintf(error_buf, sizeof(error_buf), "%s failed: %s", __FUNCTION__,
-             sub_error_buf);
+    snprintf(text, sizeof(text), "%s failed: %s", __FUNCTION__, error.text);
     if (trap != NULL) {
         wasm_message_t message = { 0 };
-        wasm_name_new_from_string_nt(&message, error_buf);
+        wasm_name_new_from_string_nt(&message, text);
         *trap = wasm_trap_new(store, &message);
+        if (*trap && error.kind == WASM_ERROR_TRAP)
+            (*trap)->exception = error.exception;
         wasm_byte_vec_delete(&message);
     }
-    LOG_DEBUG("%s", error_buf);
+    LOG_DEBUG("%s", text);
     wasm_instance_delete_internal(instance);
     return NULL;
 }

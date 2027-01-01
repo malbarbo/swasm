@@ -26,8 +26,7 @@ extern "C" {
  *
  * @param buf the byte buffer which contains the WASM binary data
  * @param size the size of the buffer
- * @param error_buf output of the exception info
- * @param error_buf_size the size of the exception string
+ * @param error output of why it failed, or NULL
  *
  * @return return module loaded, NULL if failed
  */
@@ -36,20 +35,18 @@ wasm_loader_load(uint8 *buf, uint32 size,
 #if WASM_ENABLE_MULTI_MODULE != 0
                  bool main_module,
 #endif
-                 const LoadArgs *args, char *error_buf, uint32 error_buf_size);
+                 const LoadArgs *args, WASMError *error);
 
 /**
  * Load a WASM module from a specified WASM section list.
  *
  * @param section_list the section list which contains each section data
- * @param error_buf output of the exception info
- * @param error_buf_size the size of the exception string
+ * @param error output of why it failed, or NULL
  *
  * @return return WASM module loaded, NULL if failed
  */
 WASMModule *
-wasm_loader_load_from_sections(WASMSection *section_list, char *error_buf,
-                               uint32 error_buf_size);
+wasm_loader_load_from_sections(WASMSection *section_list, WASMError *error);
 
 /**
  * Unload a WASM module.
@@ -70,14 +67,13 @@ wasm_check_utf8_str(const uint8 *str, uint32 len);
  *
  * @param module the module the function belongs to
  * @param func_idx the index of the function in module->functions
- * @param error_buf output of the error info
- * @param error_buf_size the size of the error buffer
+ * @param error output of why it failed, or NULL
  *
  * @return true if the function is translated, false otherwise
  */
 bool
 wasm_loader_translate_function(WASMModule *module, uint32 func_idx,
-                               char *error_buf, uint32 error_buf_size);
+                               WASMError *error);
 #endif
 
 /**
@@ -92,8 +88,6 @@ wasm_loader_translate_function(WASMModule *module, uint32 func_idx,
  * @param block_type the type of block, 0/1/2 denotes block/loop/if
  * @param p_else_addr returns the else addr if found
  * @param p_end_addr returns the end addr if found
- * @param error_buf returns the error log for this function
- * @param error_buf_size returns the error log string length
  *
  * @return true if success, false otherwise
  */

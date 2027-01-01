@@ -57,7 +57,7 @@ class WasmVMTest : public testing::Test
     wasm_module_inst_t module_inst = NULL;
     wasm_function_inst_t func_inst = NULL;
     wasm_exec_env_t exec_env = NULL;
-    char error_buf[128];
+    WASMError error = {};
     char global_heap_buf[512 * 1024];
     RuntimeInitArgs init_args;
     bool clean = true;
@@ -70,17 +70,15 @@ TEST_F(WasmVMTest, Test_app1)
     ASSERT_TRUE(app1_wasm != NULL);
 
     /* Load module */
-    module = wasm_runtime_load(app1_wasm, sizeof(app1_wasm), error_buf,
-                               sizeof(error_buf));
+    module = wasm_runtime_load(app1_wasm, sizeof(app1_wasm), &error);
     if (module == nullptr) {
-        printf("error: %s\n", error_buf);
+        printf("error: %s\n", error.text);
     }
 
     ASSERT_TRUE(module != NULL);
 
     /* Initiate module */
-    module_inst = wasm_runtime_instantiate(module, 8 * 1024, 8 * 1024,
-                                           error_buf, sizeof(error_buf));
+    module_inst = wasm_runtime_instantiate(module, 8 * 1024, 8 * 1024, &error);
     ASSERT_TRUE(module_inst != NULL);
 
     exec_env = wasm_runtime_create_exec_env(module_inst, 8 * 1024);
@@ -159,14 +157,12 @@ TEST_F(WasmVMTest, Test_app2)
     uint32 argv[10];
 
     /* Load module */
-    module = wasm_runtime_load(app2_wasm, sizeof(app2_wasm), error_buf,
-                               sizeof(error_buf));
+    module = wasm_runtime_load(app2_wasm, sizeof(app2_wasm), &error);
 
     ASSERT_TRUE(module != NULL);
 
     /* Initiate module */
-    module_inst = wasm_runtime_instantiate(module, 8 * 1024, 8 * 1024,
-                                           error_buf, sizeof(error_buf));
+    module_inst = wasm_runtime_instantiate(module, 8 * 1024, 8 * 1024, &error);
     ASSERT_TRUE(module_inst != NULL);
 
     exec_env = wasm_runtime_create_exec_env(module_inst, 8 * 1024);
@@ -445,14 +441,12 @@ TEST_F(WasmVMTest, Test_app3)
     uint32 argv[10];
 
     /* Load module */
-    module = wasm_runtime_load(app3_wasm, sizeof(app3_wasm), error_buf,
-                               sizeof(error_buf));
+    module = wasm_runtime_load(app3_wasm, sizeof(app3_wasm), &error);
 
     ASSERT_TRUE(module != NULL);
 
     /* Initiate module */
-    module_inst = wasm_runtime_instantiate(module, 8 * 1024, 8 * 1024,
-                                           error_buf, sizeof(error_buf));
+    module_inst = wasm_runtime_instantiate(module, 8 * 1024, 8 * 1024, &error);
     ASSERT_TRUE(module_inst != NULL);
 
     exec_env = wasm_runtime_create_exec_env(module_inst, 8 * 1024);
@@ -567,19 +561,16 @@ TEST_F(WasmVMTest, Test_app4_single)
     ASSERT_TRUE(buffer_size > 0);
     ASSERT_TRUE(buffer != NULL);
 
-    module =
-        wasm_runtime_load(buffer, buffer_size, error_buf, sizeof(error_buf));
+    module = wasm_runtime_load(buffer, buffer_size, &error);
     ASSERT_TRUE(module != NULL);
 
     ASSERT_FALSE(wasm_runtime_find_module_registered(wasm_name_of("m1")));
 
-    wasm_runtime_register_module(wasm_name_of("m1"), module, error_buf,
-                                 sizeof(error_buf));
+    wasm_runtime_register_module(wasm_name_of("m1"), module, &error);
 
     ASSERT_TRUE(wasm_runtime_find_module_registered(wasm_name_of("m1")));
 
-    module_inst = wasm_runtime_instantiate(module, EightK, EightK, error_buf,
-                                           sizeof(error_buf));
+    module_inst = wasm_runtime_instantiate(module, EightK, EightK, &error);
     ASSERT_TRUE(module_inst != NULL);
 
     exec_env = wasm_runtime_create_exec_env(module_inst, EightK);
@@ -626,12 +617,10 @@ TEST_F(WasmVMTest, Test_app4_plus_one)
     ASSERT_TRUE(buffer_size > 0);
     ASSERT_TRUE(buffer != NULL);
 
-    module =
-        wasm_runtime_load(buffer, buffer_size, error_buf, sizeof(error_buf));
+    module = wasm_runtime_load(buffer, buffer_size, &error);
     ASSERT_TRUE(module != NULL);
 
-    module_inst = wasm_runtime_instantiate(module, EightK, EightK, error_buf,
-                                           sizeof(error_buf));
+    module_inst = wasm_runtime_instantiate(module, EightK, EightK, &error);
     ASSERT_TRUE(module_inst != NULL);
 
     exec_env = wasm_runtime_create_exec_env(module_inst, EightK);
@@ -702,8 +691,7 @@ TEST_F(WasmVMTest, Test_app4_family)
     ASSERT_TRUE(ret);
     ASSERT_TRUE(buffer_size > 0);
     ASSERT_TRUE(buffer != NULL);
-    module =
-        wasm_runtime_load(buffer, buffer_size, error_buf, sizeof(error_buf));
+    module = wasm_runtime_load(buffer, buffer_size, &error);
     ASSERT_TRUE(module != NULL);
 
     wasm_runtime_unload(module);
@@ -735,8 +723,8 @@ TEST_F(WasmVMTest, Test_app4_reuse)
                                  &buffer, &buffer_size);
     ASSERT_TRUE(buffer != NULL);
 
-    WASMModule *m3 = (WASMModule *)wasm_runtime_load(
-        buffer, buffer_size, error_buf, sizeof(error_buf));
+    WASMModule *m3 =
+        (WASMModule *)wasm_runtime_load(buffer, buffer_size, &error);
     ASSERT_TRUE(m3 != NULL);
 
     const WASMModule *m2 = search_sub_module(m3, "m2");

@@ -26,7 +26,7 @@ class ExceptionHandlingTest : public testing::Test
   public:
     char global_heap_buf[512 * 1024];
     RuntimeInitArgs init_args;
-    char error_buf[256];
+    WASMError error = {};
 };
 
 /*
@@ -120,14 +120,14 @@ TEST_F(ExceptionHandlingTest, try_table_catches_a_throw)
         0x0B, /* end func */
     };
 
-    memset(error_buf, 0, sizeof(error_buf));
-    wasm_module_t module = wasm_runtime_load(
-        wasm_try_table, sizeof(wasm_try_table), error_buf, sizeof(error_buf));
-    ASSERT_NE(module, nullptr) << "Module load failed: " << error_buf;
+    memset(error.text, 0, sizeof(error.text));
+    wasm_module_t module =
+        wasm_runtime_load(wasm_try_table, sizeof(wasm_try_table), &error);
+    ASSERT_NE(module, nullptr) << "Module load failed: " << error.text;
 
-    wasm_module_inst_t inst = wasm_runtime_instantiate(
-        module, 8192, 8192, error_buf, sizeof(error_buf));
-    ASSERT_NE(inst, nullptr) << "Instantiation failed: " << error_buf;
+    wasm_module_inst_t inst =
+        wasm_runtime_instantiate(module, 8192, 8192, &error);
+    ASSERT_NE(inst, nullptr) << "Instantiation failed: " << error.text;
 
     wasm_function_inst_t func =
         wasm_runtime_lookup_function(inst, wasm_name_of("f"));
@@ -212,23 +212,22 @@ TEST_F(ExceptionHandlingTest, load_module_with_exception_handling)
         0x0B, /* end func */
     };
 
-    memset(error_buf, 0, sizeof(error_buf));
-    wasm_module_t module = wasm_runtime_load(wasm_eh, sizeof(wasm_eh),
-                                             error_buf, sizeof(error_buf));
+    memset(error.text, 0, sizeof(error.text));
+    wasm_module_t module = wasm_runtime_load(wasm_eh, sizeof(wasm_eh), &error);
 
 #if WASM_ENABLE_FAST_INTERP != 0
     /* fast-interp runs try_table only: it refuses the legacy instructions
        when it loads them, rather than failing when it reaches them */
     ASSERT_EQ(module, nullptr) << "fast-interp should refuse legacy try";
-    EXPECT_NE(strstr(error_buf, "legacy exception handling"), nullptr)
-        << error_buf;
+    EXPECT_NE(strstr(error.text, "legacy exception handling"), nullptr)
+        << error.text;
     return;
 #endif
-    ASSERT_NE(module, nullptr) << "Module load failed: " << error_buf;
+    ASSERT_NE(module, nullptr) << "Module load failed: " << error.text;
 
-    wasm_module_inst_t inst = wasm_runtime_instantiate(
-        module, 8192, 8192, error_buf, sizeof(error_buf));
-    ASSERT_NE(inst, nullptr) << "Instantiation failed: " << error_buf;
+    wasm_module_inst_t inst =
+        wasm_runtime_instantiate(module, 8192, 8192, &error);
+    ASSERT_NE(inst, nullptr) << "Instantiation failed: " << error.text;
 
     wasm_function_inst_t func =
         wasm_runtime_lookup_function(inst, wasm_name_of("f"));
@@ -258,18 +257,17 @@ struct LoadedModule {
     /* a second instance of the module, if the test asks for one */
     wasm_module_inst_t other = nullptr;
     wasm_exec_env_t exec_env = nullptr;
-    char error_buf[128] = { 0 };
+    WASMError error = {};
 
     explicit LoadedModule(const char *file)
     {
         uint32 size;
 
         if (!(buf = (uint8 *)bh_read_file_to_buffer(file, &size)))
-            snprintf(error_buf, sizeof(error_buf), "cannot read %s", file);
-        else if ((module = wasm_runtime_load(buf, size, error_buf,
-                                             sizeof(error_buf)))
-                 && (inst = wasm_runtime_instantiate(
-                         module, 8192, 8192, error_buf, sizeof(error_buf))))
+            snprintf(error.text, sizeof(error.text), "cannot read %s", file);
+        else if ((module = wasm_runtime_load(buf, size, &error))
+                 && (inst =
+                         wasm_runtime_instantiate(module, 8192, 8192, &error)))
             exec_env = wasm_runtime_create_exec_env(inst, 8192);
     }
 
@@ -289,8 +287,7 @@ struct LoadedModule {
 
     bool instantiate_other()
     {
-        other = wasm_runtime_instantiate(module, 8192, 8192, error_buf,
-                                         sizeof(error_buf));
+        other = wasm_runtime_instantiate(module, 8192, 8192, &error);
         insts[0] = inst;
         insts[1] = other;
         return other != nullptr;
@@ -346,7 +343,7 @@ outer_after(const char *inner)
 
     EXPECT_TRUE(wasm_runtime_register_natives(wasm_name_of("env"), natives, 1));
     LoadedModule m("pending_exception_gc.wasm");
-    EXPECT_NE(m.exec_env, nullptr) << m.error_buf;
+    EXPECT_NE(m.exec_env, nullptr) << m.error.text;
     reenter_calls = inner;
     if (m.exec_env) {
         EXPECT_TRUE(m.call("outer", &result))
@@ -417,7 +414,7 @@ TEST_F(ExceptionHandlingTest, pending_exception_outlives_a_trap)
     ASSERT_TRUE(wasm_runtime_register_natives(wasm_name_of("env"), natives, 2));
 
     LoadedModule m("held_after_trap.wasm");
-    ASSERT_NE(m.exec_env, nullptr) << m.error_buf;
+    ASSERT_NE(m.exec_env, nullptr) << m.error.text;
     uint32 result;
     ASSERT_TRUE(m.call("outer", &result)) << wasm_runtime_get_exception(m.inst);
     EXPECT_EQ(result, 1u);
@@ -464,8 +461,8 @@ TEST_F(ExceptionHandlingTest, tags_of_another_instance_differ)
     ASSERT_TRUE(wasm_runtime_register_natives(wasm_name_of("env"), natives, 1));
 
     LoadedModule m("tag_per_instance.wasm");
-    ASSERT_NE(m.exec_env, nullptr) << m.error_buf;
-    ASSERT_TRUE(m.instantiate_other()) << m.error_buf;
+    ASSERT_NE(m.exec_env, nullptr) << m.error.text;
+    ASSERT_TRUE(m.instantiate_other()) << m.error.text;
     uint32 result;
     ASSERT_TRUE(m.call("catch_from_other", &result))
         << wasm_runtime_get_exception(m.inst);
@@ -484,8 +481,8 @@ TEST_F(ExceptionHandlingTest, no_exnref_of_another_heap)
     ASSERT_TRUE(wasm_runtime_register_natives(wasm_name_of("env"), natives, 1));
 
     LoadedModule m("exnref_other_heap.wasm");
-    ASSERT_NE(m.exec_env, nullptr) << m.error_buf;
-    ASSERT_TRUE(m.instantiate_other()) << m.error_buf;
+    ASSERT_NE(m.exec_env, nullptr) << m.error.text;
+    ASSERT_TRUE(m.instantiate_other()) << m.error.text;
     uint32 result;
     EXPECT_FALSE(m.call("keep_from_other", &result));
     const char *exception = wasm_runtime_get_exception(m.inst);
@@ -509,7 +506,7 @@ TEST_F(ExceptionHandlingTest, no_exnref_of_another_heap)
 TEST_F(ExceptionHandlingTest, catch_all_with_no_values)
 {
     LoadedModule m("catch_all_no_values.wasm");
-    ASSERT_NE(m.exec_env, nullptr) << m.error_buf;
+    ASSERT_NE(m.exec_env, nullptr) << m.error.text;
     uint32 result;
     ASSERT_TRUE(m.call("f", &result)) << wasm_runtime_get_exception(m.inst);
     EXPECT_EQ(result, 42u);
@@ -522,7 +519,7 @@ TEST_F(ExceptionHandlingTest, catch_all_with_no_values)
 TEST_F(ExceptionHandlingTest, catch_values_of_mixed_sizes)
 {
     LoadedModule m("catch_mixed_values.wasm");
-    ASSERT_NE(m.exec_env, nullptr) << m.error_buf;
+    ASSERT_NE(m.exec_env, nullptr) << m.error.text;
     uint32 result;
     ASSERT_TRUE(m.call("narrow_first", &result));
     EXPECT_EQ(result, 4u);
@@ -542,7 +539,7 @@ TEST_F(ExceptionHandlingTest, catch_values_of_mixed_sizes)
 TEST_F(ExceptionHandlingTest, catch_references_of_defined_types)
 {
     LoadedModule m("catch_typed_refs.wasm");
-    ASSERT_NE(m.exec_env, nullptr) << m.error_buf;
+    ASSERT_NE(m.exec_env, nullptr) << m.error.text;
     uint32 result;
     ASSERT_TRUE(m.call("to_block", &result));
     EXPECT_EQ(result, 4321u);
@@ -553,9 +550,9 @@ TEST_F(ExceptionHandlingTest, catch_references_of_defined_types)
 
     LoadedModule mistyped("catch_typed_refs_mistyped.wasm");
     EXPECT_EQ(mistyped.module, nullptr);
-    EXPECT_NE(strstr(mistyped.error_buf, "catch clause label does not accept"),
+    EXPECT_NE(strstr(mistyped.error.text, "catch clause label does not accept"),
               nullptr)
-        << mistyped.error_buf;
+        << mistyped.error.text;
 }
 
 #if WASM_ENABLE_FAST_INTERP == 0
@@ -576,8 +573,8 @@ TEST_F(ExceptionHandlingTest, legacy_rethrow_of_another_instance)
     ASSERT_TRUE(wasm_runtime_register_natives(wasm_name_of("env"), natives, 1));
 
     LoadedModule m("legacy_rethrow_other.wasm");
-    ASSERT_NE(m.exec_env, nullptr) << m.error_buf;
-    ASSERT_TRUE(m.instantiate_other()) << m.error_buf;
+    ASSERT_NE(m.exec_env, nullptr) << m.error.text;
+    ASSERT_TRUE(m.instantiate_other()) << m.error.text;
     for (const char *func : { "f", "collect", "collect_other" }) {
         uint32 result;
         EXPECT_TRUE(m.call(func, &result))
@@ -591,7 +588,7 @@ TEST_F(ExceptionHandlingTest, legacy_rethrow_of_another_instance)
 TEST_F(ExceptionHandlingTest, legacy_deep_handlers)
 {
     LoadedModule m("legacy_deep_handlers.wasm");
-    ASSERT_NE(m.exec_env, nullptr) << m.error_buf;
+    ASSERT_NE(m.exec_env, nullptr) << m.error.text;
     wasm_function_inst_t deep =
         wasm_runtime_lookup_function(m.inst, wasm_name_of("deep"));
     uint32 argv[1] = { 5 };
@@ -627,9 +624,8 @@ TEST_F(ExceptionHandlingTest, descriptors_of_tags)
                        /* Export section */
                        0x07, 0x09, 0x02, 0x01, 'a', 0x04, 0x00, 0x01, 'b', 0x04,
                        0x01 };
-    wasm_module_t module =
-        wasm_runtime_load(wasm, sizeof(wasm), error_buf, sizeof(error_buf));
-    ASSERT_NE(module, nullptr) << error_buf;
+    wasm_module_t module = wasm_runtime_load(wasm, sizeof(wasm), &error);
+    ASSERT_NE(module, nullptr) << error.text;
 
     wasm_import_t import;
     wasm_runtime_get_import_type(module, 0, &import);

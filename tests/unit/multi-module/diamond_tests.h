@@ -91,14 +91,13 @@ class StartTest : public DIAMOND_TEST_BASE
 
         ASSERT_TRUE(read_module(Wasm_Module_Bytecode, wasm_name_of(name),
                                 &bad_buf, &size));
-        wasm_module_t bad =
-            wasm_runtime_load(bad_buf, size, error_buf, sizeof(error_buf));
-        ASSERT_NE(bad, nullptr) << error_buf;
+        wasm_module_t bad = wasm_runtime_load(bad_buf, size, &error);
+        ASSERT_NE(bad, nullptr) << error.text;
         start_count = 0;
-        wasm_module_inst_t bad_inst = wasm_runtime_instantiate(
-            bad, 8192, 0, error_buf, sizeof(error_buf));
+        wasm_module_inst_t bad_inst =
+            wasm_runtime_instantiate(bad, 8192, 0, &error);
         EXPECT_EQ(bad_inst, nullptr);
-        EXPECT_NE(strstr(error_buf, "unreachable"), nullptr) << error_buf;
+        EXPECT_NE(strstr(error.text, "unreachable"), nullptr) << error.text;
         EXPECT_EQ(start_count, 1);
         if (bad_inst)
             wasm_runtime_deinstantiate(bad_inst);

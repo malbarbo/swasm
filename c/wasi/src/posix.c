@@ -575,7 +575,7 @@ fd_object_release(wasm_exec_env_t env, struct fd_object *fo)
 
 // Inserts an already existing file descriptor into the file descriptor
 // table.
-bool
+__wasi_errno_t
 fd_table_insert_existing(struct fd_table *ft, __wasi_fd_t in,
                          os_file_handle out, bool is_stdio)
 {
@@ -587,17 +587,17 @@ fd_table_insert_existing(struct fd_table *ft, __wasi_fd_t in,
     error =
         fd_determine_type_rights(out, &type, &rights_base, &rights_inheriting);
     if (error != 0) {
-        return false;
+        return error;
     }
 
     error = fd_object_new(type, is_stdio, &fo);
     if (error != 0)
-        return false;
+        return error;
     fo->file_handle = out;
     if (type == __WASI_FILETYPE_DIRECTORY) {
         if (!mutex_init(&fo->directory.lock)) {
             fd_object_release(NULL, fo);
-            return false;
+            return __WASI_ENOMEM;
         }
     }
 
@@ -606,12 +606,12 @@ fd_table_insert_existing(struct fd_table *ft, __wasi_fd_t in,
     if (!fd_table_grow(ft, in, 1)) {
         rwlock_unlock(&ft->lock);
         fd_object_release(NULL, fo);
-        return false;
+        return __WASI_ENOMEM;
     }
 
     fd_table_attach(ft, in, fo, rights_base, rights_inheriting);
     rwlock_unlock(&ft->lock);
-    return true;
+    return __WASI_ESUCCESS;
 }
 
 // Picks an unused slot from the file descriptor table.
@@ -2833,7 +2833,7 @@ addr_pool_init(struct addr_pool *addr_pool)
     return true;
 }
 
-bool
+__wasi_errno_t
 addr_pool_insert(struct addr_pool *addr_pool, const char *addr, uint8 mask)
 {
     struct addr_pool *cur = addr_pool;
@@ -2841,11 +2841,11 @@ addr_pool_insert(struct addr_pool *addr_pool, const char *addr, uint8 mask)
     bh_ip_addr_buffer_t target;
 
     if (!addr_pool) {
-        return false;
+        return __WASI_EINVAL;
     }
 
     if (!(next = wasm_runtime_malloc(sizeof(struct addr_pool)))) {
-        return false;
+        return __WASI_ENOMEM;
     }
 
     next->next = NULL;
@@ -2854,14 +2854,14 @@ addr_pool_insert(struct addr_pool *addr_pool, const char *addr, uint8 mask)
         // If parsing IPv4 fails, try IPv6
         if (os_socket_inet_network(false, addr, &target) != BHT_OK) {
             wasm_runtime_free(next);
-            return false;
+            return __WASI_EINVAL;
         }
         next->type = IPv6;
         bh_memcpy_s(next->addr.ip6, sizeof(next->addr.ip6), target.ipv6,
                     sizeof(target.ipv6));
         if (mask > 128) {
             wasm_runtime_free(next);
-            return false;
+            return __WASI_EINVAL;
         }
         next->mask = mask;
     }
@@ -2870,7 +2870,7 @@ addr_pool_insert(struct addr_pool *addr_pool, const char *addr, uint8 mask)
         next->addr.ip4 = target.ipv4;
         if (mask > 32) {
             wasm_runtime_free(next);
-            return false;
+            return __WASI_EINVAL;
         }
         next->mask = mask;
     }
@@ -2880,7 +2880,7 @@ addr_pool_insert(struct addr_pool *addr_pool, const char *addr, uint8 mask)
         cur = cur->next;
     }
     cur->next = next;
-    return true;
+    return __WASI_ESUCCESS;
 }
 
 static void

@@ -43,13 +43,13 @@ TEST_F(BlockEndsTest, BranchesOutOfLargeBlocks)
                    0x22, 0x00, 0x0d, 0x00, 0x0b, 0x20, 0x01 });
 
     Bytes bytes = module_with({ 0x7f }, { 0x7f }, { 0x7f }, body);
-    char error[128] = { 0 };
-    wasm_module_t module = wasm_runtime_load(
-        bytes.data(), (uint32_t)bytes.size(), error, sizeof(error));
-    ASSERT_NE(module, nullptr) << error;
+    WASMError error = {};
+    wasm_module_t module =
+        wasm_runtime_load(bytes.data(), (uint32_t)bytes.size(), &error);
+    ASSERT_NE(module, nullptr) << error.text;
     wasm_module_inst_t inst =
-        wasm_runtime_instantiate(module, 64 * 1024, 0, error, sizeof(error));
-    ASSERT_NE(inst, nullptr) << error;
+        wasm_runtime_instantiate(module, 64 * 1024, 0, &error);
+    ASSERT_NE(inst, nullptr) << error.text;
     wasm_function_inst_t func =
         wasm_runtime_lookup_function(inst, wasm_name_of("run"));
     wasm_exec_env_t exec_env = wasm_runtime_create_exec_env(inst, 64 * 1024);

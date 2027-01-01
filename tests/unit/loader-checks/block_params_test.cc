@@ -42,19 +42,19 @@ class BlockParamsTest : public testing::Test
     /* Call run with the param. Return its result, or the trap. */
     static std::string run(Bytes bytes, uint32_t param)
     {
-        char error_buf[128] = { 0 };
+        WASMError error = {};
         std::string result;
-        wasm_module_t module = wasm_runtime_load(
-            bytes.data(), (uint32_t)bytes.size(), error_buf, sizeof(error_buf));
+        wasm_module_t module =
+            wasm_runtime_load(bytes.data(), (uint32_t)bytes.size(), &error);
         if (!module)
-            return error_buf;
+            return error.text;
 
-        wasm_module_inst_t inst = wasm_runtime_instantiate(
-            module, 8192, 0, error_buf, sizeof(error_buf));
+        wasm_module_inst_t inst =
+            wasm_runtime_instantiate(module, 8192, 0, &error);
         wasm_exec_env_t exec_env =
             inst ? wasm_runtime_create_exec_env(inst, 8192) : nullptr;
         if (!exec_env)
-            result = error_buf;
+            result = error.text;
         else if (wasm_runtime_call_wasm(
                      exec_env,
                      wasm_runtime_lookup_function(inst, wasm_name_of("run")), 1,

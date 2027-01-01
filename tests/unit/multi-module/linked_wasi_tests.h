@@ -33,7 +33,7 @@ class LinkedWasiTest : public LinkingTest
             wasm_runtime_instantiation_args_set_wasi_dir(args, dirs, 1);
         };
         first = link("linked_wasi_first");
-        ASSERT_NE(first, nullptr) << error_buf;
+        ASSERT_NE(first, nullptr) << error.text;
         configure = nullptr;
         ASSERT_EQ(result_of(first, "open"), 0u);
     }
@@ -56,14 +56,14 @@ class LinkedWasiTest : public LinkingTest
 TEST_F(LinkedWasiTest, file_opened_by_another)
 {
     wasm_module_inst_t reader = link("linked_wasi_reader");
-    ASSERT_NE(reader, nullptr) << error_buf;
+    ASSERT_NE(reader, nullptr) << error.text;
     EXPECT_EQ(result_of(reader, "read"), 7u);
 }
 
 TEST_F(LinkedWasiTest, file_read_by_an_instance_made_by_the_runtime)
 {
     wasm_module_inst_t user = link("linked_wasi_user");
-    ASSERT_NE(user, nullptr) << error_buf;
+    ASSERT_NE(user, nullptr) << error.text;
     EXPECT_EQ(result_of(user, "read"), 7u);
 }
 
@@ -71,17 +71,17 @@ TEST_F(LinkedWasiTest, file_read_by_an_instance_made_by_the_runtime)
 TEST_F(LinkedWasiTest, the_host_frees_an_instance)
 {
     wasm_module_inst_t reader = link("linked_wasi_reader");
-    ASSERT_NE(reader, nullptr) << error_buf;
+    ASSERT_NE(reader, nullptr) << error.text;
     wasm_runtime_deinstantiate(reader);
     wasm_module_inst_t user = link("linked_wasi_user");
-    ASSERT_NE(user, nullptr) << error_buf;
+    ASSERT_NE(user, nullptr) << error.text;
     EXPECT_EQ(result_of(user, "read"), 7u);
 }
 
 TEST_F(LinkedWasiTest, exit_code)
 {
     wasm_module_inst_t reader = link("linked_wasi_reader");
-    ASSERT_NE(reader, nullptr) << error_buf;
+    ASSERT_NE(reader, nullptr) << error.text;
     wasm_exec_env_t env = wasm_runtime_create_exec_env(reader, 8192);
     uint32_t argv[1];
 
@@ -98,7 +98,7 @@ TEST_F(LinkedWasiTest, exit_code)
 TEST_F(LinkedWasiTest, function_of_an_instance_that_exited)
 {
     EXPECT_EQ(link("linked_wasi_exit"), nullptr);
-    EXPECT_NE(strstr(error_buf, "wasi proc exit"), nullptr) << error_buf;
+    EXPECT_NE(strstr(error.text, "wasi proc exit"), nullptr) << error.text;
     EXPECT_EQ(result_of(first, "call0"), 7u);
     EXPECT_EQ(wasm_runtime_get_wasi_exit_code(first), 9u);
 }
@@ -115,13 +115,13 @@ TEST_F(LinkedWasiTest, arguments_of_a_later_instance)
         wasm_runtime_instantiation_args_set_wasi_arg(args, argv, 1);
     };
     EXPECT_EQ(link("linked_wasi_reader"), nullptr);
-    EXPECT_NE(strstr(error_buf, why), nullptr) << error_buf;
+    EXPECT_NE(strstr(error.text, why), nullptr) << error.text;
 
     configure = [](wasm_module_t module, struct InstantiationArgs2 *) {
         wasm_runtime_set_wasi_args(module, nullptr, 0, nullptr, 0, argv, 1);
     };
     EXPECT_EQ(link("linked_wasi_user"), nullptr);
-    EXPECT_NE(strstr(error_buf, why), nullptr) << error_buf;
+    EXPECT_NE(strstr(error.text, why), nullptr) << error.text;
 }
 
 /* The first instance has its context before the start function of a sub module
@@ -138,7 +138,7 @@ TEST_F(LinkedWasiTest, start_function_of_a_sub_module)
         wasm_runtime_instantiation_args_set_wasi_stdio(args, -1, out[1], -1);
     };
     first = link("linked_wasi_main");
-    ASSERT_NE(first, nullptr) << error_buf;
+    ASSERT_NE(first, nullptr) << error.text;
     EXPECT_EQ(result_of(first, "error"), 0u);
     EXPECT_EQ(read(out[0], text, 7), 7);
     EXPECT_STREQ(text, "started");
@@ -159,11 +159,11 @@ TEST_F(LinkedWasiTest, sub_module_with_a_configuration)
     wasm_runtime_deinstantiate(first);
     first = nullptr;
     wasm_module_t writer = load("linked_wasi_writer");
-    ASSERT_NE(writer, nullptr) << error_buf;
+    ASSERT_NE(writer, nullptr) << error.text;
     wasm_runtime_set_wasi_args_ex(writer, nullptr, 0, nullptr, 0, nullptr, 0,
                                   -1, out[1], -1);
     first = link("linked_wasi_main");
-    ASSERT_NE(first, nullptr) << error_buf;
+    ASSERT_NE(first, nullptr) << error.text;
     EXPECT_EQ(read(out[0], text, 7), 7);
     EXPECT_STREQ(text, "started");
     wasm_runtime_deinstantiate(first);

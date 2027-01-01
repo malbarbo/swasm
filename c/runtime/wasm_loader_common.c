@@ -10,14 +10,22 @@
 #include "gc/gc_type.h"
 #endif
 
-void
-wasm_loader_set_error_buf(char *error_buf, uint32 error_buf_size,
-                          const char *string, bool is_aot)
+static const char *
+prefix_of(bool is_aot)
 {
-    if (error_buf != NULL) {
-        snprintf(error_buf, error_buf_size, "%s module load failed: %s",
-                 is_aot ? "AOT" : "WASM", string);
-    }
+    return is_aot ? "AOT module load failed: " : "WASM module load failed: ";
+}
+
+void
+wasm_loader_set_error(WASMError *error, const char *text, bool is_aot)
+{
+    wasm_set_error(error, WASM_ERROR_INVALID, prefix_of(is_aot), "%s", text);
+}
+
+void
+wasm_loader_set_error_no_memory(WASMError *error, const char *text, bool is_aot)
+{
+    wasm_set_error(error, WASM_ERROR_NO_MEMORY, prefix_of(is_aot), "%s", text);
 }
 
 #if WASM_ENABLE_MEMORY64 != 0
@@ -36,8 +44,8 @@ wasm_loader_has_memory64(const WASMModule *module)
 }
 
 bool
-check_memory64_flags_consistency(WASMModule *module, char *error_buf,
-                                 uint32 error_buf_size, bool is_aot)
+check_memory64_flags_consistency(WASMModule *module, WASMError *error,
+                                 bool is_aot)
 {
     uint32 i;
     bool wasm64_flag, all_wasm64 = true, none_wasm64 = true;
@@ -56,9 +64,9 @@ check_memory64_flags_consistency(WASMModule *module, char *error_buf,
     }
 
     if (!(all_wasm64 || none_wasm64)) {
-        wasm_loader_set_error_buf(
-            error_buf, error_buf_size,
-            "inconsistent limits wasm64 flags for memory sections", is_aot);
+        wasm_loader_set_error(
+            error, "inconsistent limits wasm64 flags for memory sections",
+            is_aot);
         return false;
     }
     return true;
@@ -66,8 +74,7 @@ check_memory64_flags_consistency(WASMModule *module, char *error_buf,
 #endif
 
 bool
-wasm_memory_check_flags(const uint8 mem_flag, char *error_buf,
-                        uint32 error_buf_size, bool is_aot)
+wasm_memory_check_flags(const uint8 mem_flag, WASMError *error, bool is_aot)
 {
     /* Check whether certain features indicated by mem_flag are enabled in
      * runtime */
@@ -76,30 +83,26 @@ wasm_memory_check_flags(const uint8 mem_flag, char *error_buf,
         if (mem_flag & SHARED_MEMORY_FLAG) {
             LOG_VERBOSE("shared memory flag was found, please enable shared "
                         "memory, lib-pthread or lib-wasi-threads");
-            wasm_loader_set_error_buf(error_buf, error_buf_size,
-                                      "invalid limits flags", is_aot);
+            wasm_loader_set_error(error, "invalid limits flags", is_aot);
             return false;
         }
 #endif
 #if WASM_ENABLE_MEMORY64 == 0
         if (mem_flag & MEMORY64_FLAG) {
             LOG_VERBOSE("memory64 flag was found, please enable memory64");
-            wasm_loader_set_error_buf(error_buf, error_buf_size,
-                                      "invalid limits flags", is_aot);
+            wasm_loader_set_error(error, "invalid limits flags", is_aot);
             return false;
         }
 #endif
     }
 
     if (mem_flag > MAX_PAGE_COUNT_FLAG + SHARED_MEMORY_FLAG + MEMORY64_FLAG) {
-        wasm_loader_set_error_buf(error_buf, error_buf_size,
-                                  "invalid limits flags", is_aot);
+        wasm_loader_set_error(error, "invalid limits flags", is_aot);
         return false;
     }
     else if ((mem_flag & SHARED_MEMORY_FLAG)
              && !(mem_flag & MAX_PAGE_COUNT_FLAG)) {
-        wasm_loader_set_error_buf(error_buf, error_buf_size,
-                                  "shared memory must have maximum", is_aot);
+        wasm_loader_set_error(error, "shared memory must have maximum", is_aot);
         return false;
     }
 
@@ -107,32 +110,29 @@ wasm_memory_check_flags(const uint8 mem_flag, char *error_buf,
 }
 
 bool
-wasm_table_check_flags(const uint8 table_flag, char *error_buf,
-                       uint32 error_buf_size, bool is_aot)
+wasm_table_check_flags(const uint8 table_flag, WASMError *error, bool is_aot)
 {
     /* Check whether certain features indicated by mem_flag are enabled in
      * runtime */
     if (table_flag > MAX_TABLE_SIZE_FLAG) {
         if (table_flag & SHARED_TABLE_FLAG) {
 
-            wasm_loader_set_error_buf(error_buf, error_buf_size,
-                                      "tables cannot be shared", is_aot);
+            wasm_loader_set_error(error, "tables cannot be shared", is_aot);
             return false;
         }
 #if WASM_ENABLE_MEMORY64 == 0
         if (table_flag & TABLE64_FLAG) {
-            wasm_loader_set_error_buf(error_buf, error_buf_size,
-                                      "invalid limits flags(table64 flag was "
-                                      "found, please enable memory64)",
-                                      is_aot);
+            wasm_loader_set_error(error,
+                                  "invalid limits flags(table64 flag was "
+                                  "found, please enable memory64)",
+                                  is_aot);
             return false;
         }
 #endif
     }
 
     if (table_flag > MAX_TABLE_SIZE_FLAG + TABLE64_FLAG) {
-        wasm_loader_set_error_buf(error_buf, error_buf_size,
-                                  "invalid limits flags", is_aot);
+        wasm_loader_set_error(error, "invalid limits flags", is_aot);
         return false;
     }
 
@@ -213,13 +213,13 @@ is_valid_field_type(uint8 field_type)
  * Indices are represented as a u32.
  */
 bool
-is_indices_overflow(uint32 import, uint32 other, char *error_buf,
-                    uint32 error_buf_size)
+is_indices_overflow(uint32 import, uint32 other, WASMError *error)
 {
     if (import > UINT32_MAX - other) {
-        snprintf(error_buf, error_buf_size,
-                 "too many items in the index space(%" PRIu32 "+%" PRIu32 ").",
-                 import, other);
+        wasm_set_error(error, WASM_ERROR_INVALID, "",
+                       "too many items in the index space(%" PRIu32 "+%" PRIu32
+                       ").",
+                       import, other);
         return true;
     }
 
@@ -229,7 +229,7 @@ is_indices_overflow(uint32 import, uint32 other, char *error_buf,
 static bool
 read_leb_reporting(uint8 **p_buf, const uint8 *buf_end, uint32 maxbits,
                    bool sign, uint64 *p_result, const char *end_error,
-                   char *error_buf, uint32 error_buf_size)
+                   WASMError *error)
 {
     size_t offset = 0;
     bh_leb_read_status_t status =
@@ -240,16 +240,14 @@ read_leb_reporting(uint8 **p_buf, const uint8 *buf_end, uint32 maxbits,
             *p_buf += offset;
             return true;
         case BH_LEB_READ_TOO_LONG:
-            wasm_loader_set_error_buf(error_buf, error_buf_size,
-                                      "integer representation too long", false);
+            wasm_loader_set_error(error, "integer representation too long",
+                                  false);
             return false;
         case BH_LEB_READ_OVERFLOW:
-            wasm_loader_set_error_buf(error_buf, error_buf_size,
-                                      "integer too large", false);
+            wasm_loader_set_error(error, "integer too large", false);
             return false;
         case BH_LEB_READ_UNEXPECTED_END:
-            wasm_loader_set_error_buf(error_buf, error_buf_size, end_error,
-                                      false);
+            wasm_loader_set_error(error, end_error, false);
             return false;
         default:
             bh_assert(false);
@@ -263,10 +261,10 @@ read_leb_reporting(uint8 **p_buf, const uint8 *buf_end, uint32 maxbits,
  */
 bool
 read_leb(uint8 **p_buf, const uint8 *buf_end, uint32 maxbits, bool sign,
-         uint64 *p_result, char *error_buf, uint32 error_buf_size)
+         uint64 *p_result, WASMError *error)
 {
     return read_leb_reporting(p_buf, buf_end, maxbits, sign, p_result,
-                              "unexpected end", error_buf, error_buf_size);
+                              "unexpected end", error);
 }
 
 /*
@@ -276,8 +274,7 @@ read_leb(uint8 **p_buf, const uint8 *buf_end, uint32 maxbits, bool sign,
  */
 bool
 read_long_leb_in_section(uint8 **p_buf, const uint8 *buf_end, uint32 maxbits,
-                         bool sign, uint64 *p_result, char *error_buf,
-                         uint32 error_buf_size)
+                         bool sign, uint64 *p_result, WASMError *error)
 {
     const uint8 *p = *p_buf;
 
@@ -299,8 +296,7 @@ read_long_leb_in_section(uint8 **p_buf, const uint8 *buf_end, uint32 maxbits,
         }
     }
     return read_leb_reporting(p_buf, buf_end, maxbits, sign, p_result,
-                              "unexpected end of section or function",
-                              error_buf, error_buf_size);
+                              "unexpected end of section or function", error);
 }
 
 #if WASM_ENABLE_EXTENDED_CONST_EXPR != 0
@@ -319,15 +315,13 @@ destroy_init_expr_recursive(InitializerExpression *expr)
 #endif /* end of WASM_ENABLE_EXTENDED_CONST_EXPR != 0 */
 
 void *
-wasm_loader_const_expr_malloc(WASMModule *module, uint64 size, char *error_buf,
-                              uint32 error_buf_size)
+wasm_loader_const_expr_malloc(WASMModule *module, uint64 size, WASMError *error)
 {
     ConstExprBlock *block;
 
     size += sizeof(ConstExprBlock);
     if (size >= UINT32_MAX || !(block = wasm_runtime_malloc((uint32)size))) {
-        wasm_loader_set_error_buf(error_buf, error_buf_size,
-                                  "allocate memory failed", false);
+        wasm_loader_set_error_no_memory(error, "allocate memory failed", false);
         return NULL;
     }
 

@@ -5,13 +5,13 @@
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
-use std::ffi::{CStr, c_char, c_void};
+use std::ffi::c_void;
 use std::ptr::null;
 use std::rc::Rc;
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 
 use crate::error::StartError;
-use crate::ffi::{self, Module, Name, NativeSymbol};
+use crate::ffi::{self, CError, Module, Name, NativeSymbol};
 use crate::host::{Bound, HostFunction};
 use crate::relink::Provided;
 use crate::run;
@@ -180,31 +180,19 @@ pub(crate) struct LoadedModule {
 impl LoadedModule {
     /// Loads a module and registers it as `name`. An `Err` is the text of the C.
     pub fn load(mut bytes: Vec<u8>, name: &str) -> Result<LoadedModule, String> {
-        let mut error = ErrorText::new();
+        let mut error = CError::new();
         let size = u32::try_from(bytes.len()).map_err(|_| "the module is too large")?;
         let functions = functions();
-        // SAFETY: `bytes` and `error` have the sizes given, and `bytes` lives in
-        // the module until it is unloaded.
-        let module = unsafe {
-            ffi::wasm_runtime_load(
-                bytes.as_mut_ptr(),
-                size,
-                error.as_mut_ptr(),
-                ErrorText::SIZE,
-            )
-        };
+        // SAFETY: `bytes` has the size given, and lives in the module until it is
+        // unloaded.
+        let module = unsafe { ffi::wasm_runtime_load(bytes.as_mut_ptr(), size, &mut error) };
         drop(functions);
         if module.is_null() {
             return Err(error.text());
         }
         // SAFETY: the module is loaded, and the C copies the name.
         if !unsafe {
-            ffi::wasm_runtime_register_module(
-                Name::of(name.as_bytes()),
-                module,
-                error.as_mut_ptr(),
-                ErrorText::SIZE,
-            )
+            ffi::wasm_runtime_register_module(Name::of(name.as_bytes()), module, &mut error)
         } {
             // The C unloads only what is registered, and here it had no memory
             // for that.
@@ -227,26 +215,5 @@ impl Drop for LoadedModule {
         // SAFETY: the module is registered, and who has a `LoadedModule` ends its
         // instance before.
         unsafe { ffi::wasm_runtime_unload_registered_module(self.module) };
-    }
-}
-
-/// The text of an error of the C.
-pub(crate) struct ErrorText([u8; ErrorText::SIZE as usize]);
-
-impl ErrorText {
-    /// The one of an exception is half as long, and the C writes it whole.
-    pub const SIZE: u32 = 256;
-
-    pub fn new() -> ErrorText {
-        ErrorText([0; ErrorText::SIZE as usize])
-    }
-
-    pub fn as_mut_ptr(&mut self) -> *mut c_char {
-        self.0.as_mut_ptr().cast()
-    }
-
-    pub fn text(&self) -> String {
-        let text = CStr::from_bytes_until_nul(&self.0).expect("the C ends a text with a 0");
-        text.to_string_lossy().into_owned()
     }
 }

@@ -478,7 +478,7 @@ wasm_cluster_spawn_exec_env(WASMExecEnv *exec_env)
     wasm_runtime_instantiation_args_set_custom_data(
         &args, wasm_runtime_get_custom_data(module_inst));
     if (!(new_module_inst = wasm_runtime_instantiate_internal(
-              module, module_inst, exec_env, &args, NULL, 0))) {
+              module, module_inst, exec_env, &args, NULL))) {
         return NULL;
     }
 

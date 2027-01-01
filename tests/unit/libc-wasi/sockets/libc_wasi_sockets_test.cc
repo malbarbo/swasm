@@ -223,7 +223,7 @@ class Guest
       : pool_(pool)
       , lookup_(lookup)
     {
-        char error[256] = { 0 };
+        WASMError error = {};
         uint32_t size = 0;
         std::string path = get_test_binary_dir() + "/sockets.wasm";
         char *file = bh_read_file_to_buffer(path.c_str(), &size);
@@ -235,9 +235,9 @@ class Guest
         bytes_.assign(file, file + size);
         wasm_runtime_free(file);
 
-        module_ = wasm_runtime_load(bytes_.data(), size, error, sizeof(error));
+        module_ = wasm_runtime_load(bytes_.data(), size, &error);
         if (!module_) {
-            ADD_FAILURE() << error;
+            ADD_FAILURE() << error.text;
             return;
         }
 
@@ -252,8 +252,7 @@ class Guest
                 args, pool_.data(), pool_.size());
             wasm_runtime_instantiation_args_set_wasi_ns_lookup_pool(
                 args, lookup_.data(), lookup_.size());
-            inst_ = wasm_runtime_instantiate_ex2(module_, args, error,
-                                                 sizeof(error));
+            inst_ = wasm_runtime_instantiate_ex2(module_, args, &error);
             wasm_runtime_instantiation_args_destroy(args);
         }
         else {
@@ -264,10 +263,9 @@ class Guest
                                             pool_.size());
             wasm_runtime_set_wasi_ns_lookup_pool(module_, lookup_.data(),
                                                  lookup_.size());
-            inst_ = wasm_runtime_instantiate(module_, 8192, 0, error,
-                                             sizeof(error));
+            inst_ = wasm_runtime_instantiate(module_, 8192, 0, &error);
         }
-        error_ = error;
+        error_ = error.text;
         if (inst_)
             exec_env_ = wasm_runtime_create_exec_env(inst_, 8192);
     }

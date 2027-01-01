@@ -10,6 +10,7 @@
 #include <string>
 #include <vector>
 
+#include "failing_allocator.h"
 #include "linked_modules.h"
 #include "loaded_module.h"
 #include "gtest/gtest.h"
@@ -104,6 +105,16 @@ TEST_F(ExceptionsTest, ACallToAnotherInstanceGivesItsNumber)
                                      });
 }
 
+TEST_F(ExceptionsTest, AFullHeapOfFunctionsHasItsNumber)
+{
+    LoadedModule module("functions");
+
+    ASSERT_TRUE(module.instantiate());
+    module.call("fill");
+    EXPECT_EQ(wasm_runtime_get_exception_id(module.inst), WASM_EXCE_CREATE_FUNC)
+        << module.exception();
+}
+
 TEST_F(ExceptionsTest, ATextOfTheHostIsNotOneOfTheRuntime)
 {
     LoadedModule module("traps");
@@ -195,4 +206,130 @@ TEST_F(ExceptionsTest, ACatchTakesTheNumberThatTheHostSets)
         EXPECT_EQ(module.call("catches"), Values{ i32(1) });
         EXPECT_EQ(module.exception(), "");
     }
+}
+
+/* Load the module and make an instance of it, and return the error of the one
+   that fails */
+static WASMError
+error_of(Bytes bytes)
+{
+    WASMError error = {};
+    wasm_module_t module =
+        wasm_runtime_load(bytes.data(), (uint32_t)bytes.size(), &error);
+
+    if (!module)
+        return error;
+    wasm_module_inst_t inst = wasm_runtime_instantiate(module, 8192, 0, &error);
+    if (inst)
+        wasm_runtime_deinstantiate(inst);
+    wasm_runtime_unload_registered_module(module);
+    return error;
+}
+
+static const Bytes HEADER = { 0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00 };
+
+/* (module (type (func)) (func (type 0) body) (start 0)) */
+static Bytes
+module_that_starts(const Bytes &body)
+{
+    Bytes m = HEADER, code = { 0x01 };
+
+    append(code, code_entry({ 0x00 }, body));
+    append_section(m, 0x01, { 0x01, 0x60, 0x00, 0x00 });
+    append_section(m, 0x03, { 0x01, 0x00 });
+    append_section(m, 0x08, { 0x00 });
+    append_section(m, 0x0a, code);
+    return m;
+}
+
+/* A module with a table with no element, and a segment that writes one */
+static Bytes
+module_with_an_element_past_the_table()
+{
+    Bytes m = HEADER, code = { 0x01 };
+
+    append(code, code_entry({ 0x00 }, {}));
+    append_section(m, 0x01, { 0x01, 0x60, 0x00, 0x00 });
+    append_section(m, 0x03, { 0x01, 0x00 });
+    append_section(m, 0x04, { 0x01, 0x70, 0x00, 0x00 });
+    append_section(m, 0x09, { 0x01, 0x00, 0x41, 0x00, 0x0b, 0x01, 0x00 });
+    append_section(m, 0x0a, code);
+    return m;
+}
+
+typedef FailingAllocTest ErrorsTest;
+
+TEST_F(ErrorsTest, AnInvalidModuleIsNoTrap)
+{
+    for (const Bytes &bytes : { Bytes{ 0x00 }, HEADER, /* valid until here */
+                                module_with({}, { 0x7f }, {}, {}) }) {
+        WASMError error = error_of(bytes);
+
+        EXPECT_EQ(error.kind, WASM_ERROR_INVALID) << error.text;
+        EXPECT_EQ(error.exception, WASM_EXCE_NONE) << error.text;
+        EXPECT_EQ(error.text[0] == 0, bytes == HEADER) << error.text;
+    }
+}
+
+TEST_F(ErrorsTest, WhatStopsAnInstantiationHasItsNumber)
+{
+    const struct {
+        Bytes bytes;
+        WASMExceptionId exception;
+    } cases[] = {
+        { module_that_starts({ 0x00 }), WASM_EXCE_UNREACHABLE },
+        /* (data (i32.const 65536) "a") */
+        { data_module({ 0x01, 0x00, 0x41, 0x80, 0x80, 0x04, 0x0b, 0x01, 'a' }),
+          WASM_EXCE_MEMORY_OUT_OF_BOUNDS },
+        { module_with_an_element_past_the_table(),
+          WASM_EXCE_TABLE_OUT_OF_BOUNDS },
+    };
+
+    for (const auto &it : cases) {
+        WASMError error = error_of(it.bytes);
+
+        SCOPED_TRACE(wasm_exception_name(it.exception));
+        EXPECT_EQ(error.kind, WASM_ERROR_TRAP) << error.text;
+        EXPECT_EQ(error.exception, it.exception) << error.text;
+        EXPECT_EQ(std::string(error.text + error.reason).find("WASM module"),
+                  std::string::npos)
+            << error.text;
+    }
+}
+
+/* Whichever allocation of the instantiation fails, the error says that there
+   was no memory, and not that the module is wrong */
+TEST_F(ErrorsTest, AnInstantiationWithNoMemorySaysSo)
+{
+    bool failed = true;
+    uint32_t refused = 0;
+    int64_t blocks = 0;
+
+    for (int n = 0; failed; n++) {
+        Bytes bytes = LoadedModule::read("constants");
+        WASMError error = {};
+        wasm_module_inst_t inst = nullptr;
+        /* again each time, for a module keeps what its first instance makes */
+        wasm_module_t module =
+            wasm_runtime_load(bytes.data(), (uint32_t)bytes.size(), &error);
+
+        ASSERT_NE(module, nullptr) << error.text;
+        failed = fails_allocation(n, [&] {
+            inst = wasm_runtime_instantiate(module, 8192, 0, &error);
+        });
+        if (inst)
+            wasm_runtime_deinstantiate(inst);
+        else {
+            refused++;
+            EXPECT_TRUE(error.kind == WASM_ERROR_NO_MEMORY
+                        || error.exception == WASM_EXCE_CREATE_RTT_OBJECT)
+                << n << ": " << error.text;
+        }
+        wasm_runtime_unload_registered_module(module);
+        /* the runtime keeps the table of the types after the first load */
+        if (n == 0)
+            blocks = failing_alloc_live_blocks;
+        EXPECT_EQ(failing_alloc_live_blocks, blocks) << n;
+    }
+    EXPECT_GT(refused, 0u);
 }

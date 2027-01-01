@@ -9,6 +9,7 @@
 
 #include "platform/platform_common.h"
 #include "interp/wasm.h"
+#include "runtime/wasm_error.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -22,17 +23,15 @@ wasm_loader_has_memory64(const WASMModule *module);
 /* check consistency of memory64 flags across all memories,
  * they must be either all wasm64 or all wasm32 */
 bool
-check_memory64_flags_consistency(WASMModule *module, char *error_buf,
-                                 uint32 error_buf_size, bool is_aot);
+check_memory64_flags_consistency(WASMModule *module, WASMError *error,
+                                 bool is_aot);
 #endif
 
 bool
-wasm_memory_check_flags(const uint8 mem_flag, char *error_buf,
-                        uint32 error_buf_size, bool is_aot);
+wasm_memory_check_flags(const uint8 mem_flag, WASMError *error, bool is_aot);
 
 bool
-wasm_table_check_flags(const uint8 table_flag, char *error_buf,
-                       uint32 error_buf_size, bool is_aot);
+wasm_table_check_flags(const uint8 table_flag, WASMError *error, bool is_aot);
 
 bool
 is_valid_value_type(uint8 value_tpye);
@@ -50,17 +49,15 @@ bool
 is_valid_field_type(uint8 field_type);
 
 bool
-is_indices_overflow(uint32 import, uint32 other, char *error_buf,
-                    uint32 error_buf_size);
+is_indices_overflow(uint32 import, uint32 other, WASMError *error);
 
 bool
 read_leb(uint8 **p_buf, const uint8 *buf_end, uint32 maxbits, bool sign,
-         uint64 *p_result, char *error_buf, uint32 error_buf_size);
+         uint64 *p_result, WASMError *error);
 
 bool
 read_long_leb_in_section(uint8 **p_buf, const uint8 *buf_end, uint32 maxbits,
-                         bool sign, uint64 *p_result, char *error_buf,
-                         uint32 error_buf_size);
+                         bool sign, uint64 *p_result, WASMError *error);
 
 /*
  * Read a LEB where `buf_end` is the end of a section or of a function body,
@@ -69,8 +66,7 @@ read_long_leb_in_section(uint8 **p_buf, const uint8 *buf_end, uint32 maxbits,
  */
 static inline bool
 read_leb_in_section(uint8 **p_buf, const uint8 *buf_end, uint32 maxbits,
-                    bool sign, uint64 *p_result, char *error_buf,
-                    uint32 error_buf_size)
+                    bool sign, uint64 *p_result, WASMError *error)
 {
     const uint8 *p = *p_buf;
 
@@ -81,12 +77,15 @@ read_leb_in_section(uint8 **p_buf, const uint8 *buf_end, uint32 maxbits,
         return true;
     }
     return read_long_leb_in_section(p_buf, buf_end, maxbits, sign, p_result,
-                                    error_buf, error_buf_size);
+                                    error);
 }
 
 void
-wasm_loader_set_error_buf(char *error_buf, uint32 error_buf_size,
-                          const char *string, bool is_aot);
+wasm_loader_set_error(WASMError *error, const char *text, bool is_aot);
+
+void
+wasm_loader_set_error_no_memory(WASMError *error, const char *text,
+                                bool is_aot);
 
 #if WASM_ENABLE_EXTENDED_CONST_EXPR != 0
 void
@@ -96,8 +95,8 @@ destroy_init_expr_recursive(InitializerExpression *expr);
 /* Allocate a zeroed block for the operands of a constant expression, which the
    module owns until it is unloaded, also when the load fails */
 void *
-wasm_loader_const_expr_malloc(WASMModule *module, uint64 size, char *error_buf,
-                              uint32 error_buf_size);
+wasm_loader_const_expr_malloc(WASMModule *module, uint64 size,
+                              WASMError *error);
 
 void
 wasm_loader_free_const_exprs(WASMModule *module);

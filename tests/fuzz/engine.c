@@ -377,7 +377,7 @@ FUZZ_RUN(const uint8_t *bytes, uint32_t size, char *text, struct Counts *counts)
 {
     struct Record record = { text, 0 };
     LoadArgs args = { .name = "" };
-    char error[128] = "";
+    WASMError error = { 0 };
     /* The loader writes to it, and the module uses it */
     uint8 *copy = malloc(size);
     wasm_module_t module;
@@ -387,13 +387,12 @@ FUZZ_RUN(const uint8_t *bytes, uint32_t size, char *text, struct Counts *counts)
     memcpy(copy, bytes, size);
     start_runtime(GC_HEAP_SIZE);
     wasm_runtime_set_failed_call_callback(ignore_frames);
-    if (!(module =
-              wasm_runtime_load_ex(copy, size, &args, error, sizeof(error))))
-        write_text(&record, "load: %s\n", error);
+    if (!(module = wasm_runtime_load_ex(copy, size, &args, &error)))
+        write_text(&record, "load: %s\n", error.text);
     else {
-        if (!(instance = wasm_runtime_instantiate(module, STACK_SIZE, 0, error,
-                                                  sizeof(error))))
-            write_text(&record, "instantiation: %s\n", trap_of(error));
+        if (!(instance =
+                  wasm_runtime_instantiate(module, STACK_SIZE, 0, &error)))
+            write_text(&record, "instantiation: %s\n", trap_of(error.text));
         else {
             run_instance(&record, (WASMModuleInstance *)instance, counts);
             wasm_runtime_deinstantiate(instance);

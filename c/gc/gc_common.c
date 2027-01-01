@@ -4,6 +4,7 @@
  * Changed by the authors of swasm from the file of WAMR
  */
 
+#include "runtime/wasm_error.h"
 #include "runtime/wasm_runtime_common.h"
 #include "include/gc_export.h"
 #include "util/mem_alloc.h"
@@ -711,7 +712,7 @@ reserve_gc_heap(WASMModuleInstanceExtraCommon *common, uint32 gc_heap_size)
 bool
 wasm_runtime_create_gc_heap(WASMModuleInstanceCommon *module_inst,
                             const struct InstantiationArgs2 *args,
-                            char *error_buf, uint32 error_buf_size)
+                            WASMError *error)
 {
     WASMModuleInstanceExtraCommon *common = get_extra_common(module_inst);
     /* 0 when the embedder asked for no size */
@@ -753,11 +754,11 @@ wasm_runtime_create_gc_heap(WASMModuleInstanceCommon *module_inst,
         common->gc_heap_handle =
             mem_allocator_create(common->gc_heap_pool, gc_heap_size);
     if (!common->gc_heap_handle || os_mutex_init(&common->gc_heap_lock) != 0) {
-        if (error_buf)
-            snprintf(error_buf, error_buf_size,
-                     "%s module instantiate failed: allocate memory failed",
-                     module_inst->module_type == Wasm_Module_AoT ? "AOT"
-                                                                 : "WASM");
+        wasm_set_error(error, WASM_ERROR_NO_MEMORY,
+                       module_inst->module_type == Wasm_Module_AoT
+                           ? "AOT module instantiate failed: "
+                           : "WASM module instantiate failed: ",
+                       "allocate memory failed");
         return false;
     }
     common->gc_heap_owner = module_inst;

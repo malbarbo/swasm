@@ -33,6 +33,7 @@ platform/win_thread.c windows
 runtime/arch/invokeNative_win64.c windows
 runtime/wasm_application.c
 runtime/wasm_blocking_op.c
+runtime/wasm_error.c
 runtime/wasm_exec_env.c
 runtime/wasm_loader_common.c
 runtime/wasm_memory.c

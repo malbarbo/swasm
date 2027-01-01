@@ -30,7 +30,7 @@ class ExceptionHandlingThreadsTest : public testing::Test
   public:
     char global_heap_buf[512 * 1024];
     RuntimeInitArgs init_args;
-    char error_buf[256];
+    WASMError error = {};
 };
 
 /* the instance of another thread of the cluster, and whether it had an
@@ -70,19 +70,17 @@ TEST_F(ExceptionHandlingThreadsTest, caught_exception_leaves_other_threads)
     buf = (uint8 *)bh_read_file_to_buffer("catch_through_native.wasm", &size);
     ASSERT_NE(buf, nullptr);
 
-    wasm_module_t module =
-        wasm_runtime_load(buf, size, error_buf, sizeof(error_buf));
-    ASSERT_NE(module, nullptr) << error_buf;
-    wasm_module_inst_t inst = wasm_runtime_instantiate(
-        module, 8192, 8192, error_buf, sizeof(error_buf));
-    ASSERT_NE(inst, nullptr) << error_buf;
+    wasm_module_t module = wasm_runtime_load(buf, size, &error);
+    ASSERT_NE(module, nullptr) << error.text;
+    wasm_module_inst_t inst =
+        wasm_runtime_instantiate(module, 8192, 8192, &error);
+    ASSERT_NE(inst, nullptr) << error.text;
     wasm_exec_env_t exec_env = wasm_runtime_create_exec_env(inst, 8192);
     ASSERT_NE(exec_env, nullptr);
 
     /* a second thread of the cluster, one that never runs */
-    sibling_inst = wasm_runtime_instantiate(module, 8192, 8192, error_buf,
-                                            sizeof(error_buf));
-    ASSERT_NE(sibling_inst, nullptr) << error_buf;
+    sibling_inst = wasm_runtime_instantiate(module, 8192, 8192, &error);
+    ASSERT_NE(sibling_inst, nullptr) << error.text;
     WASMExecEnv *sibling = wasm_exec_env_create_internal(sibling_inst, 8192);
     ASSERT_NE(sibling, nullptr);
     WASMCluster *cluster = wasm_exec_env_get_cluster(exec_env);
@@ -129,12 +127,11 @@ TEST_F(ExceptionHandlingThreadsTest, terminate_a_loop_of_throws)
     ASSERT_TRUE(wasm_runtime_register_natives(wasm_name_of("env"), natives, 1));
     buf = (uint8 *)bh_read_file_to_buffer("throw_loop.wasm", &size);
     ASSERT_NE(buf, nullptr);
-    wasm_module_t module =
-        wasm_runtime_load(buf, size, error_buf, sizeof(error_buf));
-    ASSERT_NE(module, nullptr) << error_buf;
-    wasm_module_inst_t inst = wasm_runtime_instantiate(
-        module, 8192, 8192, error_buf, sizeof(error_buf));
-    ASSERT_NE(inst, nullptr) << error_buf;
+    wasm_module_t module = wasm_runtime_load(buf, size, &error);
+    ASSERT_NE(module, nullptr) << error.text;
+    wasm_module_inst_t inst =
+        wasm_runtime_instantiate(module, 8192, 8192, &error);
+    ASSERT_NE(inst, nullptr) << error.text;
     wasm_exec_env_t exec_env = wasm_runtime_create_exec_env(inst, 8192);
     ASSERT_NE(exec_env, nullptr);
 
@@ -178,19 +175,17 @@ TEST_F(ExceptionHandlingThreadsTest, start_function_trap_leaves_the_cluster)
                               0x0a, 0x06, 0x01, 0x04, 0x00, 0x10, 0x00, 0x0b };
 
     ASSERT_TRUE(wasm_runtime_register_natives(wasm_name_of("env"), natives, 1));
-    wasm_module_t module =
-        wasm_runtime_load(host, sizeof(host), error_buf, sizeof(error_buf));
-    ASSERT_NE(module, nullptr) << error_buf;
-    wasm_module_inst_t inst =
-        wasm_runtime_instantiate(module, 8192, 0, error_buf, sizeof(error_buf));
-    ASSERT_NE(inst, nullptr) << error_buf;
+    wasm_module_t module = wasm_runtime_load(host, sizeof(host), &error);
+    ASSERT_NE(module, nullptr) << error.text;
+    wasm_module_inst_t inst = wasm_runtime_instantiate(module, 8192, 0, &error);
+    ASSERT_NE(inst, nullptr) << error.text;
     wasm_exec_env_t exec_env = wasm_runtime_create_exec_env(inst, 8192);
     ASSERT_NE(exec_env, nullptr);
 
     /* a second thread of the cluster, one that never runs */
     wasm_module_inst_t sibling_inst =
-        wasm_runtime_instantiate(module, 8192, 0, error_buf, sizeof(error_buf));
-    ASSERT_NE(sibling_inst, nullptr) << error_buf;
+        wasm_runtime_instantiate(module, 8192, 0, &error);
+    ASSERT_NE(sibling_inst, nullptr) << error.text;
     WASMExecEnv *sibling = wasm_exec_env_create_internal(sibling_inst, 8192);
     ASSERT_NE(sibling, nullptr);
     WASMCluster *cluster = wasm_exec_env_get_cluster(exec_env);

@@ -87,11 +87,11 @@ class ApiInstance
         buf_ = (uint8_t *)bh_read_file_to_buffer(path.c_str(), &size_);
         if (!buf_)
             return;
-        module_ = wasm_runtime_load(buf_, size_, error_, sizeof(error_));
+        module_ = wasm_runtime_load(buf_, size_, &error_);
         if (!module_)
             return;
-        inst_ = wasm_runtime_instantiate(module_, 16 * 1024, 16 * 1024, error_,
-                                         sizeof(error_));
+        inst_ =
+            wasm_runtime_instantiate(module_, 16 * 1024, 16 * 1024, &error_);
         if (!inst_)
             return;
         exec_env_ = wasm_runtime_create_exec_env(inst_, 16 * 1024);
@@ -110,7 +110,7 @@ class ApiInstance
     }
 
     bool ok() const { return exec_env_ != nullptr; }
-    const char *error() const { return error_; }
+    const char *error() const { return error_.text; }
     wasm_module_t module() const { return module_; }
     wasm_module_inst_t inst() const { return inst_; }
     wasm_exec_env_t exec_env() const { return exec_env_; }
@@ -126,7 +126,7 @@ class ApiInstance
     wasm_module_t module_ = nullptr;
     wasm_module_inst_t inst_ = nullptr;
     wasm_exec_env_t exec_env_ = nullptr;
-    char error_[128] = { 0 };
+    WASMError error_ = {};
 };
 
 class wasm_runtime_common_instance_api_suite : public testing::Test

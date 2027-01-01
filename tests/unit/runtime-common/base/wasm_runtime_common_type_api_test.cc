@@ -62,7 +62,7 @@ class LoadedModule
     {
         buf_ = (uint8_t *)bh_read_file_to_buffer(path.c_str(), &size_);
         if (buf_) {
-            module_ = wasm_runtime_load(buf_, size_, error_, sizeof(error_));
+            module_ = wasm_runtime_load(buf_, size_, &error_);
         }
     }
 
@@ -79,13 +79,13 @@ class LoadedModule
     wasm_module_t get() const { return module_; }
     const uint8_t *buf() const { return buf_; }
     uint32_t size() const { return size_; }
-    const char *error() const { return error_; }
+    const char *error() const { return error_.text; }
 
   private:
     uint8_t *buf_ = nullptr;
     uint32_t size_ = 0;
     wasm_module_t module_ = nullptr;
-    char error_[128] = { 0 };
+    WASMError error_ = {};
 };
 
 class wasm_runtime_common_type_api_suite : public testing::Test
@@ -208,10 +208,10 @@ TEST_F(wasm_runtime_common_type_api_suite, instantiation_args_setters)
         LoadedModule loaded(path);
         ASSERT_NE(nullptr, loaded.get()) << loaded.error();
 
-        char error[128] = { 0 };
-        wasm_module_inst_t inst = wasm_runtime_instantiate_ex2(
-            loaded.get(), args, error, sizeof(error));
-        ASSERT_NE(nullptr, inst) << error;
+        WASMError error = {};
+        wasm_module_inst_t inst =
+            wasm_runtime_instantiate_ex2(loaded.get(), args, &error);
+        ASSERT_NE(nullptr, inst) << error.text;
 
         /* The custom data given through the arguments reaches the instance,
          * and the page cap (the fixture's memory is 1..3 pages) is accepted. */

@@ -9,11 +9,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::error::{Error, Trap, TrapKind, UNCAUGHT};
-use crate::ffi::{self, CallFrame, ExecEnv, Name};
+use crate::ffi::{self, CError, CallFrame, ExecEnv, Name};
 use crate::frames::{Call, NameSections, frames};
 use crate::host::{Bound, Exit};
 use crate::instance::{Env, exception};
-use crate::process::{Attachment, ErrorText};
+use crate::process::Attachment;
 
 /// What the functions of the host know of the code that runs.
 pub(crate) struct State {
@@ -276,17 +276,16 @@ pub(crate) extern "C" fn record_failed_call(env: *mut ExecEnv) {
             return;
         }
         let mut frames = vec![CallFrame::default(); MAX_FRAMES];
-        let mut error = ErrorText::new();
+        let mut error = CError::new();
         // SAFETY: the C gives the `ExecEnv` of the call that failed, and the
-        // buffers have the sizes given. The instance of a frame is alive.
+        // buffer has the size given. The instance of a frame is alive.
         unsafe {
             let count = ffi::wasm_copy_callstack(
                 env,
                 frames.as_mut_ptr(),
                 MAX_FRAMES as u32,
                 0,
-                error.as_mut_ptr(),
-                ErrorText::SIZE,
+                &mut error,
             );
             state.calls = frames[..count as usize]
                 .iter()

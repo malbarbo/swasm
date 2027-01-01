@@ -39,17 +39,17 @@ check_load(const LoadCase &load_case)
 {
     /* the loader writes to the bytes */
     Bytes bytes = load_case.bytes;
-    char error_buf[128] = { 0 };
-    wasm_module_t module = wasm_runtime_load(
-        bytes.data(), (uint32_t)bytes.size(), error_buf, sizeof(error_buf));
+    WASMError error = {};
+    wasm_module_t module =
+        wasm_runtime_load(bytes.data(), (uint32_t)bytes.size(), &error);
 
     if (load_case.error) {
         EXPECT_EQ(module, nullptr);
-        EXPECT_EQ(std::string(error_buf),
+        EXPECT_EQ(std::string(error.text),
                   std::string("WASM module load failed: ") + load_case.error);
     }
     else {
-        EXPECT_NE(module, nullptr) << error_buf;
+        EXPECT_NE(module, nullptr) << error.text;
     }
     if (module)
         wasm_runtime_unload(module);
@@ -488,20 +488,20 @@ TEST_F(FailingAllocTest, message_of_a_load_that_copies_the_names)
 
     for (int n = 0; failed; n++) {
         Bytes bytes = module_with({}, {}, {}, {});
-        char error_buf[128] = { 0 }, name[] = "";
+        WASMError error = {};
+        char name[] = "";
         LoadArgs args = {};
 
         args.name = name;
         args.wasm_binary_freeable = true;
         failed = fails_allocation(n, [&] {
-            wasm_module_t module =
-                wasm_runtime_load_ex(bytes.data(), (uint32_t)bytes.size(),
-                                     &args, error_buf, sizeof(error_buf));
+            wasm_module_t module = wasm_runtime_load_ex(
+                bytes.data(), (uint32_t)bytes.size(), &args, &error);
             if (module)
                 wasm_runtime_unload(module);
         });
-        EXPECT_EQ(strstr(error_buf, "instantiate"), nullptr)
-            << n << ": " << error_buf;
+        EXPECT_EQ(strstr(error.text, "instantiate"), nullptr)
+            << n << ": " << error.text;
     }
 }
 
@@ -727,7 +727,7 @@ TEST_P(FourGiBTest, SegmentAtTheStart)
     const bool active = GetParam();
     Bytes m = { 0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00 };
     Bytes body, code = { 0x01 };
-    char error_buf[128] = { 0 };
+    WASMError error = {};
 
     if (!active)
         /* (memory.init 0 (i32.const 0) (i32.const 0) (i32.const 3)) */
@@ -748,13 +748,13 @@ TEST_P(FourGiBTest, SegmentAtTheStart)
         active ? Bytes{ 0x01, 0x00, 0x41, 0x00, 0x0b, 0x03, 'a', 'b', 'c' }
                : Bytes{ 0x01, 0x01, 0x03, 'a', 'b', 'c' });
 
-    wasm_module_t module = wasm_runtime_load(m.data(), (uint32_t)m.size(),
-                                             error_buf, sizeof(error_buf));
-    ASSERT_NE(module, nullptr) << error_buf;
+    wasm_module_t module =
+        wasm_runtime_load(m.data(), (uint32_t)m.size(), &error);
+    ASSERT_NE(module, nullptr) << error.text;
     /* with an app heap, the memory would not have its 4 GiB */
-    wasm_module_inst_t inst = wasm_runtime_instantiate(
-        module, 16 * 1024, 0, error_buf, sizeof(error_buf));
-    ASSERT_NE(inst, nullptr) << error_buf;
+    wasm_module_inst_t inst =
+        wasm_runtime_instantiate(module, 16 * 1024, 0, &error);
+    ASSERT_NE(inst, nullptr) << error.text;
     wasm_exec_env_t exec_env = wasm_runtime_create_exec_env(inst, 16 * 1024);
     uint32_t argv[1] = { 0 };
 
@@ -789,7 +789,7 @@ TEST_F(LoaderChecksTest, DataOfALoadFromSections)
     };
     const int ids[] = { 1, 3, 5, 7, 10, 11 };
     wasm_section_t sections[6] = {};
-    char error[128] = { 0 };
+    WASMError error = {};
 
     for (int i = 0; i < 6; i++) {
         sections[i].next = i < 5 ? &sections[i + 1] : nullptr;
@@ -798,15 +798,14 @@ TEST_F(LoaderChecksTest, DataOfALoadFromSections)
         sections[i].section_body_size = (uint32_t)contents[i].size();
     }
     wasm_module_t module =
-        wasm_runtime_load_from_sections(sections, false, error, sizeof(error));
-    ASSERT_NE(module, nullptr) << error;
+        wasm_runtime_load_from_sections(sections, false, &error);
+    ASSERT_NE(module, nullptr) << error.text;
     if (wasm_runtime_is_underlying_binary_freeable(module))
         for (Bytes &each : contents)
             std::fill(each.begin(), each.end(), 0xee);
 
-    wasm_module_inst_t inst =
-        wasm_runtime_instantiate(module, 8192, 0, error, sizeof(error));
-    ASSERT_NE(inst, nullptr) << error;
+    wasm_module_inst_t inst = wasm_runtime_instantiate(module, 8192, 0, &error);
+    ASSERT_NE(inst, nullptr) << error.text;
     wasm_exec_env_t exec_env = wasm_runtime_create_exec_env(inst, 8192);
     uint32_t cells[1] = { 0 };
     EXPECT_TRUE(wasm_runtime_call_wasm(

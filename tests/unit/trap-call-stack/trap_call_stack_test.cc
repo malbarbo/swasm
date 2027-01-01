@@ -80,11 +80,10 @@ static void
 count_failed_call(wasm_exec_env_t exec_env)
 {
     WASMCApiFrame frames[4];
-    char error[128];
+    WASMError error = {};
 
     failed_calls++;
-    frames_of_the_last =
-        wasm_copy_callstack(exec_env, frames, 4, 0, error, sizeof(error));
+    frames_of_the_last = wasm_copy_callstack(exec_env, frames, 4, 0, &error);
 }
 
 /* The callback gets the frames, and nothing is printed. With no callback they

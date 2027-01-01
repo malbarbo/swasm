@@ -215,7 +215,8 @@ open_and_read_dir(struct fixture *f, __wasi_fd_t fd)
     size_t bufused = 0;
 
     g_filetype = __WASI_FILETYPE_DIRECTORY;
-    assert_true(fd_table_insert_existing(&f->ft, fd, 100, false));
+    assert_int_equal(fd_table_insert_existing(&f->ft, fd, 100, false),
+                     __WASI_ESUCCESS);
     assert_int_equal(readdir_fd(f, fd, &bufused), __WASI_ESUCCESS);
     assert_true(
         os_is_dir_stream_valid(&f->ft.entries[fd].object->directory.handle));
@@ -234,7 +235,8 @@ test_fd_object_new_NonDirectory_HandleInvalid(void **state)
     struct fd_object *fo;
 
     g_filetype = __WASI_FILETYPE_CHARACTER_DEVICE;
-    assert_true(fd_table_insert_existing(&f->ft, 4, 101, false));
+    assert_int_equal(fd_table_insert_existing(&f->ft, 4, 101, false),
+                     __WASI_ESUCCESS);
 
     fo = f->ft.entries[4].object;
     assert_non_null(fo);
@@ -279,7 +281,8 @@ test_close_ThenReuse_NoStaleHandle(void **state)
     g_filetype = __WASI_FILETYPE_CHARACTER_DEVICE;
     g_fdopendir_calls = 0;
     g_readdir_calls = 0;
-    assert_true(fd_table_insert_existing(&f->ft, 6, 102, false));
+    assert_int_equal(fd_table_insert_existing(&f->ft, 6, 102, false),
+                     __WASI_ESUCCESS);
 
     fo = f->ft.entries[6].object;
     assert_false(os_is_dir_stream_valid(&fo->directory.handle));
@@ -299,7 +302,8 @@ test_readdir_OnCharDevice_ReturnsEnotdir(void **state)
     size_t bufused = 0;
 
     g_filetype = __WASI_FILETYPE_CHARACTER_DEVICE;
-    assert_true(fd_table_insert_existing(&f->ft, 4, 101, false));
+    assert_int_equal(fd_table_insert_existing(&f->ft, 4, 101, false),
+                     __WASI_ESUCCESS);
 
     assert_int_equal(readdir_fd(f, 4, &bufused), __WASI_ENOTDIR);
     assert_int_equal(g_fdopendir_calls, 0);
@@ -315,7 +319,8 @@ test_readdir_OnDirectory_Works(void **state)
     size_t bufused = 0;
 
     g_filetype = __WASI_FILETYPE_DIRECTORY;
-    assert_true(fd_table_insert_existing(&f->ft, 5, 100, false));
+    assert_int_equal(fd_table_insert_existing(&f->ft, 5, 100, false),
+                     __WASI_ESUCCESS);
 
     assert_int_equal(readdir_fd(f, 5, &bufused), __WASI_ESUCCESS);
     assert_int_equal(g_fdopendir_calls, 1);

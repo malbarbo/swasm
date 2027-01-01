@@ -101,7 +101,6 @@ class FailingAllocTest : public testing::Test
 inline uint32_t
 load_failing_each_allocation(const Bytes &wasm)
 {
-    char error_buf[128];
     int64_t blocks = failing_alloc_live_blocks;
     bool failed = true;
     uint32_t refused = 0;
@@ -109,9 +108,10 @@ load_failing_each_allocation(const Bytes &wasm)
     for (int n = 0; failed; n++) {
         /* the loader may write into the bytes */
         Bytes bytes = wasm;
+        WASMError error = {};
         failing_alloc_after = n;
-        wasm_module_t module = wasm_runtime_load(
-            bytes.data(), (uint32_t)bytes.size(), error_buf, sizeof(error_buf));
+        wasm_module_t module =
+            wasm_runtime_load(bytes.data(), (uint32_t)bytes.size(), &error);
         failed = failing_alloc_after < 0;
         failing_alloc_after = -1;
         if (module)
@@ -121,7 +121,8 @@ load_failing_each_allocation(const Bytes &wasm)
             wasm_runtime_unload(module);
 #endif
         else {
-            EXPECT_TRUE(failed) << error_buf;
+            EXPECT_TRUE(failed) << error.text;
+            EXPECT_EQ(error.kind, WASM_ERROR_NO_MEMORY) << error.text;
             refused++;
         }
         EXPECT_EQ(failing_alloc_live_blocks, blocks) << n;

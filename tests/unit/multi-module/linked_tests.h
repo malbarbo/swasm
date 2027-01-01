@@ -17,9 +17,9 @@ class LinkingTest : public LINKED_TEST_BASE
     void start_first(const char *name)
     {
         start(name);
-        ASSERT_TRUE(wasm_runtime_register_module(wasm_name_of(name), module,
-                                                 error_buf, sizeof(error_buf)))
-            << error_buf;
+        ASSERT_TRUE(
+            wasm_runtime_register_module(wasm_name_of(name), module, &error))
+            << error.text;
         first = inst;
     }
 
@@ -39,7 +39,7 @@ class LinkingTest : public LINKED_TEST_BASE
     }
 
     /* Load a module and give it a name. Return NULL and leave the reason in
-       error_buf if it fails. */
+       error if it fails. */
     wasm_module_t load(const char *name, const uint8_t *bytes, uint32_t size)
     {
         /* the runtime uses the bytes while the module is loaded */
@@ -47,12 +47,11 @@ class LinkingTest : public LINKED_TEST_BASE
 
         memcpy(copy, bytes, size);
         bufs.push_back(copy);
-        error_buf[0] = '\0';
-        wasm_module_t loaded =
-            wasm_runtime_load(copy, size, error_buf, sizeof(error_buf));
+        error.text[0] = '\0';
+        wasm_module_t loaded = wasm_runtime_load(copy, size, &error);
         if (loaded
             && !wasm_runtime_register_module(wasm_name_of(name), loaded,
-                                             error_buf, sizeof(error_buf)))
+                                             &error))
             return nullptr;
         return loaded;
     }
@@ -71,7 +70,7 @@ class LinkingTest : public LINKED_TEST_BASE
     }
 
     /* Make an instance of a module, linked to `first` if there is one. Return
-       NULL and leave the reason in error_buf if it fails. */
+       NULL and leave the reason in error if it fails. */
     wasm_module_inst_t link(wasm_module_t loaded)
     {
         struct InstantiationArgs2 *args;
@@ -84,8 +83,7 @@ class LinkingTest : public LINKED_TEST_BASE
             configure(loaded, args);
         if (!first
             || wasm_runtime_instantiation_args_set_linked_inst(args, first))
-            linked = wasm_runtime_instantiate_ex2(loaded, args, error_buf,
-                                                  sizeof(error_buf));
+            linked = wasm_runtime_instantiate_ex2(loaded, args, &error);
         wasm_runtime_instantiation_args_destroy(args);
         return linked;
     }
@@ -136,11 +134,11 @@ class LinkedTest : public LinkingTest
   protected:
     void SetUp() override { start_first("linked_first"); }
 
-    /* the module can not be instantiated, and error_buf has why */
+    /* the module can not be instantiated, and error has why */
     void link_failure(const char *name, const char *why)
     {
         EXPECT_EQ(link(name), nullptr);
-        EXPECT_NE(strstr(error_buf, why), nullptr) << error_buf;
+        EXPECT_NE(strstr(error.text, why), nullptr) << error.text;
     }
 };
 
@@ -151,7 +149,7 @@ TEST_F(LinkedTest, each_kind_of_import)
     result_of(inst, "next");
     result_of(inst, "next");
     wasm_module_inst_t second = link("linked_second");
-    ASSERT_NE(second, nullptr) << error_buf;
+    ASSERT_NE(second, nullptr) << error.text;
     for (const char *func :
          { "global", "function", "function_of_table", "set_global", "grow" })
         EXPECT_EQ(result_of(second, func), 7u) << func;
@@ -167,7 +165,7 @@ TEST_F(LinkedTest, import_descriptors)
     wasm_import_t import;
     wasm_module_t second = load("linked_second");
 
-    ASSERT_NE(second, nullptr) << error_buf;
+    ASSERT_NE(second, nullptr) << error.text;
     ASSERT_EQ(wasm_runtime_get_import_count(second), 5);
     for (int32_t i = 0; i < 5; i++) {
         wasm_runtime_get_import_type(second, i, &import);
@@ -180,7 +178,7 @@ TEST_F(LinkedTest, import_descriptors)
     for (const auto &[kind, type] : imports) {
         Bytes m = importer("no_module", kind, type);
         wasm_module_t loaded = load("unlinked", m.data(), (uint32_t)m.size());
-        ASSERT_NE(loaded, nullptr) << error_buf;
+        ASSERT_NE(loaded, nullptr) << error.text;
         wasm_runtime_get_import_type(loaded, 0, &import);
         EXPECT_FALSE(import.linked) << (int)kind;
         EXPECT_TRUE(wasm_runtime_unload_registered_module(loaded));
@@ -191,7 +189,7 @@ TEST_F(LinkedTest, import_descriptors)
 TEST_F(LinkedTest, the_host_frees_an_instance)
 {
     wasm_module_inst_t second = link("linked_second");
-    ASSERT_NE(second, nullptr) << error_buf;
+    ASSERT_NE(second, nullptr) << error.text;
     wasm_runtime_deinstantiate(second);
     EXPECT_EQ(result_of(inst, "call1"), 7u);
 }
@@ -200,9 +198,9 @@ TEST_F(LinkedTest, the_host_frees_an_instance)
    runtime makes, and it does not go with them */
 TEST_F(LinkedTest, instance_made_by_the_runtime)
 {
-    ASSERT_NE(link("linked_second"), nullptr) << error_buf;
+    ASSERT_NE(link("linked_second"), nullptr) << error.text;
     wasm_module_inst_t third = link("linked_third");
-    ASSERT_NE(third, nullptr) << error_buf;
+    ASSERT_NE(third, nullptr) << error.text;
     EXPECT_EQ(result_of(third, "function"), 7u);
     EXPECT_EQ(result_of(third, "next"), 6u);
     wasm_runtime_deinstantiate(third);
@@ -214,7 +212,7 @@ TEST_F(LinkedTest, instance_made_by_the_runtime)
                             &file, &size));
     wasm_module_inst_t fourth = link("linked_fourth", file, size);
     wasm_runtime_free(file);
-    ASSERT_NE(fourth, nullptr) << error_buf;
+    ASSERT_NE(fourth, nullptr) << error.text;
     EXPECT_EQ(result_of(fourth, "next"), 8u);
 }
 
@@ -224,7 +222,7 @@ TEST_F(LinkedTest, to_an_instance_that_is_not_the_first)
     wasm_module_inst_t second = link("linked_second");
     struct InstantiationArgs2 *args;
 
-    ASSERT_NE(second, nullptr) << error_buf;
+    ASSERT_NE(second, nullptr) << error.text;
     ASSERT_TRUE(wasm_runtime_instantiation_args_create(&args));
     EXPECT_FALSE(wasm_runtime_instantiation_args_set_linked_inst(args, second));
     EXPECT_TRUE(wasm_runtime_instantiation_args_set_linked_inst(args, inst));
@@ -266,8 +264,8 @@ class FreedInstsTest : public LinkedTest
 TEST_F(FreedInstsTest, the_first_frees_all)
 {
     wasm_module_inst_t second = link("linked_second");
-    ASSERT_NE(second, nullptr) << error_buf;
-    ASSERT_NE(link("linked_third"), nullptr) << error_buf;
+    ASSERT_NE(second, nullptr) << error.text;
+    ASSERT_NE(link("linked_third"), nullptr) << error.text;
     wasm_runtime_deinstantiate(second);
     EXPECT_EQ(freed_insts, 0u);
     free_first();
@@ -282,7 +280,7 @@ TEST_F(LinkedTest, function_of_a_failed_instance)
     EXPECT_EQ(result_of(inst, "call1"), 7u);
     /* the next one is linked as if it had not been there */
     wasm_module_inst_t second = link("linked_second");
-    ASSERT_NE(second, nullptr) << error_buf;
+    ASSERT_NE(second, nullptr) << error.text;
     EXPECT_EQ(result_of(second, "set_global"), 7u);
 }
 
@@ -311,7 +309,7 @@ TEST_F(LinkedTest, import_from_a_module_whose_instance_failed)
     link_failure("linked_bad_start", "unreachable");
     result_of(inst, "next");
     wasm_module_inst_t after = link("linked_after_bad");
-    ASSERT_NE(after, nullptr) << error_buf;
+    ASSERT_NE(after, nullptr) << error.text;
     /* the start function of the new one ran */
     EXPECT_EQ(result_of(inst, "next"), 4u);
     EXPECT_EQ(result_of(after, "seven"), 7u);
@@ -328,7 +326,7 @@ TEST_F(FreedInstsTest, failed_instances_that_are_kept)
     /* its table has no definition, so it does not get to the segments */
     Bytes m = importer("no_module", KIND_TABLE, { 0x70, 0x00, 0x01 });
     EXPECT_EQ(link("unlinked", m.data(), (uint32_t)m.size()), nullptr);
-    EXPECT_NE(strstr(error_buf, "instantiate failed"), nullptr) << error_buf;
+    EXPECT_NE(strstr(error.text, "instantiate failed"), nullptr) << error.text;
     EXPECT_EQ(freed_insts, 1u);
     free_first();
     EXPECT_EQ(freed_insts, 4u);
@@ -372,10 +370,10 @@ TEST_F(UnloadTest, sessions_with_the_same_names)
     for (uint32_t session = 1; session <= 3; session++) {
         first = nullptr;
         first = link("linked_first");
-        ASSERT_NE(first, nullptr) << error_buf;
-        ASSERT_NE(link("linked_second"), nullptr) << error_buf;
+        ASSERT_NE(first, nullptr) << error.text;
+        ASSERT_NE(link("linked_second"), nullptr) << error.text;
         wasm_module_inst_t third = link("linked_third");
-        ASSERT_NE(third, nullptr) << error_buf;
+        ASSERT_NE(third, nullptr) << error.text;
         EXPECT_EQ(result_of(third, "function"), 7u);
         EXPECT_EQ(link("linked_bad_segment"), nullptr);
         wasm_runtime_deinstantiate(first);
@@ -394,9 +392,9 @@ TEST_F(UnloadTest, name_of_a_module_loaded_for_another)
 {
     first = nullptr;
     first = link("linked_first");
-    ASSERT_NE(first, nullptr) << error_buf;
-    ASSERT_NE(link("linked_second"), nullptr) << error_buf;
-    ASSERT_NE(link("linked_third"), nullptr) << error_buf;
+    ASSERT_NE(first, nullptr) << error.text;
+    ASSERT_NE(link("linked_second"), nullptr) << error.text;
+    ASSERT_NE(link("linked_third"), nullptr) << error.text;
     wasm_runtime_deinstantiate(first);
     for (const char *name : { "linked_third", "linked_second", "linked_first" })
         unload(name);

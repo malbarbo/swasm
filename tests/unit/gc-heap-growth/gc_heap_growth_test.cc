@@ -280,12 +280,11 @@ class GCHeapGrowthTest : public testing::Test
     void instantiate(const Bytes &module_bytes)
     {
         bytes = module_bytes;
-        module = wasm_runtime_load(bytes.data(), (uint32_t)bytes.size(),
-                                   error_buf, sizeof(error_buf));
-        ASSERT_NE(module, nullptr) << error_buf;
-        inst = wasm_runtime_instantiate(module, 8192, 0, error_buf,
-                                        sizeof(error_buf));
-        ASSERT_NE(inst, nullptr) << error_buf;
+        module =
+            wasm_runtime_load(bytes.data(), (uint32_t)bytes.size(), &error);
+        ASSERT_NE(module, nullptr) << error.text;
+        inst = wasm_runtime_instantiate(module, 8192, 0, &error);
+        ASSERT_NE(inst, nullptr) << error.text;
         exec_env = wasm_runtime_create_exec_env(inst, 64 * 1024);
         ASSERT_NE(exec_env, nullptr);
     }
@@ -328,7 +327,7 @@ class GCHeapGrowthTest : public testing::Test
     wasm_module_t module = nullptr;
     wasm_module_inst_t inst = nullptr;
     wasm_exec_env_t exec_env = nullptr;
-    char error_buf[128] = { 0 };
+    WASMError error = {};
 };
 
 /* 8 MB kept alive, far more than the 128 KB the heap had before */

@@ -5,6 +5,8 @@
 #ifndef _WASM_EXCEPTION_H
 #define _WASM_EXCEPTION_H
 
+#include <stdint.h>
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -54,8 +56,10 @@ extern "C" {
     X(WASM_EXCE_ALLOCATE_MEMORY, "allocate memory failed") \
     X(WASM_EXCE_OUT_OF_MEMORY, "out of memory") \
     X(WASM_EXCE_CREATE_RTT_TYPE, "create rtt type failed") \
+    X(WASM_EXCE_CREATE_RTT_OBJECT, "create rtt object failed") \
     X(WASM_EXCE_CREATE_STRUCT, "create struct object failed") \
     X(WASM_EXCE_CREATE_ARRAY, "create array object failed") \
+    X(WASM_EXCE_CREATE_FUNC, "create func object failed") \
     X(WASM_EXCE_CREATE_EXTERNREF, "create externref object failed") \
     X(WASM_EXCE_CREATE_EXTERN, "create extern object failed") \
     X(WASM_EXCE_CREATE_ANYREF, "create anyref object failed") \
@@ -123,6 +127,27 @@ typedef enum WASMExceptionId {
 #undef WASM_EXCEPTION_ID
         WASM_EXCE_COUNT
 } WASMExceptionId;
+
+typedef enum WASMErrorKind {
+    /* the module is not valid or does not link, or what the host gave is wrong,
+       such as a directory */
+    WASM_ERROR_INVALID = 0,
+    /* no memory, or no room for more functions */
+    WASM_ERROR_NO_MEMORY,
+    /* the code of the module stopped, or a segment or a constant before it */
+    WASM_ERROR_TRAP
+} WASMErrorKind;
+
+/* Why a module was not loaded or instantiated */
+typedef struct WASMError {
+    WASMErrorKind kind;
+    /* of a WASM_ERROR_TRAP, or WASM_EXCE_NONE */
+    WASMExceptionId exception;
+    /* where the reason begins in the text, after what failed */
+    uint32_t reason;
+    /* only for who reads it, and cut if it does not fit */
+    char text[256];
+} WASMError;
 
 #ifdef __cplusplus
 }

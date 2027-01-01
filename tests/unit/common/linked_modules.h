@@ -33,16 +33,15 @@ class LinkedModules
        or "linked". */
     std::string link(Bytes importer)
     {
-        char error_buf[128] = { 0 };
-        wasm_module_t module =
-            wasm_runtime_load(importer.data(), (uint32_t)importer.size(),
-                              error_buf, sizeof(error_buf));
+        WASMError error = {};
+        wasm_module_t module = wasm_runtime_load(
+            importer.data(), (uint32_t)importer.size(), &error);
         if (!module)
-            return error_buf;
+            return error.text;
 
-        wasm_module_inst_t inst = wasm_runtime_instantiate(
-            module, 8192, 0, error_buf, sizeof(error_buf));
-        std::string result = inst ? "linked" : error_buf;
+        wasm_module_inst_t inst =
+            wasm_runtime_instantiate(module, 8192, 0, &error);
+        std::string result = inst ? "linked" : error.text;
         if (inst)
             wasm_runtime_deinstantiate(inst);
         wasm_runtime_unload(module);

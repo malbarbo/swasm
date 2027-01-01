@@ -77,11 +77,11 @@ TEST_F(wasm_exec_env_test_suite, exec_env_tls_cleared_on_stack_overflow)
 
     /* Load and instantiate module */
     wasm_module_t module =
-        wasm_runtime_load(test_wasm, sizeof(test_wasm), nullptr, 0);
+        wasm_runtime_load(test_wasm, sizeof(test_wasm), nullptr);
     ASSERT_NE(module, nullptr);
 
     wasm_module_inst_t inst_a =
-        wasm_runtime_instantiate(module, 8192, 8192, nullptr, 0);
+        wasm_runtime_instantiate(module, 8192, 8192, nullptr);
     ASSERT_NE(inst_a, nullptr);
 
     wasm_exec_env_t exec_env_a = wasm_runtime_create_exec_env(inst_a, 8192);
@@ -111,7 +111,7 @@ TEST_F(wasm_exec_env_test_suite, exec_env_tls_cleared_on_stack_overflow)
 
     /* Create second instance and exec_env */
     wasm_module_inst_t inst_b =
-        wasm_runtime_instantiate(module, 8192, 8192, nullptr, 0);
+        wasm_runtime_instantiate(module, 8192, 8192, nullptr);
     ASSERT_NE(inst_b, nullptr);
 
     wasm_exec_env_t exec_env_b = wasm_runtime_create_exec_env(inst_b, 8192);

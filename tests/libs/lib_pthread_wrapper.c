@@ -684,7 +684,7 @@ pthread_create_wrapper(wasm_exec_env_t exec_env,
     wasm_runtime_instantiation_args_set_custom_data(
         &args, wasm_runtime_get_custom_data(module_inst));
     if (!(new_module_inst = wasm_runtime_instantiate_internal(
-              module, module_inst, exec_env, &args, NULL, 0)))
+              module, module_inst, exec_env, &args, NULL)))
         return -1;
 
     wasm_native_inherit_contexts(new_module_inst, module_inst);

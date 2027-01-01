@@ -44,12 +44,11 @@ class WasmGCObjectApiTest : public testing::Test
         bytes.assign(std::istreambuf_iterator<char>(file),
                      std::istreambuf_iterator<char>());
         ASSERT_TRUE(wasm_runtime_init());
-        module = wasm_runtime_load(bytes.data(), (uint32_t)bytes.size(), error,
-                                   sizeof(error));
-        ASSERT_NE(nullptr, module) << error;
-        inst = wasm_runtime_instantiate(module, 16 * 1024, 0, error,
-                                        sizeof(error));
-        ASSERT_NE(nullptr, inst) << error;
+        module =
+            wasm_runtime_load(bytes.data(), (uint32_t)bytes.size(), &error);
+        ASSERT_NE(nullptr, module) << error.text;
+        inst = wasm_runtime_instantiate(module, 16 * 1024, 0, &error);
+        ASSERT_NE(nullptr, inst) << error.text;
         exec_env = wasm_runtime_create_exec_env(inst, 16 * 1024);
         ASSERT_NE(nullptr, exec_env);
     }
@@ -104,7 +103,7 @@ class WasmGCObjectApiTest : public testing::Test
     }
 
     std::vector<uint8_t> bytes;
-    char error[128];
+    WASMError error = {};
     wasm_module_t module = nullptr;
     wasm_module_inst_t inst = nullptr;
     wasm_exec_env_t exec_env = nullptr;

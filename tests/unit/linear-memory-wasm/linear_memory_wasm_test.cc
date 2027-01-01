@@ -45,7 +45,7 @@ struct ret_env {
     wasm_module_t wasm_module;
     wasm_module_inst_t wasm_module_inst;
     unsigned char *wasm_file_buf;
-    char error_buf[128];
+    WASMError error = {};
 };
 
 struct ret_env
@@ -59,27 +59,26 @@ load_wasm(char *wasm_file_tested, unsigned int app_heap_size)
     unsigned char *wasm_file_buf = nullptr;
     unsigned int wasm_file_size = 0;
     unsigned int stack_size = 16 * 1024, heap_size = app_heap_size;
-    char error_buf[128] = { 0 };
+    WASMError error = {};
     struct ret_env ret_module_env;
 
-    memset(ret_module_env.error_buf, 0, 128);
+    memset(ret_module_env.error.text, 0, 128);
     wasm_file_buf = (unsigned char *)bh_read_file_to_buffer(wasm_file.c_str(),
                                                             &wasm_file_size);
     if (!wasm_file_buf) {
         goto fail;
     }
 
-    wasm_module = wasm_runtime_load(wasm_file_buf, wasm_file_size, error_buf,
-                                    sizeof(error_buf));
+    wasm_module = wasm_runtime_load(wasm_file_buf, wasm_file_size, &error);
     if (!wasm_module) {
-        memcpy(ret_module_env.error_buf, error_buf, 128);
+        memcpy(ret_module_env.error.text, error.text, 128);
         goto fail;
     }
 
-    wasm_module_inst = wasm_runtime_instantiate(
-        wasm_module, stack_size, heap_size, error_buf, sizeof(error_buf));
+    wasm_module_inst =
+        wasm_runtime_instantiate(wasm_module, stack_size, heap_size, &error);
     if (!wasm_module_inst) {
-        memcpy(ret_module_env.error_buf, error_buf, 128);
+        memcpy(ret_module_env.error.text, error.text, 128);
         goto fail;
     }
 
@@ -161,9 +160,9 @@ TEST_F(TEST_SUITE_NAME, test_wasm_mem_page_count)
     for (int i = 0; i < num_error_wasm; i++) {
         tmp_module_env = load_wasm((char *)wasm_file_error[i], 16 * 1024);
 
-        if (0 != strlen(tmp_module_env.error_buf)) {
+        if (0 != strlen(tmp_module_env.error.text)) {
             EXPECT_EQ(0, strncmp("WASM module",
-                                 (const char *)tmp_module_env.error_buf, 11));
+                                 (const char *)tmp_module_env.error.text, 11));
         }
 
         destroy_module_env(tmp_module_env);
@@ -177,13 +176,13 @@ TEST_F(TEST_SUITE_NAME, test_wasm_about_app_heap)
     // Test case: init_page_count = 65536, app heap size = 1.
     tmp_module_env = load_wasm((char *)"/wasm_mem_page_03.wasm", 1);
     EXPECT_EQ(0, strncmp("WASM module instantiate failed",
-                         (const char *)tmp_module_env.error_buf, 30));
+                         (const char *)tmp_module_env.error.text, 30));
     destroy_module_env(tmp_module_env);
 
     // Test case: init_page_count = 65535, app heap size = 65537.
     tmp_module_env = load_wasm((char *)"/wasm_mem_page_20.wasm", 65537);
     EXPECT_EQ(0, strncmp("WASM module instantiate failed",
-                         (const char *)tmp_module_env.error_buf, 30));
+                         (const char *)tmp_module_env.error.text, 30));
     destroy_module_env(tmp_module_env);
 }
 

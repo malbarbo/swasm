@@ -47,12 +47,11 @@ class WasmAppFixture
                     std::istreambuf_iterator<char>());
 
         if (!buf_.empty())
-            module_ = wasm_runtime_load(buf_.data(), (uint32_t)buf_.size(),
-                                        error_buf_, sizeof(error_buf_));
+            module_ =
+                wasm_runtime_load(buf_.data(), (uint32_t)buf_.size(), &error_);
 
         if (module_)
-            inst_ = wasm_runtime_instantiate(module_, 8192, heap_size,
-                                             error_buf_, sizeof(error_buf_));
+            inst_ = wasm_runtime_instantiate(module_, 8192, heap_size, &error_);
     }
 
     ~WasmAppFixture()
@@ -64,13 +63,13 @@ class WasmAppFixture
     }
 
     wasm_module_inst_t get_inst() const { return inst_; }
-    const char *get_error() const { return error_buf_; }
+    const char *get_error() const { return error_.text; }
 
   private:
     std::vector<uint8_t> buf_;
     wasm_module_t module_ = nullptr;
     wasm_module_inst_t inst_ = nullptr;
-    char error_buf_[128] = { 0 };
+    WASMError error_ = {};
 };
 
 /* The runtime is created and destroyed around every case, so each case starts

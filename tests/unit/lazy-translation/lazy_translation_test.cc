@@ -109,9 +109,8 @@ class LazyTranslationTest : public testing::Test
         args.name = (char *)"";
         args.wasm_binary_freeable = binary_freeable;
         args.lazy_validation = lazy_validation;
-        wasm_module_t module = wasm_runtime_load_ex(buf, size, &args, error_buf,
-                                                    sizeof(error_buf));
-        EXPECT_NE(module, nullptr) << error_buf;
+        wasm_module_t module = wasm_runtime_load_ex(buf, size, &args, &error);
+        EXPECT_NE(module, nullptr) << error.text;
         return module;
     }
 
@@ -127,9 +126,9 @@ class LazyTranslationTest : public testing::Test
         memset(&args, 0, sizeof(args));
         args.name = (char *)"";
         args.lazy_validation = lazy_validation;
-        error_buf[0] = '\0';
+        error.text[0] = '\0';
         return wasm_runtime_load_ex(loaded.data(), (uint32)loaded.size(), &args,
-                                    error_buf, sizeof(error_buf));
+                                    &error);
     }
 
     void refuses_the_same(const char *file);
@@ -166,7 +165,7 @@ class LazyTranslationTest : public testing::Test
 
   public:
     RuntimeInitArgs init_args;
-    char error_buf[128];
+    WASMError error = {};
     uint8 *buf = NULL;
     uint32 size = 0;
     std::vector<uint8> loaded;
@@ -184,9 +183,9 @@ TEST_F(LazyTranslationTest, a_function_is_translated_on_its_first_call)
     EXPECT_EQ(function(module, 0)->const_cell_num, 0u);
     EXPECT_EQ(function(module, 1)->const_cell_num, 0u);
 
-    wasm_module_inst_t inst = wasm_runtime_instantiate(
-        module, 8192, 8192, error_buf, sizeof(error_buf));
-    ASSERT_NE(inst, nullptr) << error_buf;
+    wasm_module_inst_t inst =
+        wasm_runtime_instantiate(module, 8192, 8192, &error);
+    ASSERT_NE(inst, nullptr) << error.text;
     wasm_exec_env_t exec_env = wasm_runtime_create_exec_env(inst, 8192);
     ASSERT_NE(exec_env, nullptr);
 
@@ -200,9 +199,9 @@ TEST_F(LazyTranslationTest, a_function_is_translated_on_its_first_call)
     EXPECT_NE(function(module, 2)->code_compiled, nullptr);
 
     /* a second instance runs the code the first one translated */
-    wasm_module_inst_t inst2 = wasm_runtime_instantiate(
-        module, 8192, 8192, error_buf, sizeof(error_buf));
-    ASSERT_NE(inst2, nullptr) << error_buf;
+    wasm_module_inst_t inst2 =
+        wasm_runtime_instantiate(module, 8192, 8192, &error);
+    ASSERT_NE(inst2, nullptr) << error.text;
     wasm_exec_env_t exec_env2 = wasm_runtime_create_exec_env(inst2, 8192);
     ASSERT_NE(exec_env2, nullptr);
     ASSERT_TRUE(call(exec_env2, "add", 1, &result));
@@ -256,8 +255,8 @@ TEST_F(LazyTranslationTest, what_the_start_function_calls_is_translated_at_load)
     for (uint32 i = 0; i < count; i++) {
         EXPECT_EQ(function(module, i)->code_compiled != NULL, is_called[i])
             << i;
-        EXPECT_TRUE(wasm_loader_translate_function(
-            (WASMModule *)module, i, error_buf, sizeof(error_buf)));
+        EXPECT_TRUE(
+            wasm_loader_translate_function((WASMModule *)module, i, &error));
         EXPECT_EQ(function(module, i)->code_compiled_size, code_sizes[i]) << i;
         EXPECT_EQ(function(module, i)->hot_memidx, hot_memories[i]) << i;
     }
@@ -286,7 +285,7 @@ TEST_F(LazyTranslationTest, the_start_function_is_not_refused_first)
     int64 blocks = live_blocks;
 
     EXPECT_EQ(load_bytes(wasm, false), nullptr);
-    EXPECT_NE(strstr(error_buf, "type mismatch"), nullptr) << error_buf;
+    EXPECT_NE(strstr(error.text, "type mismatch"), nullptr) << error.text;
     EXPECT_EQ(live_blocks, blocks);
 }
 
@@ -308,9 +307,9 @@ TEST_F(LazyTranslationTest, any_allocation_of_a_load_may_fail)
         failed = fail_after < 0;
         fail_after = -1;
         if (module) {
-            wasm_module_inst_t inst = wasm_runtime_instantiate(
-                module, 8192, 8192, error_buf, sizeof(error_buf));
-            ASSERT_NE(inst, nullptr) << n << ": " << error_buf;
+            wasm_module_inst_t inst =
+                wasm_runtime_instantiate(module, 8192, 8192, &error);
+            ASSERT_NE(inst, nullptr) << n << ": " << error.text;
             wasm_runtime_deinstantiate(inst);
             wasm_runtime_unload(module);
             loads++;
@@ -327,9 +326,9 @@ TEST_F(LazyTranslationTest, a_failed_translation_traps_and_is_retried)
 {
     wasm_module_t module = load("lazy.wasm");
     ASSERT_NE(module, nullptr);
-    wasm_module_inst_t inst = wasm_runtime_instantiate(
-        module, 8192, 8192, error_buf, sizeof(error_buf));
-    ASSERT_NE(inst, nullptr) << error_buf;
+    wasm_module_inst_t inst =
+        wasm_runtime_instantiate(module, 8192, 8192, &error);
+    ASSERT_NE(inst, nullptr) << error.text;
     wasm_exec_env_t exec_env = wasm_runtime_create_exec_env(inst, 8192);
     ASSERT_NE(exec_env, nullptr);
     wasm_function_inst_t add =
@@ -344,7 +343,7 @@ TEST_F(LazyTranslationTest, a_failed_translation_traps_and_is_retried)
     EXPECT_FALSE(ok);
     const char *exception = wasm_runtime_get_exception(inst);
     ASSERT_NE(exception, nullptr);
-    EXPECT_NE(strstr(exception, "allocate memory failed"), nullptr)
+    EXPECT_EQ(wasm_runtime_get_exception_id(inst), WASM_EXCE_OUT_OF_MEMORY)
         << exception;
     EXPECT_EQ(function(module, 0)->code_compiled, nullptr);
     EXPECT_EQ(live_blocks, blocks);
@@ -366,9 +365,9 @@ TEST_F(LazyTranslationTest, a_failed_translation_in_a_tail_call)
 {
     wasm_module_t module = load("tail.wasm");
     ASSERT_NE(module, nullptr);
-    wasm_module_inst_t inst = wasm_runtime_instantiate(
-        module, 8192, 8192, error_buf, sizeof(error_buf));
-    ASSERT_NE(inst, nullptr) << error_buf;
+    wasm_module_inst_t inst =
+        wasm_runtime_instantiate(module, 8192, 8192, &error);
+    ASSERT_NE(inst, nullptr) << error.text;
     wasm_exec_env_t exec_env = wasm_runtime_create_exec_env(inst, 8192);
     ASSERT_NE(exec_env, nullptr);
 
@@ -412,9 +411,9 @@ TEST_F(LazyTranslationTest, a_tail_call_allocates_nothing)
 {
     wasm_module_t module = load("tail_args.wasm");
     ASSERT_NE(module, nullptr);
-    wasm_module_inst_t inst = wasm_runtime_instantiate(
-        module, 8192, 8192, error_buf, sizeof(error_buf));
-    ASSERT_NE(inst, nullptr) << error_buf;
+    wasm_module_inst_t inst =
+        wasm_runtime_instantiate(module, 8192, 8192, &error);
+    ASSERT_NE(inst, nullptr) << error.text;
     wasm_exec_env_t exec_env = wasm_runtime_create_exec_env(inst, 8192);
     ASSERT_NE(exec_env, nullptr);
 
@@ -444,9 +443,9 @@ TEST_F(LazyTranslationTest, a_failed_translation_leaves_no_old_frames)
 {
     wasm_module_t module = load("tail.wasm");
     ASSERT_NE(module, nullptr);
-    wasm_module_inst_t inst = wasm_runtime_instantiate(
-        module, 8192, 8192, error_buf, sizeof(error_buf));
-    ASSERT_NE(inst, nullptr) << error_buf;
+    wasm_module_inst_t inst =
+        wasm_runtime_instantiate(module, 8192, 8192, &error);
+    ASSERT_NE(inst, nullptr) << error.text;
     wasm_exec_env_t exec_env = wasm_runtime_create_exec_env(inst, 8192);
     ASSERT_NE(exec_env, nullptr);
     wasm_function_inst_t f =
@@ -492,19 +491,18 @@ TEST_F(LazyTranslationTest, a_function_too_deep_is_refused_at_load)
     const std::vector<uint8> local = { 0x20, 0 };
 
     std::vector<uint8> wasm = deep_function(33000, computed);
-    wasm_module_t module = wasm_runtime_load(wasm.data(), (uint32)wasm.size(),
-                                             error_buf, sizeof(error_buf));
+    wasm_module_t module =
+        wasm_runtime_load(wasm.data(), (uint32)wasm.size(), &error);
     EXPECT_EQ(module, nullptr);
-    EXPECT_NE(strstr(error_buf, "fast interpreter offset overflow"), nullptr)
-        << error_buf;
+    EXPECT_NE(strstr(error.text, "fast interpreter offset overflow"), nullptr)
+        << error.text;
     if (module)
         wasm_runtime_unload(module);
 
     /* as deep, but the operands are the local itself and take no cells */
     wasm = deep_function(33000, local);
-    module = wasm_runtime_load(wasm.data(), (uint32)wasm.size(), error_buf,
-                               sizeof(error_buf));
-    ASSERT_NE(module, nullptr) << error_buf;
+    module = wasm_runtime_load(wasm.data(), (uint32)wasm.size(), &error);
+    ASSERT_NE(module, nullptr) << error.text;
     wasm_runtime_unload(module);
 }
 
@@ -542,9 +540,9 @@ TEST_F(LazyTranslationTest, one_traverse_translates_as_two)
         bufs[m] = buf;
         buf = NULL;
         ASSERT_NE(modules[m], nullptr);
-        wasm_module_inst_t inst = wasm_runtime_instantiate(
-            modules[m], 8192, 8192, error_buf, sizeof(error_buf));
-        ASSERT_NE(inst, nullptr) << error_buf;
+        wasm_module_inst_t inst =
+            wasm_runtime_instantiate(modules[m], 8192, 8192, &error);
+        ASSERT_NE(inst, nullptr) << error.text;
         wasm_exec_env_t exec_env = wasm_runtime_create_exec_env(inst, 8192);
         ASSERT_NE(exec_env, nullptr);
 
@@ -598,9 +596,9 @@ TEST_F(LazyTranslationTest, calls_pass_parameters_of_both_sizes)
 {
     wasm_module_t module = load("params.wasm");
     ASSERT_NE(module, nullptr);
-    wasm_module_inst_t inst = wasm_runtime_instantiate(
-        module, 8192, 8192, error_buf, sizeof(error_buf));
-    ASSERT_NE(inst, nullptr) << error_buf;
+    wasm_module_inst_t inst =
+        wasm_runtime_instantiate(module, 8192, 8192, &error);
+    ASSERT_NE(inst, nullptr) << error.text;
     wasm_exec_env_t exec_env = wasm_runtime_create_exec_env(inst, 8192);
     ASSERT_NE(exec_env, nullptr);
 
@@ -650,9 +648,9 @@ LazyTranslationTest::returns(const char *file, const std::vector<Call> &calls)
     for (bool eager : { false, true }) {
         wasm_module_t module = load(file, eager);
         ASSERT_NE(module, nullptr);
-        wasm_module_inst_t inst = wasm_runtime_instantiate(
-            module, 8192, 8192, error_buf, sizeof(error_buf));
-        ASSERT_NE(inst, nullptr) << error_buf;
+        wasm_module_inst_t inst =
+            wasm_runtime_instantiate(module, 8192, 8192, &error);
+        ASSERT_NE(inst, nullptr) << error.text;
         wasm_exec_env_t exec_env = wasm_runtime_create_exec_env(inst, 8192);
         ASSERT_NE(exec_env, nullptr);
 
@@ -722,9 +720,9 @@ TEST_F(LazyTranslationTest, any_allocation_of_a_translation_may_fail)
         for (int n = 0; failed; n++) {
             wasm_module_t module = load("one_traverse.wasm");
             ASSERT_NE(module, nullptr);
-            wasm_module_inst_t inst = wasm_runtime_instantiate(
-                module, 8192, 8192, error_buf, sizeof(error_buf));
-            ASSERT_NE(inst, nullptr) << error_buf;
+            wasm_module_inst_t inst =
+                wasm_runtime_instantiate(module, 8192, 8192, &error);
+            ASSERT_NE(inst, nullptr) << error.text;
             wasm_exec_env_t exec_env = wasm_runtime_create_exec_env(inst, 8192);
             ASSERT_NE(exec_env, nullptr);
 
@@ -735,9 +733,10 @@ TEST_F(LazyTranslationTest, any_allocation_of_a_translation_may_fail)
             fail_after = -1;
             if (!ok) {
                 trapped++;
-                EXPECT_NE(strstr(wasm_runtime_get_exception(inst),
-                                 "allocate memory failed"),
-                          nullptr)
+                WASMExceptionId id = wasm_runtime_get_exception_id(inst);
+                /* of the translation, or of the exception that is thrown */
+                EXPECT_TRUE(id == WASM_EXCE_OUT_OF_MEMORY
+                            || id == WASM_EXCE_ALLOCATE_MEMORY)
                     << wasm_runtime_get_exception(inst);
                 wasm_runtime_clear_exception(inst);
                 EXPECT_TRUE(call(exec_env, c.name, c.arg, &result));
@@ -771,13 +770,13 @@ TEST_F(LazyTranslationTest, an_invalid_function_traps_when_called)
     int64 blocks = live_blocks;
 
     ASSERT_EQ(load_bytes(wasm, false), nullptr);
-    EXPECT_NE(strstr(error_buf, "type mismatch"), nullptr) << error_buf;
+    EXPECT_NE(strstr(error.text, "type mismatch"), nullptr) << error.text;
 
     wasm_module_t module = load_bytes(wasm, true);
-    ASSERT_NE(module, nullptr) << error_buf;
-    wasm_module_inst_t inst = wasm_runtime_instantiate(
-        module, 8192, 8192, error_buf, sizeof(error_buf));
-    ASSERT_NE(inst, nullptr) << error_buf;
+    ASSERT_NE(module, nullptr) << error.text;
+    wasm_module_inst_t inst =
+        wasm_runtime_instantiate(module, 8192, 8192, &error);
+    ASSERT_NE(inst, nullptr) << error.text;
     wasm_exec_env_t exec_env = wasm_runtime_create_exec_env(inst, 8192);
     ASSERT_NE(exec_env, nullptr);
 
@@ -811,10 +810,10 @@ TEST_F(LazyTranslationTest, a_function_that_fits_only_unaligned)
 
     for (bool lazy_validation : { false, true }) {
         wasm_module_t module = load_bytes(wasm, lazy_validation);
-        ASSERT_NE(module, nullptr) << error_buf;
-        wasm_module_inst_t inst = wasm_runtime_instantiate(
-            module, 8192, 0, error_buf, sizeof(error_buf));
-        ASSERT_NE(inst, nullptr) << error_buf;
+        ASSERT_NE(module, nullptr) << error.text;
+        wasm_module_inst_t inst =
+            wasm_runtime_instantiate(module, 8192, 0, &error);
+        ASSERT_NE(inst, nullptr) << error.text;
         wasm_exec_env_t exec_env =
             wasm_runtime_create_exec_env(inst, 1024 * 1024);
         ASSERT_NE(exec_env, nullptr);
@@ -839,9 +838,9 @@ TEST_F(LazyTranslationTest, a_module_runs_the_same_without_validation_at_load)
         wasm_module_t module =
             load("lazy_validation.wasm", false, lazy_validation);
         ASSERT_NE(module, nullptr);
-        wasm_module_inst_t inst = wasm_runtime_instantiate(
-            module, 8192, 0, error_buf, sizeof(error_buf));
-        ASSERT_NE(inst, nullptr) << error_buf;
+        wasm_module_inst_t inst =
+            wasm_runtime_instantiate(module, 8192, 0, &error);
+        ASSERT_NE(inst, nullptr) << error.text;
         wasm_exec_env_t exec_env = wasm_runtime_create_exec_env(inst, 8192);
         ASSERT_NE(exec_env, nullptr);
 
@@ -874,7 +873,7 @@ LazyTranslationTest::refuses_the_same(const char *file)
     ASSERT_NE(buf, nullptr);
     const std::vector<uint8> original(buf, buf + size);
     wasm_module_t module = load_bytes(original, false);
-    ASSERT_NE(module, nullptr) << error_buf;
+    ASSERT_NE(module, nullptr) << error.text;
     WASMModule *m = (WASMModule *)module;
     WASMFunction *last = m->functions[m->function_count - 1];
     size_t begin = m->functions[0]->code - loaded.data();
@@ -889,23 +888,22 @@ LazyTranslationTest::refuses_the_same(const char *file)
             wasm[at] ^= change;
 
             module = load_bytes(wasm, false);
-            std::string at_load = error_buf, at_call;
+            std::string at_load = error.text, at_call;
             if (module)
                 wasm_runtime_unload(module);
 
             if ((module = load_bytes(wasm, true))) {
                 m = (WASMModule *)module;
                 for (uint32 i = 0; i < m->function_count; i++) {
-                    if (!wasm_loader_translate_function(m, i, error_buf,
-                                                        sizeof(error_buf))) {
-                        at_call = error_buf;
+                    if (!wasm_loader_translate_function(m, i, &error)) {
+                        at_call = error.text;
                         break;
                     }
                 }
                 wasm_runtime_unload(module);
             }
             else {
-                at_call = error_buf;
+                at_call = error.text;
             }
             ASSERT_EQ(at_load, at_call) << at << " ^ " << (uint32)change;
             ASSERT_EQ(live_blocks, blocks)
@@ -932,9 +930,9 @@ TEST_F(LazyTranslationTest, a_partly_translated_module_is_unloaded)
     int64 blocks = live_blocks;
     wasm_module_t module = load("lazy.wasm");
     ASSERT_NE(module, nullptr);
-    wasm_module_inst_t inst = wasm_runtime_instantiate(
-        module, 8192, 8192, error_buf, sizeof(error_buf));
-    ASSERT_NE(inst, nullptr) << error_buf;
+    wasm_module_inst_t inst =
+        wasm_runtime_instantiate(module, 8192, 8192, &error);
+    ASSERT_NE(inst, nullptr) << error.text;
     wasm_exec_env_t exec_env = wasm_runtime_create_exec_env(inst, 8192);
     ASSERT_NE(exec_env, nullptr);
 
@@ -1000,9 +998,8 @@ TEST_F(LazyTranslationTest, two_threads_translate_at_once)
     ChainThread threads[thread_count];
     pthread_t tids[thread_count];
     for (uint32 i = 0; i < thread_count; i++) {
-        threads[i].inst = wasm_runtime_instantiate(
-            module, 8192, 8192, error_buf, sizeof(error_buf));
-        ASSERT_NE(threads[i].inst, nullptr) << error_buf;
+        threads[i].inst = wasm_runtime_instantiate(module, 8192, 8192, &error);
+        ASSERT_NE(threads[i].inst, nullptr) << error.text;
         threads[i].barrier = &barrier;
     }
     for (uint32 i = 0; i < thread_count; i++)

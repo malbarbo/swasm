@@ -243,7 +243,7 @@ wasm_canon_types_destroy(void)
 
 bool
 wasm_canon_types_add_group(WASMType *const *types, uint32 begin,
-                           char *error_buf, uint32 error_buf_size)
+                           WASMError *error)
 {
     uint32 rec_count = types[begin]->rec_count, i;
     GroupWriter writer = { 0 };
@@ -254,8 +254,7 @@ wasm_canon_types_add_group(WASMType *const *types, uint32 begin,
     total_size = offsetof(CanonGroup, words) + sizeof(uint32) * writer.count;
     if (total_size > UINT32_MAX
         || !(group = wasm_runtime_malloc((uint32)total_size))) {
-        wasm_loader_set_error_buf(error_buf, error_buf_size,
-                                  "allocate memory failed", false);
+        wasm_loader_set_error_no_memory(error, "allocate memory failed", false);
         return false;
     }
     group->word_count = (uint32)writer.count;
@@ -279,17 +278,17 @@ wasm_canon_types_add_group(WASMType *const *types, uint32 begin,
         group->module_count++;
     }
     else {
-        const char *error = NULL;
+        const char *full = NULL;
 
         /* a number used again could be the one of a type that is gone */
         if (next_id > UINT32_MAX - rec_count)
-            error = "too many types";
+            full = "too many types";
         else if (!grow_buckets())
-            error = "allocate memory failed";
-        if (error) {
+            full = "allocate memory failed";
+        if (full) {
             os_mutex_unlock(&canon_lock);
             wasm_runtime_free(group);
-            wasm_loader_set_error_buf(error_buf, error_buf_size, error, false);
+            wasm_loader_set_error_no_memory(error, full, false);
             return false;
         }
         group->first_id = next_id;

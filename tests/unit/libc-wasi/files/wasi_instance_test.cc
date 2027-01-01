@@ -42,10 +42,11 @@ class WasiInstanceTest : public WasiTest
     void expect_no_instance(const InstanceOptions &options,
                             const std::string &reason)
     {
-        error[0] = '\0';
+        error = {};
         ASSERT_NO_FATAL_FAILURE(try_instantiate(options));
         EXPECT_EQ(nullptr, inst);
-        EXPECT_NE(std::string::npos, std::string(error).find(reason)) << error;
+        EXPECT_NE(std::string::npos, std::string(error.text).find(reason))
+            << error.text;
     }
 };
 
@@ -248,10 +249,11 @@ TEST_F(WasiInstanceTest, ACommandOfWasiMustExportItsMemory)
 
     file_buf = (uint8_t *)bh_read_file_to_buffer(path.c_str(), &size);
     ASSERT_NE(nullptr, file_buf) << path;
-    module = wasm_runtime_load(file_buf, size, error, sizeof(error));
+    module = wasm_runtime_load(file_buf, size, &error);
     EXPECT_EQ(nullptr, module);
-    EXPECT_NE(std::string::npos, std::string(error).find("must export memory"))
-        << error;
+    EXPECT_NE(std::string::npos,
+              std::string(error.text).find("must export memory"))
+        << error.text;
 }
 
 TEST_F(WasiInstanceTest, StdioIsWhatTheHostGives)
@@ -414,7 +416,7 @@ TEST_F(WasiInstanceTest, ADirectoryThatCannotBeOpenedStopsTheInstance)
         options.dirs = { { box, "/box" }, { host(it.name), "/data" } };
         std::string message =
             "cannot open a directory: " + it.reason + ": " + host(it.name);
-        expect_no_instance(options, message.substr(0, sizeof(error) - 1));
+        expect_no_instance(options, message.substr(0, sizeof(error.text) - 1));
     }
 }
 
@@ -434,4 +436,41 @@ TEST_F(WasiInstanceTest, AStdioThatIsNotOpenStopsTheInstance)
         expect_no_instance(options, std::string("cannot use the ") + names[i]);
         options.stdio[i] = -1;
     }
+}
+
+/* Whichever allocation of the instance and of its WASI fails, until its code
+   starts, the error says that there was no memory, and the one of a directory
+   does not */
+TEST_F(WasiInstanceTest, AnInstanceOfWasiWithNoMemorySaysSo)
+{
+    wasm_runtime_destroy();
+    ASSERT_TRUE(failing_alloc_runtime_init());
+    ASSERT_NO_FATAL_FAILURE(load("api.wasm"));
+    InstanceOptions options;
+    options.args = { "program" };
+    options.env = { "HOME=/" };
+    options.dirs = { { box, "/box" } };
+    bool failed = true;
+    uint32_t refused = 0;
+
+    /* the first allocation is of the arguments */
+    for (int n = 1; failed && error.kind != WASM_ERROR_TRAP; n++) {
+        error = {};
+        failed = fails_allocation(
+            n, [&] { ASSERT_NO_FATAL_FAILURE(try_instantiate(options)); });
+        if (inst) {
+            wasm_runtime_deinstantiate(inst);
+            inst = nullptr;
+        }
+        else if (error.kind != WASM_ERROR_TRAP) {
+            refused++;
+            EXPECT_EQ(WASM_ERROR_NO_MEMORY, error.kind)
+                << n << ": " << error.text;
+        }
+    }
+    EXPECT_LT(0u, refused);
+
+    options.dirs = { { host("missing"), "/data" } };
+    ASSERT_NO_FATAL_FAILURE(try_instantiate(options));
+    EXPECT_EQ(WASM_ERROR_INVALID, error.kind) << error.text;
 }

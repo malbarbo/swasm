@@ -1230,14 +1230,17 @@ translate_function(WASMModuleInstance *module_inst,
                    WASMModuleInstance *func_inst, WASMFunctionInstance *func)
 {
     WASMModule *module = func_inst->module;
-    char error_buf[128];
+    WASMError error;
 
     if (!wasm_loader_translate_function(module,
                                         (uint32)(func - func_inst->e->functions)
                                             - module->import_function_count,
-                                        error_buf, sizeof(error_buf))) {
-        wasm_set_exception_text(module_inst, WASM_EXCE_INVALID_FUNCTION,
-                                error_buf);
+                                        &error)) {
+        wasm_set_exception_text(module_inst,
+                                error.kind == WASM_ERROR_NO_MEMORY
+                                    ? WASM_EXCE_OUT_OF_MEMORY
+                                    : WASM_EXCE_INVALID_FUNCTION,
+                                error.text);
         return false;
     }
     return true;
@@ -2635,8 +2638,8 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
                 PUSH_I32(wasm_get_func_ref(module, func_idx));
 #else
                 SYNC_ALL_TO_FRAME();
-                if (!(gc_obj = wasm_create_func_obj(module, func_idx, true,
-                                                    NULL, 0))) {
+                if (!(gc_obj =
+                          wasm_create_func_obj(module, func_idx, true, NULL))) {
                     goto got_exception;
                 }
                 PUSH_REF(gc_obj);

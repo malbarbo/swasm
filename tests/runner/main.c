@@ -579,7 +579,7 @@ main(int argc, char *argv[])
     RuntimeInitArgs init_args;
     struct InstantiationArgs2 *inst_args;
     LoadArgs load_args = { 0 };
-    char error_buf[128] = { 0 };
+    WASMError error = { 0 };
 #if WASM_ENABLE_LOG != 0
     int log_verbose_level = 2;
 #endif
@@ -773,10 +773,9 @@ main(int argc, char *argv[])
 
     /* load WASM module */
     load_args.name = "";
-    if (!(wasm_module =
-              wasm_runtime_load_ex(wasm_file_buf, wasm_file_size, &load_args,
-                                   error_buf, sizeof(error_buf)))) {
-        printf("%s\n", error_buf);
+    if (!(wasm_module = wasm_runtime_load_ex(wasm_file_buf, wasm_file_size,
+                                             &load_args, &error))) {
+        printf("%s\n", error.text);
         goto fail2;
     }
 
@@ -793,11 +792,11 @@ main(int argc, char *argv[])
 #endif
 
     /* instantiate the module */
-    wasm_module_inst = wasm_runtime_instantiate_ex2(
-        wasm_module, inst_args, error_buf, sizeof(error_buf));
+    wasm_module_inst =
+        wasm_runtime_instantiate_ex2(wasm_module, inst_args, &error);
     wasm_runtime_instantiation_args_destroy(inst_args);
     if (!wasm_module_inst) {
-        printf("%s\n", error_buf);
+        printf("%s\n", error.text);
         goto fail3;
     }
 

@@ -97,11 +97,11 @@ TEST_F(wasm_runtime_init_test_suite, wasm_runtime_full_init)
     wasm_file_buf =
         (unsigned char *)bh_read_file_to_buffer(WASM_FILE_1, &wasm_file_size);
     EXPECT_NE(nullptr, wasm_file_buf);
-    module = wasm_runtime_load(wasm_file_buf, wasm_file_size, nullptr, 0);
+    module = wasm_runtime_load(wasm_file_buf, wasm_file_size, nullptr);
     EXPECT_NE(nullptr, module);
     EXPECT_EQ(true, wasm_runtime_register_module_internal(
                         wasm_name_of("module"), module, wasm_file_buf,
-                        wasm_file_size, nullptr, 0));
+                        wasm_file_size, nullptr));
     wasm_runtime_destroy();
     /* the module used it until now, and the allocator was os_malloc */
     os_free(wasm_file_buf);

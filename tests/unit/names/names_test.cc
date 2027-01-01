@@ -96,15 +96,15 @@ custom_section(const std::string &section_name, uint8_t content)
 static std::string
 load(Bytes wasm, bool freeable)
 {
-    char error[128] = { 0 };
+    WASMError error = {};
     LoadArgs args = {};
 
     args.name = (char *)"";
     args.wasm_binary_freeable = freeable;
-    wasm_module_t module = wasm_runtime_load_ex(
-        wasm.data(), (uint32_t)wasm.size(), &args, error, sizeof(error));
+    wasm_module_t module =
+        wasm_runtime_load_ex(wasm.data(), (uint32_t)wasm.size(), &args, &error);
     if (!module)
-        return error;
+        return error.text;
     wasm_runtime_unload(module);
     return "loaded";
 }
@@ -225,17 +225,17 @@ TEST_P(NamesTest, a_module_that_the_reader_gives_has_a_nul_in_its_names)
 TEST_P(NamesTest, the_name_of_a_module_is_utf8_and_has_any_character)
 {
     LoadedModule loaded(exporting({ "f" }), freeable());
-    char error[128] = { 0 };
+    WASMError error = {};
 
     ASSERT_NE(loaded.module, nullptr);
     for (const std::string &good : { "a"s, "\0"s, ""s, "a\0\xC3\xA9"s }) {
-        EXPECT_TRUE(wasm_runtime_set_module_name(loaded.module, name_of(good),
-                                                 error, sizeof(error)));
+        EXPECT_TRUE(
+            wasm_runtime_set_module_name(loaded.module, name_of(good), &error));
         EXPECT_EQ(text_of(wasm_runtime_get_module_name(loaded.module)), good);
     }
     for (const std::string &bad : { "\xff"s, "a\0\xff"s, "\xC0\x80"s }) {
-        EXPECT_FALSE(wasm_runtime_set_module_name(loaded.module, name_of(bad),
-                                                  error, sizeof(error)));
+        EXPECT_FALSE(
+            wasm_runtime_set_module_name(loaded.module, name_of(bad), &error));
         /* the last good one */
         EXPECT_EQ(text_of(wasm_runtime_get_module_name(loaded.module)),
                   "a\0\xC3\xA9"s);

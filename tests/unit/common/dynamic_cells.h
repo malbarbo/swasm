@@ -17,12 +17,12 @@
 static inline uint32_t
 max_stack_cells(const Bytes &wasm)
 {
-    char error_buf[128];
+    WASMError error = {};
     Bytes bytes = wasm;
-    wasm_module_t module = wasm_runtime_load(
-        bytes.data(), (uint32_t)bytes.size(), error_buf, sizeof(error_buf));
+    wasm_module_t module =
+        wasm_runtime_load(bytes.data(), (uint32_t)bytes.size(), &error);
 
-    EXPECT_NE(module, nullptr) << error_buf;
+    EXPECT_NE(module, nullptr) << error.text;
     if (!module)
         return 0;
     uint32_t cells = ((WASMModule *)module)->functions[0]->max_stack_cell_num;

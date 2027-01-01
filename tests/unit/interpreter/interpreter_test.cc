@@ -61,14 +61,12 @@ TEST_F(InterpreterTest, tables_are_aligned)
     uint8_t wasm[] = { 0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
                        0x04, 0x04, 0x01, 0x70, 0x00, 0x01, 0x06, 0x06,
                        0x01, 0x7f, 0x00, 0x41, 0x00, 0x0b };
-    char error_buf[128] = { 0 };
+    WASMError error = {};
 
-    wasm_module_t module =
-        wasm_runtime_load(wasm, sizeof(wasm), error_buf, sizeof(error_buf));
-    ASSERT_NE(module, nullptr) << error_buf;
-    wasm_module_inst_t inst =
-        wasm_runtime_instantiate(module, 8192, 0, error_buf, sizeof(error_buf));
-    ASSERT_NE(inst, nullptr) << error_buf;
+    wasm_module_t module = wasm_runtime_load(wasm, sizeof(wasm), &error);
+    ASSERT_NE(module, nullptr) << error.text;
+    wasm_module_inst_t inst = wasm_runtime_instantiate(module, 8192, 0, &error);
+    ASSERT_NE(inst, nullptr) << error.text;
 
     WASMTableInstance *table = ((WASMModuleInstance *)inst)->tables[0];
     EXPECT_EQ((uintptr_t)table % 8, 0u);
@@ -138,12 +136,12 @@ TEST_F(InterpreterTest, names_that_are_not_utf8_are_refused)
     Bytes modules[] = { import("\xff", "f"), import("m", "\xff"), custom };
 
     for (auto &m : modules) {
-        char error_buf[128] = { 0 };
-        wasm_module_t module = wasm_runtime_load(m.data(), (uint32)m.size(),
-                                                 error_buf, sizeof(error_buf));
+        WASMError error = {};
+        wasm_module_t module =
+            wasm_runtime_load(m.data(), (uint32)m.size(), &error);
         EXPECT_EQ(module, nullptr);
-        EXPECT_NE(strstr(error_buf, "invalid UTF-8 encoding"), nullptr)
-            << error_buf;
+        EXPECT_NE(strstr(error.text, "invalid UTF-8 encoding"), nullptr)
+            << error.text;
         if (module) {
             wasm_runtime_unload(module);
         }
@@ -174,14 +172,13 @@ TEST_F(InterpreterTest, br_table_to_a_label_deeper_than_255)
     append(body, { 0x0b }, 254);
     append(body, { 0x0b, 0x41, 0x0b, 0x0f, 0x0b, 0x41, 0x02 });
     Bytes bytes = module_with({ 0x7f }, { 0x7f }, {}, body);
-    char error_buf[128] = { 0 };
+    WASMError error = {};
 
-    wasm_module_t module = wasm_runtime_load(bytes.data(), (uint32)bytes.size(),
-                                             error_buf, sizeof(error_buf));
-    ASSERT_NE(module, nullptr) << error_buf;
-    wasm_module_inst_t inst =
-        wasm_runtime_instantiate(module, 8192, 0, error_buf, sizeof(error_buf));
-    ASSERT_NE(inst, nullptr) << error_buf;
+    wasm_module_t module =
+        wasm_runtime_load(bytes.data(), (uint32)bytes.size(), &error);
+    ASSERT_NE(module, nullptr) << error.text;
+    wasm_module_inst_t inst = wasm_runtime_instantiate(module, 8192, 0, &error);
+    ASSERT_NE(inst, nullptr) << error.text;
     // a frame of 257 blocks
     wasm_exec_env_t exec_env = wasm_runtime_create_exec_env(inst, 64 * 1024);
     ASSERT_NE(exec_env, nullptr);

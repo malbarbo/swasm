@@ -261,16 +261,14 @@ class wasm_memory_test : public testing::Test
     void SetUp() override
     {
         std::string path = get_test_binary_dir() + "/memory.wasm";
-        char error_buf[128] = { 0 };
+        WASMError error = {};
 
         buf_ = (uint8_t *)bh_read_file_to_buffer(path.c_str(), &buf_size_);
         ASSERT_NE(nullptr, buf_);
-        module_ =
-            wasm_runtime_load(buf_, buf_size_, error_buf, sizeof(error_buf));
-        ASSERT_NE(nullptr, module_) << error_buf;
-        inst_ = wasm_runtime_instantiate(module_, 16 * 1024, 0, error_buf,
-                                         sizeof(error_buf));
-        ASSERT_NE(nullptr, inst_) << error_buf;
+        module_ = wasm_runtime_load(buf_, buf_size_, &error);
+        ASSERT_NE(nullptr, module_) << error.text;
+        inst_ = wasm_runtime_instantiate(module_, 16 * 1024, 0, &error);
+        ASSERT_NE(nullptr, inst_) << error.text;
     }
 
     void TearDown() override

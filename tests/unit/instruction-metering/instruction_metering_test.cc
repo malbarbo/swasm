@@ -42,12 +42,10 @@ class InstructionMeteringTest : public testing::Test
 
         /* wasm_runtime_load() modifies the buffer, so load a copy. */
         bh_memcpy_s(wasm_buf, sizeof(wasm_buf), wasm_count, sizeof(wasm_count));
-        module = wasm_runtime_load(wasm_buf, sizeof(wasm_buf), error_buf,
-                                   sizeof(error_buf));
-        ASSERT_NE(module, nullptr) << error_buf;
-        module_inst = wasm_runtime_instantiate(module, 8192, 0, error_buf,
-                                               sizeof(error_buf));
-        ASSERT_NE(module_inst, nullptr) << error_buf;
+        module = wasm_runtime_load(wasm_buf, sizeof(wasm_buf), &error);
+        ASSERT_NE(module, nullptr) << error.text;
+        module_inst = wasm_runtime_instantiate(module, 8192, 0, &error);
+        ASSERT_NE(module_inst, nullptr) << error.text;
         exec_env = wasm_runtime_create_exec_env(module_inst, 8192);
         ASSERT_NE(exec_env, nullptr);
     }
@@ -86,7 +84,7 @@ class InstructionMeteringTest : public testing::Test
   public:
     char global_heap_buf[512 * 1024];
     RuntimeInitArgs init_args;
-    char error_buf[256];
+    WASMError error = {};
     uint8_t wasm_buf[sizeof(wasm_count)];
     wasm_module_t module = nullptr;
     wasm_module_inst_t module_inst = nullptr;

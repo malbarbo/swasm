@@ -94,8 +94,8 @@ class LoadedModule
         args.name = (char *)"";
         args.wasm_binary_freeable = freeable;
         module = wasm_runtime_load_ex(bytes.data(), (uint32_t)bytes.size(),
-                                      &args, error, sizeof(error));
-        EXPECT_NE(module, nullptr) << error;
+                                      &args, &error);
+        EXPECT_NE(module, nullptr) << error.text;
     }
 
     /* The fixture that the build makes from the .wat of this name */
@@ -121,9 +121,8 @@ class LoadedModule
     {
         if (!module)
             return false;
-        inst = wasm_runtime_instantiate(module, stack_size, 0, error,
-                                        sizeof(error));
-        EXPECT_NE(inst, nullptr) << error;
+        inst = wasm_runtime_instantiate(module, stack_size, 0, &error);
+        EXPECT_NE(inst, nullptr) << error.text;
         if (inst)
             exec_env = wasm_runtime_create_exec_env(inst, stack_size);
         return exec_env != nullptr;
@@ -212,7 +211,7 @@ class LoadedModule
         }
     }
 
-    char error[128] = { 0 };
+    WASMError error = {};
 };
 
 /* A call of an exported function, and its results */

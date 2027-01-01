@@ -2,7 +2,7 @@
 //! `c/include/` describe.
 #![expect(unsafe_code, reason = "the declarations of C functions")]
 
-use std::ffi::{c_char, c_void};
+use std::ffi::{CStr, c_char, c_void};
 
 /// `WASM_LOG_LEVEL_FATAL`.
 pub(crate) const LOG_LEVEL_FATAL: u32 = 0;
@@ -118,6 +118,37 @@ pub(crate) struct ValueType {
     pub heap_type: i32,
 }
 
+/// `WASMError` of `wasm_exception.h`.
+#[repr(C)]
+pub(crate) struct CError {
+    pub kind: u32,
+    pub exception: u32,
+    /// Where the reason begins in the text.
+    pub reason: u32,
+    pub text: [u8; 256],
+}
+
+impl CError {
+    pub fn new() -> CError {
+        CError {
+            kind: 0,
+            exception: 0,
+            reason: 0,
+            text: [0; 256],
+        }
+    }
+
+    pub fn text(&self) -> String {
+        text_of(&self.text)
+    }
+}
+
+/// The text that the C wrote in `buffer`.
+pub(crate) fn text_of(buffer: &[u8]) -> String {
+    let text = CStr::from_bytes_until_nul(buffer).expect("the C ends a text with a 0");
+    text.to_string_lossy().into_owned()
+}
+
 unsafe extern "C" {
     pub(crate) fn wasm_runtime_init() -> bool;
     pub(crate) fn wasm_runtime_set_log_level(level: u32);
@@ -138,17 +169,11 @@ unsafe extern "C" {
     pub(crate) fn wasm_memory_get_bytes_per_page(memory: *mut Memory) -> u64;
     pub(crate) fn wasm_runtime_is_import_func_linked(module: Name, name: Name) -> bool;
 
-    pub(crate) fn wasm_runtime_load(
-        bytes: *mut u8,
-        size: u32,
-        error: *mut c_char,
-        error_size: u32,
-    ) -> *mut Module;
+    pub(crate) fn wasm_runtime_load(bytes: *mut u8, size: u32, error: *mut CError) -> *mut Module;
     pub(crate) fn wasm_runtime_register_module(
         name: Name,
         module: *mut Module,
-        error: *mut c_char,
-        error_size: u32,
+        error: *mut CError,
     ) -> bool;
     pub(crate) fn wasm_runtime_unload_registered_module(module: *mut Module) -> bool;
     pub(crate) fn wasm_runtime_get_import_count(module: *mut Module) -> i32;
@@ -199,8 +224,7 @@ unsafe extern "C" {
     pub(crate) fn wasm_runtime_instantiate_ex2(
         module: *mut Module,
         args: *const InstantiationArgs,
-        error: *mut c_char,
-        error_size: u32,
+        error: *mut CError,
     ) -> *mut Instance;
     pub(crate) fn wasm_runtime_deinstantiate(instance: *mut Instance);
     pub(crate) fn wasm_runtime_get_module(instance: *mut Instance) -> *mut Module;
@@ -256,7 +280,6 @@ unsafe extern "C" {
         frames: *mut CallFrame,
         length: u32,
         skip: u32,
-        error: *mut c_char,
-        error_size: u32,
+        error: *mut CError,
     ) -> u32;
 }

@@ -5,6 +5,7 @@
  */
 
 #include "interp/wasm_loader.h"
+#include "runtime/wasm_error.h"
 #include "util/bh_platform.h"
 #include "interp/wasm.h"
 #include "interp/wasm_opcode.h"
@@ -52,43 +53,37 @@ is_table_64bit(WASMModule *module, uint32 table_idx)
 }
 #endif
 
+#define LOAD_FAILED "WASM module load failed: "
+
 static void
-set_error_buf(char *error_buf, uint32 error_buf_size, const char *string)
+set_error(WASMError *error, const char *text)
 {
-    wasm_loader_set_error_buf(error_buf, error_buf_size, string, false);
+    wasm_set_error(error, WASM_ERROR_INVALID, LOAD_FAILED, "%s", text);
 }
 
-#if WASM_ENABLE_MEMORY64 != 0
 static void
-set_error_buf_mem_offset_out_of_range(char *error_buf, uint32 error_buf_size)
+set_error_no_memory(WASMError *error, const char *text)
 {
-    wasm_loader_set_error_buf(error_buf, error_buf_size, "offset out of range",
-                              false);
+    wasm_set_error(error, WASM_ERROR_NO_MEMORY, LOAD_FAILED, "%s", text);
 }
-#endif
 
-__attribute__((format(printf, 3, 4))) static void
-set_error_buf_v(char *error_buf, uint32 error_buf_size, const char *format, ...)
+__attribute__((format(printf, 2, 3))) static void
+set_error_v(WASMError *error, const char *format, ...)
 {
     va_list args;
-    char buf[128];
 
-    if (error_buf != NULL) {
-        va_start(args, format);
-        vsnprintf(buf, sizeof(buf), format, args);
-        va_end(args);
-        snprintf(error_buf, error_buf_size, "WASM module load failed: %s", buf);
-    }
+    va_start(args, format);
+    wasm_set_error_args(error, WASM_ERROR_INVALID, LOAD_FAILED, format, args);
+    va_end(args);
 }
 
 static bool
 check_buf(const uint8 *buf, const uint8 *buf_end, uint32 length,
-          char *error_buf, uint32 error_buf_size)
+          WASMError *error)
 {
     if ((uintptr_t)buf + length < (uintptr_t)buf
         || (uintptr_t)buf + length > (uintptr_t)buf_end) {
-        set_error_buf(error_buf, error_buf_size,
-                      "unexpected end of section or function");
+        set_error(error, "unexpected end of section or function");
         return false;
     }
     return true;
@@ -96,28 +91,28 @@ check_buf(const uint8 *buf, const uint8 *buf_end, uint32 length,
 
 static bool
 check_buf1(const uint8 *buf, const uint8 *buf_end, uint32 length,
-           char *error_buf, uint32 error_buf_size)
+           WASMError *error)
 {
     if ((uintptr_t)buf + length < (uintptr_t)buf
         || (uintptr_t)buf + length > (uintptr_t)buf_end) {
-        set_error_buf(error_buf, error_buf_size, "unexpected end");
+        set_error(error, "unexpected end");
         return false;
     }
     return true;
 }
 
-#define CHECK_BUF(buf, buf_end, length)                                    \
-    do {                                                                   \
-        if (!check_buf(buf, buf_end, length, error_buf, error_buf_size)) { \
-            goto fail;                                                     \
-        }                                                                  \
+#define CHECK_BUF(buf, buf_end, length)                \
+    do {                                               \
+        if (!check_buf(buf, buf_end, length, error)) { \
+            goto fail;                                 \
+        }                                              \
     } while (0)
 
-#define CHECK_BUF1(buf, buf_end, length)                                    \
-    do {                                                                    \
-        if (!check_buf1(buf, buf_end, length, error_buf, error_buf_size)) { \
-            goto fail;                                                      \
-        }                                                                   \
+#define CHECK_BUF1(buf, buf_end, length)                \
+    do {                                                \
+        if (!check_buf1(buf, buf_end, length, error)) { \
+            goto fail;                                  \
+        }                                               \
     } while (0)
 
 /* Each element of a vector takes a byte or more. Checked before the room for
@@ -150,7 +145,7 @@ check_buf1(const uint8 *buf, const uint8 *buf_end, uint32 length,
     do {                                                                \
         uint64 res64;                                                   \
         if (!read_leb_in_section((uint8 **)&p, p_end, 64, true, &res64, \
-                                 error_buf, error_buf_size))            \
+                                 error))                                \
             goto fail;                                                  \
         res = (int64)res64;                                             \
     } while (0)
@@ -163,17 +158,17 @@ check_buf1(const uint8 *buf, const uint8 *buf_end, uint32 length,
  * index type is a well formed number in the wrong range, and the spec has a
  * name of its own for that.
  */
-#define read_leb_mem_offset(p, p_end, res)                                    \
-    do {                                                                      \
-        uint64 res64;                                                         \
-        if (!read_leb_in_section((uint8 **)&p, p_end, 64, false, &res64,      \
-                                 error_buf, error_buf_size))                  \
-            goto fail;                                                        \
-        if (!is_memory64 && res64 > UINT32_MAX) {                             \
-            set_error_buf_mem_offset_out_of_range(error_buf, error_buf_size); \
-            goto fail;                                                        \
-        }                                                                     \
-        res = (mem_offset_t)res64;                                            \
+#define read_leb_mem_offset(p, p_end, res)                               \
+    do {                                                                 \
+        uint64 res64;                                                    \
+        if (!read_leb_in_section((uint8 **)&p, p_end, 64, false, &res64, \
+                                 error))                                 \
+            goto fail;                                                   \
+        if (!is_memory64 && res64 > UINT32_MAX) {                        \
+            set_error(error, "offset out of range");                     \
+            goto fail;                                                   \
+        }                                                                \
+        res = (mem_offset_t)res64;                                       \
     } while (0)
 #else
 #define read_leb_mem_offset(p, p_end, res) read_leb_uint32(p, p_end, res)
@@ -183,7 +178,7 @@ check_buf1(const uint8 *buf, const uint8 *buf_end, uint32 length,
     do {                                                                 \
         uint64 res64;                                                    \
         if (!read_leb_in_section((uint8 **)&p, p_end, 32, false, &res64, \
-                                 error_buf, error_buf_size))             \
+                                 error))                                 \
             goto fail;                                                   \
         res = (uint32)res64;                                             \
     } while (0)
@@ -192,7 +187,7 @@ check_buf1(const uint8 *buf, const uint8 *buf_end, uint32 length,
     do {                                                                \
         uint64 res64;                                                   \
         if (!read_leb_in_section((uint8 **)&p, p_end, 32, true, &res64, \
-                                 error_buf, error_buf_size))            \
+                                 error))                                \
             goto fail;                                                  \
         res = (int32)res64;                                             \
     } while (0)
@@ -201,8 +196,7 @@ check_buf1(const uint8 *buf, const uint8 *buf_end, uint32 length,
 #define check_memidx_in_range(module, memidx)                               \
     do {                                                                    \
         if (memidx >= module->import_memory_count + module->memory_count) { \
-            set_error_buf_v(error_buf, error_buf_size, "unknown memory %d", \
-                            memidx);                                        \
+            set_error_v(error, "unknown memory %d", memidx);                \
             goto fail;                                                      \
         }                                                                   \
     } while (0)
@@ -228,26 +222,26 @@ check_buf1(const uint8 *buf, const uint8 *buf_end, uint32 length,
     } while (0)
 #else
 /* reserved byte 0x00 */
-#define check_memidx(module, memidx)                                        \
-    do {                                                                    \
-        (void)module;                                                       \
-        if (memidx != 0) {                                                  \
-            set_error_buf(error_buf, error_buf_size, "zero byte expected"); \
-            goto fail;                                                      \
-        }                                                                   \
+#define check_memidx(module, memidx)                \
+    do {                                            \
+        (void)module;                               \
+        if (memidx != 0) {                          \
+            set_error(error, "zero byte expected"); \
+            goto fail;                              \
+        }                                           \
     } while (0)
 /* Without multi memory the memory index of memory.size, memory.grow and the
    bulk operations is a reserved byte: one byte holding zero.  Reading it as a
    LEB128 index lets a zero written in more bytes than it needs pass, which is
    malformed. */
-#define read_leb_memidx(p, p_end, res)                                      \
-    do {                                                                    \
-        CHECK_BUF(p, p_end, 1);                                             \
-        res = read_uint8(p);                                                \
-        if (res != 0) {                                                     \
-            set_error_buf(error_buf, error_buf_size, "zero byte expected"); \
-            goto fail;                                                      \
-        }                                                                   \
+#define read_leb_memidx(p, p_end, res)              \
+    do {                                            \
+        CHECK_BUF(p, p_end, 1);                     \
+        res = read_uint8(p);                        \
+        if (res != 0) {                             \
+            set_error(error, "zero byte expected"); \
+            goto fail;                              \
+        }                                           \
     } while (0)
 #define read_leb_memarg(p, p_end, res) read_leb_uint32(p, p_end, res)
 #endif
@@ -352,7 +346,7 @@ is_byte_a_type(uint8 type)
 #if WASM_ENABLE_SIMD != 0
 #if WASM_ENABLE_FAST_INTERP != 0
 static V128
-read_i8x16(uint8 *p_buf, char *error_buf, uint32 error_buf_size)
+read_i8x16(uint8 *p_buf, WASMError *error)
 {
     V128 result;
     uint8 i;
@@ -367,12 +361,12 @@ read_i8x16(uint8 *p_buf, char *error_buf, uint32 error_buf_size)
 #endif /* end of WASM_ENABLE_SIMD */
 
 static void *
-loader_malloc(uint64 size, char *error_buf, uint32 error_buf_size)
+loader_malloc(uint64 size, WASMError *error)
 {
     void *mem;
 
     if (size >= UINT32_MAX || !(mem = wasm_runtime_malloc((uint32)size))) {
-        set_error_buf(error_buf, error_buf_size, "allocate memory failed");
+        set_error_no_memory(error, "allocate memory failed");
         return NULL;
     }
 
@@ -450,13 +444,12 @@ wasm_check_utf8_str(const uint8 *str, uint32 len)
    list. A 0 ends the copy, for wasm_module_get_name. */
 static bool
 add_const_name(const uint8 *bytes, uint32 size, WASMModule *module,
-               WASMName *name, char *error_buf, uint32 error_buf_size)
+               WASMName *name, WASMError *error)
 {
     StringNode *node;
     char *copy;
 
-    if (!(node = loader_malloc(sizeof(StringNode) + (uint64)size + 1, error_buf,
-                               error_buf_size))) {
+    if (!(node = loader_malloc(sizeof(StringNode) + (uint64)size + 1, error))) {
         return false;
     }
 
@@ -477,11 +470,10 @@ add_const_name(const uint8 *bytes, uint32 size, WASMModule *module,
    copy */
 static bool
 read_new_name(const uint8 *bytes, uint32 size, WASMModule *module,
-              bool is_load_from_file_buf, WASMName *name, char *error_buf,
-              uint32 error_buf_size)
+              bool is_load_from_file_buf, WASMName *name, WASMError *error)
 {
     if (!wasm_check_utf8_str(bytes, size)) {
-        set_error_buf(error_buf, error_buf_size, "invalid UTF-8 encoding");
+        set_error(error, "invalid UTF-8 encoding");
         return false;
     }
 
@@ -496,14 +488,13 @@ read_new_name(const uint8 *bytes, uint32 size, WASMModule *module,
         return true;
     }
 
-    return add_const_name(bytes, size, module, name, error_buf, error_buf_size);
+    return add_const_name(bytes, size, module, name, error);
 }
 
 /* The same, with one copy for the names that are equal */
 static bool
 read_name(const uint8 *bytes, uint32 size, WASMModule *module,
-          bool is_load_from_file_buf, WASMName *name, char *error_buf,
-          uint32 error_buf_size)
+          bool is_load_from_file_buf, WASMName *name, WASMError *error)
 {
     WASMName read = { (const char *)bytes, size };
     StringNode *node;
@@ -518,16 +509,15 @@ read_name(const uint8 *bytes, uint32 size, WASMModule *module,
     }
 
     return read_new_name(bytes, size, module, is_load_from_file_buf, name,
-                         error_buf, error_buf_size);
+                         error);
 }
 
 bool
-wasm_set_module_name(WASMModule *module, WASMName name, char *error_buf,
-                     uint32_t error_buf_size)
+wasm_set_module_name(WASMModule *module, WASMName name, WASMError *error)
 {
     return name.bytes
            && read_name((const uint8 *)name.bytes, name.size, module, false,
-                        &module->name, error_buf, error_buf_size);
+                        &module->name, error);
 }
 
 WASMName
@@ -537,8 +527,8 @@ wasm_get_module_name(WASMModule *module)
 }
 
 static void *
-memory_realloc(void *mem_old, uint32 size_old, uint32 size_new, char *error_buf,
-               uint32 error_buf_size)
+memory_realloc(void *mem_old, uint32 size_old, uint32 size_new,
+               WASMError *error)
 {
     uint8 *mem_new;
     bh_assert(size_new > size_old);
@@ -548,46 +538,42 @@ memory_realloc(void *mem_old, uint32 size_old, uint32 size_new, char *error_buf,
         return mem_new;
     }
 
-    if ((mem_new = loader_malloc(size_new, error_buf, error_buf_size))
-        && mem_old) {
+    if ((mem_new = loader_malloc(size_new, error)) && mem_old) {
         bh_memcpy_s(mem_new, size_new, mem_old, size_old);
         wasm_runtime_free(mem_old);
     }
     return mem_new;
 }
 
-#define MEM_REALLOC(mem, size_old, size_new)                               \
-    do {                                                                   \
-        void *mem_new = memory_realloc(mem, size_old, size_new, error_buf, \
-                                       error_buf_size);                    \
-        if (!mem_new)                                                      \
-            goto fail;                                                     \
-        mem = mem_new;                                                     \
+#define MEM_REALLOC(mem, size_old, size_new)                            \
+    do {                                                                \
+        void *mem_new = memory_realloc(mem, size_old, size_new, error); \
+        if (!mem_new)                                                   \
+            goto fail;                                                  \
+        mem = mem_new;                                                  \
     } while (0)
 
 /* Make room in an array for one more element past count, if it is full */
-#define GROW_ARRAY(array, count, max, initial)                    \
-    do {                                                          \
-        if (count >= max) {                                       \
-            uint32 max_new = max ? max * 2 : initial;             \
-            if ((uint64)sizeof(*array) * max_new >= UINT32_MAX) { \
-                set_error_buf(error_buf, error_buf_size,          \
-                              "allocate memory failed");          \
-                goto fail;                                        \
-            }                                                     \
-            MEM_REALLOC(array, (uint32)sizeof(*array) * max,      \
-                        (uint32)sizeof(*array) * max_new);        \
-            max = max_new;                                        \
-        }                                                         \
+#define GROW_ARRAY(array, count, max, initial)                        \
+    do {                                                              \
+        if (count >= max) {                                           \
+            uint32 max_new = max ? max * 2 : initial;                 \
+            if ((uint64)sizeof(*array) * max_new >= UINT32_MAX) {     \
+                set_error_no_memory(error, "allocate memory failed"); \
+                goto fail;                                            \
+            }                                                         \
+            MEM_REALLOC(array, (uint32)sizeof(*array) * max,          \
+                        (uint32)sizeof(*array) * max_new);            \
+            max = max_new;                                            \
+        }                                                             \
     } while (0)
 
 static bool
 check_type_index(const WASMModule *module, uint32 type_count, uint32 type_index,
-                 char *error_buf, uint32 error_buf_size)
+                 WASMError *error)
 {
     if (type_index >= type_count) {
-        set_error_buf_v(error_buf, error_buf_size, "unknown type %d",
-                        type_index);
+        set_error_v(error, "unknown type %d", type_index);
         return false;
     }
     return true;
@@ -595,15 +581,13 @@ check_type_index(const WASMModule *module, uint32 type_count, uint32 type_index,
 
 #if WASM_ENABLE_GC != 0
 static bool
-check_array_type(const WASMModule *module, uint32 type_index, char *error_buf,
-                 uint32 error_buf_size)
+check_array_type(const WASMModule *module, uint32 type_index, WASMError *error)
 {
-    if (!check_type_index(module, module->type_count, type_index, error_buf,
-                          error_buf_size)) {
+    if (!check_type_index(module, module->type_count, type_index, error)) {
         return false;
     }
     if (module->types[type_index]->type_flag != WASM_TYPE_ARRAY) {
-        set_error_buf(error_buf, error_buf_size, "unknown array type");
+        set_error(error, "unknown array type");
         return false;
     }
 
@@ -617,16 +601,15 @@ check_array_type(const WASMModule *module, uint32 type_index, char *error_buf,
  */
 static bool
 check_function_type(const WASMModule *module, uint32 type_index,
-                    char *error_buf, uint32 error_buf_size)
+                    WASMError *error)
 {
-    if (!check_type_index(module, module->type_count, type_index, error_buf,
-                          error_buf_size)) {
+    if (!check_type_index(module, module->type_count, type_index, error)) {
         return false;
     }
 
 #if WASM_ENABLE_GC != 0
     if (module->types[type_index]->type_flag != WASM_TYPE_FUNC) {
-        set_error_buf(error_buf, error_buf_size, "unknown function type");
+        set_error(error, "unknown function type");
         return false;
     }
 #endif
@@ -636,12 +619,11 @@ check_function_type(const WASMModule *module, uint32 type_index,
 
 static bool
 check_function_index(const WASMModule *module, uint32 function_index,
-                     char *error_buf, uint32 error_buf_size)
+                     WASMError *error)
 {
     if (function_index
         >= module->import_function_count + module->function_count) {
-        set_error_buf_v(error_buf, error_buf_size, "unknown function %u",
-                        function_index);
+        set_error_v(error, "unknown function %u", function_index);
         return false;
     }
     return true;
@@ -686,7 +668,7 @@ push_const_expr_stack(ConstExprContext *ctx, uint8 flag, uint8 type,
 #if WASM_ENABLE_EXTENDED_CONST_EXPR != 0
                       InitializerExpression *expr,
 #endif
-                      char *error_buf, uint32 error_buf_size)
+                      WASMError *error)
 {
     InitValue *cur_value;
 
@@ -696,7 +678,7 @@ push_const_expr_stack(ConstExprContext *ctx, uint8 flag, uint8 type,
         uint32 size_new = ctx->size * 2;
 
         if ((uint64)sizeof(InitValue) * size_new >= UINT32_MAX) {
-            set_error_buf(error_buf, error_buf_size, "allocate memory failed");
+            set_error_no_memory(error, "allocate memory failed");
             goto fail;
         }
         if (ctx->stack != ctx->data) {
@@ -707,8 +689,7 @@ push_const_expr_stack(ConstExprContext *ctx, uint8 flag, uint8 type,
             /* ctx->stack stays on data until the copy is made, so that a
                failure leaves the operands where the caller frees them */
             InitValue *stack =
-                loader_malloc(size_new * (uint64)sizeof(InitValue), error_buf,
-                              error_buf_size);
+                loader_malloc(size_new * (uint64)sizeof(InitValue), error);
             if (!stack) {
                 goto fail;
             }
@@ -787,13 +768,12 @@ pop_const_expr_stack(ConstExprContext *ctx, uint8 *p_flag, uint8 type,
 #if WASM_ENABLE_EXTENDED_CONST_EXPR != 0
                      InitializerExpression **p_expr,
 #endif
-                     char *error_buf, uint32 error_buf_size)
+                     WASMError *error)
 {
     InitValue *cur_value;
 
     if (ctx->sp == 0) {
-        set_error_buf(error_buf, error_buf_size,
-                      "type mismatch: const expr stack underflow");
+        set_error(error, "type mismatch: const expr stack underflow");
         return false;
     }
 
@@ -801,16 +781,15 @@ pop_const_expr_stack(ConstExprContext *ctx, uint8 *p_flag, uint8 type,
 
 #if WASM_ENABLE_GC == 0
     if (cur_value->type != type) {
-        set_error_buf(error_buf, error_buf_size, "type mismatch");
+        set_error(error, "type mismatch");
         return false;
     }
 #else
     if (!wasm_reftype_is_subtype_of(cur_value->type, &cur_value->ref_type, type,
                                     ref_type, ctx->module->types,
                                     ctx->module->type_count)) {
-        set_error_buf_v(error_buf, error_buf_size, "%s%s%s",
-                        "type mismatch: expect ", wasm_loader_type_name(type),
-                        " but got other");
+        set_error_v(error, "%s%s%s", "type mismatch: expect ",
+                    wasm_loader_type_name(type), " but got other");
         return false;
     }
 #endif
@@ -837,7 +816,7 @@ pop_const_expr_stack(ConstExprContext *ctx, uint8 *p_flag, uint8 type,
 static bool
 pop_const_expr_operand(ConstExprContext *ctx, uint8 type, WASMRefType *ref_type,
                        uint8 *p_init_expr_type, WASMValue *p_value,
-                       char *error_buf, uint32 error_buf_size)
+                       WASMError *error)
 {
     uint8 flag = 0, gc_opcode = 0;
 #if WASM_ENABLE_EXTENDED_CONST_EXPR != 0
@@ -848,7 +827,7 @@ pop_const_expr_operand(ConstExprContext *ctx, uint8 type, WASMRefType *ref_type,
 #if WASM_ENABLE_EXTENDED_CONST_EXPR != 0
                               &expr,
 #endif
-                              error_buf, error_buf_size))
+                              error))
         return false;
 
     *p_init_expr_type = init_expr_type_of_operand(flag, gc_opcode);
@@ -874,16 +853,14 @@ destroy_const_expr_stack(ConstExprContext *ctx)
 /* Check that struct.new_default can make a value of the struct type: a field
    whose type has no null has no default value */
 static bool
-check_struct_defaultable(const WASMStructType *struct_type, char *error_buf,
-                         uint32 error_buf_size)
+check_struct_defaultable(const WASMStructType *struct_type, WASMError *error)
 {
     uint32 i;
 
     for (i = 0; i < struct_type->field_count; i++) {
         if (wasm_is_reftype_htref_non_nullable(
                 struct_type->fields[i].field_type)) {
-            set_error_buf(error_buf, error_buf_size,
-                          "type mismatch: non-defaultable type");
+            set_error(error, "type mismatch: non-defaultable type");
             return false;
         }
     }
@@ -892,12 +869,10 @@ check_struct_defaultable(const WASMStructType *struct_type, char *error_buf,
 
 /* The same for the elements of array.new_default */
 static bool
-check_array_defaultable(const WASMArrayType *array_type, char *error_buf,
-                        uint32 error_buf_size)
+check_array_defaultable(const WASMArrayType *array_type, WASMError *error)
 {
     if (wasm_is_reftype_htref_non_nullable(array_type->elem_type)) {
-        set_error_buf(error_buf, error_buf_size,
-                      "type mismatch: non-defaultable type");
+        set_error(error, "type mismatch: non-defaultable type");
         return false;
     }
     return true;
@@ -915,11 +890,10 @@ check_array_defaultable(const WASMArrayType *array_type, char *error_buf,
 static bool
 take_const_expr_array_length(ConstExprContext *const_expr_ctx, uint32 *p_length,
                              uint8 *p_length_flag, WASMValue *p_length_value,
-                             char *error_buf, uint32 error_buf_size)
+                             WASMError *error)
 {
     if (!pop_const_expr_operand(const_expr_ctx, VALUE_TYPE_I32, NULL,
-                                p_length_flag, p_length_value, error_buf,
-                                error_buf_size))
+                                p_length_flag, p_length_value, error))
         return false;
 
     *p_length = 0;
@@ -965,7 +939,7 @@ declare_func_ref(WASMModule *module, uint32 func_idx)
 static bool
 load_init_expr(WASMModule *module, const uint8 **p_buf, const uint8 *buf_end,
                InitializerExpression *init_expr, uint8 type, void *ref_type,
-               char *error_buf, uint32 error_buf_size)
+               WASMError *error)
 {
     const uint8 *p = *p_buf, *p_end = buf_end;
     uint8 flag, *p_float;
@@ -1001,7 +975,7 @@ load_init_expr(WASMModule *module, const uint8 **p_buf, const uint8 *buf_end,
 #if WASM_ENABLE_EXTENDED_CONST_EXPR != 0
                                            NULL,
 #endif
-                                           error_buf, error_buf_size))
+                                           error))
                     goto fail;
                 break;
             /* i64.const */
@@ -1017,7 +991,7 @@ load_init_expr(WASMModule *module, const uint8 **p_buf, const uint8 *buf_end,
 #if WASM_ENABLE_EXTENDED_CONST_EXPR != 0
                                            NULL,
 #endif
-                                           error_buf, error_buf_size))
+                                           error))
                     goto fail;
                 break;
             /* f32.const */
@@ -1036,7 +1010,7 @@ load_init_expr(WASMModule *module, const uint8 **p_buf, const uint8 *buf_end,
 #if WASM_ENABLE_EXTENDED_CONST_EXPR != 0
                                            NULL,
 #endif
-                                           error_buf, error_buf_size))
+                                           error))
                     goto fail;
                 break;
             /* f64.const */
@@ -1055,7 +1029,7 @@ load_init_expr(WASMModule *module, const uint8 **p_buf, const uint8 *buf_end,
 #if WASM_ENABLE_EXTENDED_CONST_EXPR != 0
                                            NULL,
 #endif
-                                           error_buf, error_buf_size))
+                                           error))
                     goto fail;
                 break;
 #if WASM_ENABLE_SIMD != 0
@@ -1070,10 +1044,9 @@ load_init_expr(WASMModule *module, const uint8 **p_buf, const uint8 *buf_end,
                    one after it tells which it is */
                 read_leb_uint32(p, p_end, simd_opcode);
                 if (simd_opcode != SIMD_v128_const) {
-                    set_error_buf(error_buf, error_buf_size,
-                                  "illegal opcode "
-                                  "or constant expression required "
-                                  "or type mismatch");
+                    set_error(error, "illegal opcode "
+                                     "or constant expression required "
+                                     "or type mismatch");
                     goto fail;
                 }
 
@@ -1093,7 +1066,7 @@ load_init_expr(WASMModule *module, const uint8 **p_buf, const uint8 *buf_end,
 #if WASM_ENABLE_EXTENDED_CONST_EXPR != 0
                                            NULL,
 #endif
-                                           error_buf, error_buf_size))
+                                           error))
                     goto fail;
                 break;
             }
@@ -1131,14 +1104,12 @@ load_init_expr(WASMModule *module, const uint8 **p_buf, const uint8 *buf_end,
 #if WASM_ENABLE_GC != 0
                                            NULL, NULL,
 #endif
-                                           &r_value, &r_expr, error_buf,
-                                           error_buf_size))) {
+                                           &r_value, &r_expr, error))) {
                     goto fail;
                 }
                 if (!is_expr_binary_op(r_flag)) {
                     if (!(r_expr = wasm_loader_const_expr_malloc(
-                              module, sizeof(InitializerExpression), error_buf,
-                              error_buf_size))) {
+                              module, sizeof(InitializerExpression), error))) {
                         goto fail;
                     }
                     r_expr->init_expr_type = r_flag;
@@ -1149,14 +1120,12 @@ load_init_expr(WASMModule *module, const uint8 **p_buf, const uint8 *buf_end,
 #if WASM_ENABLE_GC != 0
                                            NULL, NULL,
 #endif
-                                           &l_value, &l_expr, error_buf,
-                                           error_buf_size))) {
+                                           &l_value, &l_expr, error))) {
                     goto fail;
                 }
                 if (!is_expr_binary_op(l_flag)) {
                     if (!(l_expr = wasm_loader_const_expr_malloc(
-                              module, sizeof(InitializerExpression), error_buf,
-                              error_buf_size))) {
+                              module, sizeof(InitializerExpression), error))) {
                         goto fail;
                     }
                     l_expr->init_expr_type = l_flag;
@@ -1164,8 +1133,7 @@ load_init_expr(WASMModule *module, const uint8 **p_buf, const uint8 *buf_end,
                 }
 
                 if (!(cur_expr = wasm_loader_const_expr_malloc(
-                          module, sizeof(InitializerExpression), error_buf,
-                          error_buf_size))) {
+                          module, sizeof(InitializerExpression), error))) {
                     goto fail;
                 }
                 cur_expr->init_expr_type = flag;
@@ -1176,8 +1144,7 @@ load_init_expr(WASMModule *module, const uint8 **p_buf, const uint8 *buf_end,
 #if WASM_ENABLE_GC != 0
                                            NULL, 0,
 #endif
-                                           &cur_value, cur_expr, error_buf,
-                                           error_buf_size)) {
+                                           &cur_value, cur_expr, error)) {
                     goto fail;
                 }
 
@@ -1191,8 +1158,7 @@ load_init_expr(WASMModule *module, const uint8 **p_buf, const uint8 *buf_end,
                 uint32 func_idx;
                 read_leb_uint32(p, p_end, func_idx);
                 cur_value.ref_index = func_idx;
-                if (!check_function_index(module, func_idx, error_buf,
-                                          error_buf_size)) {
+                if (!check_function_index(module, func_idx, error)) {
                     goto fail;
                 }
                 declare_func_ref(module, func_idx);
@@ -1203,7 +1169,7 @@ load_init_expr(WASMModule *module, const uint8 **p_buf, const uint8 *buf_end,
 #if WASM_ENABLE_EXTENDED_CONST_EXPR != 0
                                            NULL,
 #endif
-                                           error_buf, error_buf_size))
+                                           error))
                     goto fail;
 #else
                 if (func_idx < module->import_function_count) {
@@ -1224,7 +1190,7 @@ load_init_expr(WASMModule *module, const uint8 **p_buf, const uint8 *buf_end,
 #if WASM_ENABLE_EXTENDED_CONST_EXPR != 0
                                            NULL,
 #endif
-                                           error_buf, error_buf_size))
+                                           error))
                     goto fail;
 #endif
                 break;
@@ -1239,8 +1205,7 @@ load_init_expr(WASMModule *module, const uint8 **p_buf, const uint8 *buf_end,
                 type1 = read_uint8(p);
                 if (type1 != VALUE_TYPE_FUNCREF
                     && type1 != VALUE_TYPE_EXTERNREF) {
-                    set_error_buf(error_buf, error_buf_size,
-                                  "invalid reference type");
+                    set_error(error, "invalid reference type");
                     goto fail;
                 }
                 cur_value.ref_index = NULL_REF;
@@ -1249,7 +1214,7 @@ load_init_expr(WASMModule *module, const uint8 **p_buf, const uint8 *buf_end,
 #if WASM_ENABLE_EXTENDED_CONST_EXPR != 0
                                            NULL,
 #endif
-                                           error_buf, error_buf_size))
+                                           error))
                     goto fail;
 #else
                 /*
@@ -1275,7 +1240,7 @@ load_init_expr(WASMModule *module, const uint8 **p_buf, const uint8 *buf_end,
 
                 if (heap_type >= 0) {
                     if (!check_type_index(module, module->type_count, heap_type,
-                                          error_buf, error_buf_size)) {
+                                          error)) {
                         goto fail;
                     }
                     wasm_set_refheaptype_typeidx(&cur_ref_type.ref_ht_typeidx,
@@ -1286,13 +1251,12 @@ load_init_expr(WASMModule *module, const uint8 **p_buf, const uint8 *buf_end,
 #if WASM_ENABLE_EXTENDED_CONST_EXPR != 0
                                                NULL,
 #endif
-                                               error_buf, error_buf_size))
+                                               error))
                         goto fail;
                 }
                 else {
                     if (!wasm_is_valid_heap_type(heap_type)) {
-                        set_error_buf_v(error_buf, error_buf_size,
-                                        "unknown type %d", heap_type);
+                        set_error_v(error, "unknown type %d", heap_type);
                         goto fail;
                     }
                     cur_ref_type.ref_ht_common.ref_type =
@@ -1303,7 +1267,7 @@ load_init_expr(WASMModule *module, const uint8 **p_buf, const uint8 *buf_end,
 #if WASM_ENABLE_EXTENDED_CONST_EXPR != 0
                                                NULL,
 #endif
-                                               error_buf, error_buf_size))
+                                               error))
                         goto fail;
                 }
 #endif
@@ -1334,8 +1298,7 @@ load_init_expr(WASMModule *module, const uint8 **p_buf, const uint8 *buf_end,
                                       + module->global_count
 #endif
                 ) {
-                    set_error_buf_v(error_buf, error_buf_size,
-                                    "unknown global %u", global_idx);
+                    set_error_v(error, "unknown global %u", global_idx);
                     goto fail;
                 }
                 if (global_idx < module->import_global_count
@@ -1345,8 +1308,7 @@ load_init_expr(WASMModule *module, const uint8 **p_buf, const uint8 *buf_end,
                               ->globals[global_idx
                                         - module->import_global_count]
                               .type.is_mutable) {
-                    set_error_buf_v(error_buf, error_buf_size,
-                                    "constant expression required");
+                    set_error_v(error, "constant expression required");
                     goto fail;
                 }
 
@@ -1393,7 +1355,7 @@ load_init_expr(WASMModule *module, const uint8 **p_buf, const uint8 *buf_end,
 #if WASM_ENABLE_EXTENDED_CONST_EXPR != 0
                                            NULL,
 #endif
-                                           error_buf, error_buf_size))
+                                           error))
                     goto fail;
 
                 break;
@@ -1414,16 +1376,14 @@ load_init_expr(WASMModule *module, const uint8 **p_buf, const uint8 *buf_end,
                         read_leb_uint32(p, p_end, type_idx);
 
                         if (!check_type_index(module, module->type_count,
-                                              type_idx, error_buf,
-                                              error_buf_size)) {
+                                              type_idx, error)) {
                             goto fail;
                         }
 
                         struct_type = (WASMStructType *)module->types[type_idx];
                         if (struct_type->base_type.type_flag
                             != WASM_TYPE_STRUCT) {
-                            set_error_buf(error_buf, error_buf_size,
-                                          "unknown struct type");
+                            set_error(error, "unknown struct type");
                             goto fail;
                         }
                         field_count = struct_type->field_count;
@@ -1437,7 +1397,7 @@ load_init_expr(WASMModule *module, const uint8 **p_buf, const uint8 *buf_end,
                                           + (uint64)field_count
                                                 * sizeof(WASMValue)
                                           + (uint64)field_count + 1,
-                                      error_buf, error_buf_size))) {
+                                      error))) {
                             goto fail;
                         }
                         struct_init_values->type_idx = type_idx;
@@ -1464,7 +1424,7 @@ load_init_expr(WASMModule *module, const uint8 **p_buf, const uint8 *buf_end,
                                     &const_expr_ctx, field_type, field_ref_type,
                                     &struct_init_values->field_flags[field_idx],
                                     &struct_init_values->fields[field_idx],
-                                    error_buf, error_buf_size)) {
+                                    error)) {
                                 goto fail;
                             }
                         }
@@ -1478,7 +1438,7 @@ load_init_expr(WASMModule *module, const uint8 **p_buf, const uint8 *buf_end,
 #if WASM_ENABLE_EXTENDED_CONST_EXPR != 0
                                 NULL,
 #endif
-                                error_buf, error_buf_size)) {
+                                error)) {
                             goto fail;
                         }
                         break;
@@ -1489,19 +1449,17 @@ load_init_expr(WASMModule *module, const uint8 **p_buf, const uint8 *buf_end,
                         type_idx = cur_value.type_index;
 
                         if (!check_type_index(module, module->type_count,
-                                              type_idx, error_buf,
-                                              error_buf_size)) {
+                                              type_idx, error)) {
                             goto fail;
                         }
                         if (module->types[type_idx]->type_flag
                             != WASM_TYPE_STRUCT) {
-                            set_error_buf(error_buf, error_buf_size,
-                                          "unknown struct type");
+                            set_error(error, "unknown struct type");
                             goto fail;
                         }
                         if (!check_struct_defaultable(
                                 (WASMStructType *)module->types[type_idx],
-                                error_buf, error_buf_size)) {
+                                error)) {
                             goto fail;
                         }
 
@@ -1517,7 +1475,7 @@ load_init_expr(WASMModule *module, const uint8 **p_buf, const uint8 *buf_end,
 #if WASM_ENABLE_EXTENDED_CONST_EXPR != 0
                                 NULL,
 #endif
-                                error_buf, error_buf_size)) {
+                                error)) {
                             goto fail;
                         }
                         break;
@@ -1536,16 +1494,14 @@ load_init_expr(WASMModule *module, const uint8 **p_buf, const uint8 *buf_end,
                         type_idx = cur_value.type_index;
 
                         if (!check_type_index(module, module->type_count,
-                                              type_idx, error_buf,
-                                              error_buf_size)) {
+                                              type_idx, error)) {
                             goto fail;
                         }
 
                         array_type = (WASMArrayType *)module->types[type_idx];
                         if (array_type->base_type.type_flag
                             != WASM_TYPE_ARRAY) {
-                            set_error_buf(error_buf, error_buf_size,
-                                          "unknown array type");
+                            set_error(error, "unknown array type");
                             goto fail;
                         }
 
@@ -1566,8 +1522,7 @@ load_init_expr(WASMModule *module, const uint8 **p_buf, const uint8 *buf_end,
 
                                 if (!take_const_expr_array_length(
                                         &const_expr_ctx, &len, &len_flag,
-                                        &len_value, error_buf,
-                                        error_buf_size)) {
+                                        &len_value, error)) {
                                     goto fail;
                                 }
 
@@ -1579,7 +1534,7 @@ load_init_expr(WASMModule *module, const uint8 **p_buf, const uint8 *buf_end,
                                               module,
                                               sizeof(WASMArrayNewInitValues)
                                                   + 1,
-                                              error_buf, error_buf_size))) {
+                                              error))) {
                                     goto fail;
                                 }
 
@@ -1596,7 +1551,7 @@ load_init_expr(WASMModule *module, const uint8 **p_buf, const uint8 *buf_end,
                                         elem_ref_type,
                                         &array_init_values->elem_flags[0],
                                         &array_init_values->elem_data[0],
-                                        error_buf, error_buf_size)) {
+                                        error)) {
                                     goto fail;
                                 }
 
@@ -1609,9 +1564,9 @@ load_init_expr(WASMModule *module, const uint8 **p_buf, const uint8 *buf_end,
 
                                 /* before the room for them is allocated */
                                 if (len > const_expr_ctx.sp) {
-                                    set_error_buf(error_buf, error_buf_size,
-                                                  "type mismatch: const expr "
-                                                  "stack underflow");
+                                    set_error(error,
+                                              "type mismatch: const expr "
+                                              "stack underflow");
                                     goto fail;
                                 }
 
@@ -1622,8 +1577,7 @@ load_init_expr(WASMModule *module, const uint8 **p_buf, const uint8 *buf_end,
                                     + (uint64)len + 1;
                                 if (!(array_init_values =
                                           wasm_loader_const_expr_malloc(
-                                              module, total_size, error_buf,
-                                              error_buf_size))) {
+                                              module, total_size, error))) {
                                     goto fail;
                                 }
 
@@ -1642,7 +1596,7 @@ load_init_expr(WASMModule *module, const uint8 **p_buf, const uint8 *buf_end,
                                                  ->elem_flags[i - 1],
                                             &array_init_values
                                                  ->elem_data[i - 1],
-                                            error_buf, error_buf_size)) {
+                                            error)) {
                                         goto fail;
                                     }
                                 }
@@ -1656,14 +1610,13 @@ load_init_expr(WASMModule *module, const uint8 **p_buf, const uint8 *buf_end,
                             uint8 len_flag = INIT_EXPR_NONE;
                             WASMValue len_value = { 0 };
 
-                            if (!check_array_defaultable(array_type, error_buf,
-                                                         error_buf_size)) {
+                            if (!check_array_defaultable(array_type, error)) {
                                 goto fail;
                             }
 
                             if (!take_const_expr_array_length(
                                     &const_expr_ctx, &len, &len_flag,
-                                    &len_value, error_buf, error_buf_size)) {
+                                    &len_value, error)) {
                                 goto fail;
                             }
 
@@ -1675,7 +1628,7 @@ load_init_expr(WASMModule *module, const uint8 **p_buf, const uint8 *buf_end,
                                           module,
                                           offsetof(WASMArrayNewInitValues,
                                                    elem_data),
-                                          error_buf, error_buf_size))) {
+                                          error))) {
                                 goto fail;
                             }
 
@@ -1697,7 +1650,7 @@ load_init_expr(WASMModule *module, const uint8 **p_buf, const uint8 *buf_end,
 #if WASM_ENABLE_EXTENDED_CONST_EXPR != 0
                                 NULL,
 #endif
-                                error_buf, error_buf_size)) {
+                                error)) {
                             goto fail;
                         }
                         break;
@@ -1732,8 +1685,7 @@ load_init_expr(WASMModule *module, const uint8 **p_buf, const uint8 *buf_end,
                            POP(externref) for extern.internalize */
                         if (!pop_const_expr_operand(
                                 &const_expr_ctx, operand_type, NULL,
-                                &operand_kind, &operand_value, error_buf,
-                                error_buf_size)) {
+                                &operand_kind, &operand_value, error)) {
                             goto fail;
                         }
 
@@ -1743,7 +1695,7 @@ load_init_expr(WASMModule *module, const uint8 **p_buf, const uint8 *buf_end,
                            flattened to the bare WASMValue it left behind. */
                         if (!(operand = wasm_loader_const_expr_malloc(
                                   module, sizeof(InitializerExpression),
-                                  error_buf, error_buf_size))) {
+                                  error))) {
                             goto fail;
                         }
                         operand->init_expr_type = operand_kind;
@@ -1770,7 +1722,7 @@ load_init_expr(WASMModule *module, const uint8 **p_buf, const uint8 *buf_end,
 #if WASM_ENABLE_EXTENDED_CONST_EXPR != 0
                                                    NULL,
 #endif
-                                                   error_buf, error_buf_size)) {
+                                                   error)) {
                             goto fail;
                         }
                         break;
@@ -1785,8 +1737,7 @@ load_init_expr(WASMModule *module, const uint8 **p_buf, const uint8 *buf_end,
                         /* POP(i32) */
                         if (!pop_const_expr_operand(
                                 &const_expr_ctx, VALUE_TYPE_I32, NULL,
-                                &operand_type, &operand_value, error_buf,
-                                error_buf_size)) {
+                                &operand_type, &operand_value, error)) {
                             goto fail;
                         }
 
@@ -1803,7 +1754,7 @@ load_init_expr(WASMModule *module, const uint8 **p_buf, const uint8 *buf_end,
                                holds, since the value alone cannot. */
                             if (!(operand = wasm_loader_const_expr_malloc(
                                       module, sizeof(InitializerExpression),
-                                      error_buf, error_buf_size))) {
+                                      error))) {
                                 goto fail;
                             }
                             operand->init_expr_type = operand_type;
@@ -1824,14 +1775,14 @@ load_init_expr(WASMModule *module, const uint8 **p_buf, const uint8 *buf_end,
 #if WASM_ENABLE_EXTENDED_CONST_EXPR != 0
                                                    NULL,
 #endif
-                                                   error_buf, error_buf_size)) {
+                                                   error)) {
                             goto fail;
                         }
                         break;
                     }
                     default:
-                        set_error_buf(
-                            error_buf, error_buf_size,
+                        set_error(
+                            error,
                             "type mismatch or constant expression required");
                         goto fail;
                 }
@@ -1841,10 +1792,9 @@ load_init_expr(WASMModule *module, const uint8 **p_buf, const uint8 *buf_end,
 #endif /* end of WASM_ENABLE_GC != 0 */
             default:
             {
-                set_error_buf(error_buf, error_buf_size,
-                              "illegal opcode "
-                              "or constant expression required "
-                              "or type mismatch");
+                set_error(error, "illegal opcode "
+                                 "or constant expression required "
+                                 "or type mismatch");
                 goto fail;
             }
         }
@@ -1855,8 +1805,7 @@ load_init_expr(WASMModule *module, const uint8 **p_buf, const uint8 *buf_end,
 
     /* There should be only one value left on the init value stack */
     if (const_expr_ctx.sp > 1) {
-        set_error_buf(error_buf, error_buf_size,
-                      "type mismatch: illegal constant opcode sequence");
+        set_error(error, "type mismatch: illegal constant opcode sequence");
         goto fail;
     }
 
@@ -1868,7 +1817,7 @@ load_init_expr(WASMModule *module, const uint8 **p_buf, const uint8 *buf_end,
 #if WASM_ENABLE_EXTENDED_CONST_EXPR != 0
                               &cur_expr,
 #endif
-                              error_buf, error_buf_size)) {
+                              error)) {
         goto fail;
     }
 
@@ -1902,10 +1851,10 @@ fail:
 }
 
 static bool
-check_mutability(uint8 mutable, char *error_buf, uint32 error_buf_size)
+check_mutability(uint8 mutable, WASMError *error)
 {
     if (mutable >= 2) {
-        set_error_buf(error_buf, error_buf_size, "invalid mutability");
+        set_error(error, "invalid mutability");
         return false;
     }
     return true;
@@ -1963,8 +1912,7 @@ destroy_wasm_type(WASMType *type)
 static bool
 resolve_reftype_htref(const uint8 **p_buf, const uint8 *buf_end,
                       WASMModule *module, uint32 type_count, bool nullable,
-                      WASMRefType *ref_type, char *error_buf,
-                      uint32 error_buf_size)
+                      WASMRefType *ref_type, WASMError *error)
 {
     const uint8 *p = *p_buf, *p_end = buf_end;
 
@@ -1976,14 +1924,13 @@ resolve_reftype_htref(const uint8 **p_buf, const uint8 *buf_end,
     if (wasm_is_refheaptype_typeidx(&ref_type->ref_ht_common)) {
         /* heap type is (type i), i : typeidx, >= 0 */
         if (!check_type_index(module, type_count,
-                              ref_type->ref_ht_typeidx.type_idx, error_buf,
-                              error_buf_size)) {
+                              ref_type->ref_ht_typeidx.type_idx, error)) {
             return false;
         }
     }
     else if (!wasm_is_refheaptype_common(&ref_type->ref_ht_common)) {
         /* heap type is func, extern, any, eq, i31 or data */
-        set_error_buf(error_buf, error_buf_size, "unknown heap type");
+        set_error(error, "unknown heap type");
         return false;
     }
 
@@ -1997,8 +1944,7 @@ static bool
 resolve_value_type(const uint8 **p_buf, const uint8 *buf_end,
                    WASMModule *module, uint32 type_count,
                    bool *p_need_ref_type_map, WASMRefType *ref_type,
-                   bool allow_packed_type, char *error_buf,
-                   uint32 error_buf_size)
+                   bool allow_packed_type, WASMError *error)
 {
     const uint8 *p = *p_buf, *p_end = buf_end;
     uint8 type;
@@ -2011,7 +1957,7 @@ resolve_value_type(const uint8 **p_buf, const uint8 *buf_end,
     if (wasm_is_reftype_htref_nullable(type)) {
         /* (ref null ht) */
         if (!resolve_reftype_htref(&p, p_end, module, type_count, true,
-                                   ref_type, error_buf, error_buf_size))
+                                   ref_type, error))
             return false;
         if (!wasm_is_refheaptype_common(&ref_type->ref_ht_common))
             *p_need_ref_type_map = true;
@@ -2028,7 +1974,7 @@ resolve_value_type(const uint8 **p_buf, const uint8 *buf_end,
     else if (wasm_is_reftype_htref_non_nullable(type)) {
         /* (ref ht) */
         if (!resolve_reftype_htref(&p, p_end, module, type_count, false,
-                                   ref_type, error_buf, error_buf_size))
+                                   ref_type, error))
             return false;
         *p_need_ref_type_map = true;
 #if WASM_ENABLE_STRINGREF != 0
@@ -2044,7 +1990,7 @@ resolve_value_type(const uint8 **p_buf, const uint8 *buf_end,
         /* type which can be represented by one byte */
         if (!is_valid_value_type_for_interpreter(type)
             && !(allow_packed_type && is_packed_type(type))) {
-            set_error_buf(error_buf, error_buf_size, "type mismatch");
+            set_error(error, "type mismatch");
             return false;
         }
         ref_type->ref_type = type;
@@ -2079,23 +2025,22 @@ ref_type_slot(const WASMModule *module, const WASMRefType *ref_type)
 /* The module's own copy of ref_type, made the first time */
 static WASMRefType *
 reftype_set_insert(WASMModule *module, const WASMRefType *ref_type,
-                   char *error_buf, uint32 error_buf_size)
+                   WASMError *error)
 {
     WASMRefType **slot = ref_type_slot(module, ref_type);
 
     if (!slot) {
-        set_error_buf(error_buf, error_buf_size, "unknown type");
+        set_error(error, "unknown type");
         return NULL;
     }
     if (!*slot && !(*slot = wasm_reftype_dup(ref_type)))
-        set_error_buf(error_buf, error_buf_size, "allocate memory failed");
+        set_error_no_memory(error, "allocate memory failed");
     return *slot;
 }
 
 static bool
 resolve_func_type(const uint8 **p_buf, const uint8 *buf_end, WASMModule *module,
-                  uint32 type_count, uint32 type_idx, char *error_buf,
-                  uint32 error_buf_size)
+                  uint32 type_count, uint32 type_idx, WASMError *error)
 {
     const uint8 *p = *p_buf, *p_end = buf_end, *p_org;
     uint32 param_count, result_count, i, j = 0;
@@ -2112,8 +2057,7 @@ resolve_func_type(const uint8 **p_buf, const uint8 *buf_end, WASMModule *module,
     p_org = p;
     for (i = 0; i < param_count; i++) {
         if (!resolve_value_type(&p, p_end, module, type_count,
-                                &need_ref_type_map, &ref_type, false, error_buf,
-                                error_buf_size)) {
+                                &need_ref_type_map, &ref_type, false, error)) {
             return false;
         }
         if (need_ref_type_map)
@@ -2123,8 +2067,7 @@ resolve_func_type(const uint8 **p_buf, const uint8 *buf_end, WASMModule *module,
     read_leb_uint32(p, p_end, result_count);
     for (i = 0; i < result_count; i++) {
         if (!resolve_value_type(&p, p_end, module, type_count,
-                                &need_ref_type_map, &ref_type, false, error_buf,
-                                error_buf_size)) {
+                                &need_ref_type_map, &ref_type, false, error)) {
             return false;
         }
         if (need_ref_type_map) {
@@ -2143,18 +2086,16 @@ resolve_func_type(const uint8 **p_buf, const uint8 *buf_end, WASMModule *module,
 
     total_size = offsetof(WASMFuncType, types)
                  + sizeof(uint8) * (uint64)(param_count + result_count);
-    if (!(type = loader_malloc(total_size, error_buf, error_buf_size))) {
+    if (!(type = loader_malloc(total_size, error))) {
         return false;
     }
     if (ref_type_map_count > 0) {
         if (ref_type_map_count > UINT16_MAX) {
-            set_error_buf(error_buf, error_buf_size,
-                          "ref type count too large");
+            set_error(error, "ref type count too large");
             goto fail;
         }
         total_size = sizeof(WASMRefTypeMap) * (uint64)ref_type_map_count;
-        if (!(type->ref_type_maps =
-                  loader_malloc(total_size, error_buf, error_buf_size))) {
+        if (!(type->ref_type_maps = loader_malloc(total_size, error))) {
             goto fail;
         }
     }
@@ -2170,15 +2111,14 @@ resolve_func_type(const uint8 **p_buf, const uint8 *buf_end, WASMModule *module,
 
     for (i = 0; i < param_count; i++) {
         if (!resolve_value_type(&p, p_end, module, type_count,
-                                &need_ref_type_map, &ref_type, false, error_buf,
-                                error_buf_size)) {
+                                &need_ref_type_map, &ref_type, false, error)) {
             goto fail;
         }
         type->types[i] = ref_type.ref_type;
         if (need_ref_type_map) {
             type->ref_type_maps[j].index = i;
-            if (!(type->ref_type_maps[j++].ref_type = reftype_set_insert(
-                      module, &ref_type, error_buf, error_buf_size))) {
+            if (!(type->ref_type_maps[j++].ref_type =
+                      reftype_set_insert(module, &ref_type, error))) {
                 goto fail;
             }
         }
@@ -2187,15 +2127,14 @@ resolve_func_type(const uint8 **p_buf, const uint8 *buf_end, WASMModule *module,
     read_leb_uint32(p, p_end, result_count);
     for (i = 0; i < result_count; i++) {
         if (!resolve_value_type(&p, p_end, module, type_count,
-                                &need_ref_type_map, &ref_type, false, error_buf,
-                                error_buf_size)) {
+                                &need_ref_type_map, &ref_type, false, error)) {
             goto fail;
         }
         type->types[param_count + i] = ref_type.ref_type;
         if (need_ref_type_map) {
             type->ref_type_maps[j].index = param_count + i;
-            if (!(type->ref_type_maps[j++].ref_type = reftype_set_insert(
-                      module, &ref_type, error_buf, error_buf_size))) {
+            if (!(type->ref_type_maps[j++].ref_type =
+                      reftype_set_insert(module, &ref_type, error))) {
                 goto fail;
             }
         }
@@ -2210,8 +2149,7 @@ resolve_func_type(const uint8 **p_buf, const uint8 *buf_end, WASMModule *module,
     param_cell_num = wasm_get_cell_num(type->types, param_count);
     ret_cell_num = wasm_get_cell_num(type->types + param_count, result_count);
     if (param_cell_num > UINT16_MAX || ret_cell_num > UINT16_MAX) {
-        set_error_buf(error_buf, error_buf_size,
-                      "param count or result count too large");
+        set_error(error, "param count or result count too large");
         goto fail;
     }
     type->param_cell_num = (uint16)param_cell_num;
@@ -2231,7 +2169,7 @@ fail:
 static bool
 resolve_struct_type(const uint8 **p_buf, const uint8 *buf_end,
                     WASMModule *module, uint32 type_count, uint32 type_idx,
-                    char *error_buf, uint32 error_buf_size)
+                    WASMError *error)
 {
     const uint8 *p = *p_buf, *p_end = buf_end, *p_org;
     uint32 field_count, ref_type_map_count = 0, ref_field_count = 0;
@@ -2248,15 +2186,13 @@ resolve_struct_type(const uint8 **p_buf, const uint8 *buf_end,
     /* WASMStructType counts its fields, and those with a reference type, in 16
        bits */
     if (field_count > UINT16_MAX) {
-        set_error_buf(error_buf, error_buf_size,
-                      "struct field count too large");
+        set_error(error, "struct field count too large");
         return false;
     }
     p_org = p;
     for (i = 0; i < field_count; i++) {
         if (!resolve_value_type(&p, p_end, module, type_count,
-                                &need_ref_type_map, &ref_type, true, error_buf,
-                                error_buf_size)) {
+                                &need_ref_type_map, &ref_type, true, error)) {
             return false;
         }
         if (need_ref_type_map)
@@ -2267,7 +2203,7 @@ resolve_struct_type(const uint8 **p_buf, const uint8 *buf_end,
 
         CHECK_BUF(p, p_end, 1);
         mutable = read_uint8(p);
-        if (!check_mutability(mutable, error_buf, error_buf_size)) {
+        if (!check_mutability(mutable, error)) {
             return false;
         }
     }
@@ -2281,13 +2217,12 @@ resolve_struct_type(const uint8 **p_buf, const uint8 *buf_end,
     total_size = offsetof(WASMStructType, fields)
                  + sizeof(WASMStructFieldType) * (uint64)field_count
                  + sizeof(uint32) * (uint64)(ref_field_count + 1);
-    if (!(type = loader_malloc(total_size, error_buf, error_buf_size))) {
+    if (!(type = loader_malloc(total_size, error))) {
         return false;
     }
     if (ref_type_map_count > 0) {
         total_size = sizeof(WASMRefTypeMap) * (uint64)ref_type_map_count;
-        if (!(type->ref_type_maps =
-                  loader_malloc(total_size, error_buf, error_buf_size))) {
+        if (!(type->ref_type_maps = loader_malloc(total_size, error))) {
             goto fail;
         }
     }
@@ -2304,19 +2239,18 @@ resolve_struct_type(const uint8 **p_buf, const uint8 *buf_end,
     offset = (uint32)offsetof(WASMStructObject, field_data);
     for (i = 0; i < field_count; i++) {
         if (!resolve_value_type(&p, p_end, module, type_count,
-                                &need_ref_type_map, &ref_type, true, error_buf,
-                                error_buf_size)) {
+                                &need_ref_type_map, &ref_type, true, error)) {
             goto fail;
         }
         if (!is_valid_field_type(ref_type.ref_type)) {
-            set_error_buf(error_buf, error_buf_size, "invalid field type");
+            set_error(error, "invalid field type");
             goto fail;
         }
         type->fields[i].field_type = ref_type.ref_type;
         if (need_ref_type_map) {
             type->ref_type_maps[j].index = i;
-            if (!(type->ref_type_maps[j++].ref_type = reftype_set_insert(
-                      module, &ref_type, error_buf, error_buf_size))) {
+            if (!(type->ref_type_maps[j++].ref_type =
+                      reftype_set_insert(module, &ref_type, error))) {
                 goto fail;
             }
         }
@@ -2362,7 +2296,7 @@ fail:
 static bool
 resolve_array_type(const uint8 **p_buf, const uint8 *buf_end,
                    WASMModule *module, uint32 type_count, uint32 type_idx,
-                   char *error_buf, uint32 error_buf_size)
+                   WASMError *error)
 {
     const uint8 *p = *p_buf, *p_end = buf_end;
     uint8 mutable;
@@ -2371,20 +2305,19 @@ resolve_array_type(const uint8 **p_buf, const uint8 *buf_end,
     WASMArrayType *type = NULL;
 
     if (!resolve_value_type(&p, p_end, module, type_count, &need_ref_type_map,
-                            &ref_type, true, error_buf, error_buf_size)) {
+                            &ref_type, true, error)) {
         return false;
     }
 
     CHECK_BUF(p, p_end, 1);
     mutable = read_uint8(p);
-    if (!check_mutability(mutable, error_buf, error_buf_size)) {
+    if (!check_mutability(mutable, error)) {
         return false;
     }
 
     LOG_VERBOSE("type %u: array", type_idx);
 
-    if (!(type = loader_malloc(sizeof(WASMArrayType), error_buf,
-                               error_buf_size))) {
+    if (!(type = loader_malloc(sizeof(WASMArrayType), error))) {
         return false;
     }
 
@@ -2392,8 +2325,8 @@ resolve_array_type(const uint8 **p_buf, const uint8 *buf_end,
     type->elem_flags = mutable;
     type->elem_type = ref_type.ref_type;
     if (need_ref_type_map) {
-        if (!(type->elem_ref_type = reftype_set_insert(
-                  module, &ref_type, error_buf, error_buf_size))) {
+        if (!(type->elem_ref_type =
+                  reftype_set_insert(module, &ref_type, error))) {
             goto fail;
         }
     }
@@ -2416,11 +2349,10 @@ fail:
 
 static bool
 init_ref_type(WASMModule *module, WASMRefType *ref_type, bool nullable,
-              int32 heap_type, char *error_buf, uint32 error_buf_size)
+              int32 heap_type, WASMError *error)
 {
     if (heap_type >= 0) {
-        if (!check_type_index(module, module->type_count, heap_type, error_buf,
-                              error_buf_size)) {
+        if (!check_type_index(module, module->type_count, heap_type, error)) {
             return false;
         }
         wasm_set_refheaptype_typeidx(&ref_type->ref_ht_typeidx, nullable,
@@ -2428,7 +2360,7 @@ init_ref_type(WASMModule *module, WASMRefType *ref_type, bool nullable,
     }
     else {
         if (!wasm_is_valid_heap_type(heap_type)) {
-            set_error_buf(error_buf, error_buf_size, "unknown type");
+            set_error(error, "unknown type");
             return false;
         }
         wasm_set_refheaptype_common(&ref_type->ref_ht_common, nullable,
@@ -2538,7 +2470,7 @@ typedef struct TypeGroupTable {
 
 static bool
 type_group_table_init(TypeGroupTable *table, uint32 group_count,
-                      char *error_buf, uint32 error_buf_size)
+                      WASMError *error)
 {
     uint32 bucket_count = 16, i;
 
@@ -2547,7 +2479,7 @@ type_group_table_init(TypeGroupTable *table, uint32 group_count,
 
     if (!(table->buckets = loader_malloc(
               sizeof(uint32) * ((uint64)bucket_count + 3 * (uint64)group_count),
-              error_buf, error_buf_size)))
+              error)))
         return false;
 
     for (i = 0; i < bucket_count; i++)
@@ -2651,8 +2583,7 @@ type_hash(const WASMType *type, WASMType *const *types)
    types are then the ones of that group, or add this one to the table */
 static bool
 canonicalize_type_group(WASMModule *module, TypeGroupTable *table, uint32 begin,
-                        uint32 rec_count, char *error_buf,
-                        uint32 error_buf_size)
+                        uint32 rec_count, WASMError *error)
 {
     uint32 group_hash = TYPE_HASH_INIT, slot, k;
     uint32 *p_bucket;
@@ -2685,8 +2616,7 @@ canonicalize_type_group(WASMModule *module, TypeGroupTable *table, uint32 begin,
 
         for (k = 0; k < rec_count; k++) {
             if (module->types[src_begin + k]->ref_count == UINT16_MAX) {
-                set_error_buf(error_buf, error_buf_size,
-                              "wasm type's ref count too large");
+                set_error(error, "wasm type's ref count too large");
                 return false;
             }
             destroy_wasm_type(module->types[begin + k]);
@@ -2697,8 +2627,7 @@ canonicalize_type_group(WASMModule *module, TypeGroupTable *table, uint32 begin,
     else {
         /* a new canonical group */
 #if WASM_ENABLE_MULTI_MODULE != 0
-        if (!wasm_canon_types_add_group(module->types, begin, error_buf,
-                                        error_buf_size))
+        if (!wasm_canon_types_add_group(module->types, begin, error))
             return false;
 #endif
         bh_assert(table->count < table->capacity);
@@ -2718,8 +2647,7 @@ canonicalize_type_group(WASMModule *module, TypeGroupTable *table, uint32 begin,
 /* Make room in module->ref_type_slots for the heap types of type_count
    types, keeping what it has */
 static bool
-grow_ref_type_slots(WASMModule *module, uint32 type_count, char *error_buf,
-                    uint32 error_buf_size)
+grow_ref_type_slots(WASMModule *module, uint32 type_count, WASMError *error)
 {
     uint64 old_size = module->ref_type_slots
                           ? REF_TYPE_SLOTS_SIZE(module->ref_type_slot_types)
@@ -2730,11 +2658,11 @@ grow_ref_type_slots(WASMModule *module, uint32 type_count, char *error_buf,
     if (new_size <= old_size)
         return true;
     if (new_size > UINT32_MAX) {
-        set_error_buf(error_buf, error_buf_size, "allocate memory failed");
+        set_error_no_memory(error, "allocate memory failed");
         return false;
     }
     if (!(slots = memory_realloc(module->ref_type_slots, (uint32)old_size,
-                                 (uint32)new_size, error_buf, error_buf_size)))
+                                 (uint32)new_size, error)))
         return false;
     module->ref_type_slots = slots;
     module->ref_type_slot_types = type_count;
@@ -2747,7 +2675,7 @@ load_types(const uint8 *buf, const uint8 *buf_end, WASMModule *module,
 #if WASM_ENABLE_GC != 0
            TypeGroupTable *group_table,
 #endif
-           char *error_buf, uint32 error_buf_size)
+           WASMError *error)
 {
     const uint8 *p = buf, *p_end = buf_end;
     uint32 type_count, i;
@@ -2763,19 +2691,16 @@ load_types(const uint8 *buf, const uint8 *buf_end, WASMModule *module,
     if (type_count) {
         module->type_count = type_count;
         total_size = sizeof(WASMType *) * (uint64)type_count;
-        if (!(module->types =
-                  loader_malloc(total_size, error_buf, error_buf_size))) {
+        if (!(module->types = loader_malloc(total_size, error))) {
             return false;
         }
 
 #if WASM_ENABLE_GC != 0
         /* Each entry of the section is one rec group at most */
-        if (!type_group_table_init(group_table, type_count, error_buf,
-                                   error_buf_size)) {
+        if (!type_group_table_init(group_table, type_count, error)) {
             return false;
         }
-        if (!grow_ref_type_slots(module, type_count, error_buf,
-                                 error_buf_size)) {
+        if (!grow_ref_type_slots(module, type_count, error)) {
             return false;
         }
 #endif
@@ -2790,7 +2715,7 @@ load_types(const uint8 *buf, const uint8 *buf_end, WASMModule *module,
             CHECK_BUF(p, p_end, 1);
             flag = read_uint8(p);
             if (flag != 0x60) {
-                set_error_buf(error_buf, error_buf_size, "invalid type flag");
+                set_error(error, "invalid type flag");
                 return false;
             }
 
@@ -2805,15 +2730,13 @@ load_types(const uint8 *buf, const uint8 *buf_end, WASMModule *module,
             p = p_org;
 
             if (param_count > UINT16_MAX || result_count > UINT16_MAX) {
-                set_error_buf(error_buf, error_buf_size,
-                              "param count or result count too large");
+                set_error(error, "param count or result count too large");
                 return false;
             }
 
             total_size = offsetof(WASMFuncType, types)
                          + sizeof(uint8) * (uint64)(param_count + result_count);
-            if (!(type = module->types[i] =
-                      loader_malloc(total_size, error_buf, error_buf_size))) {
+            if (!(type = module->types[i] = loader_malloc(total_size, error))) {
                 return false;
             }
 
@@ -2832,8 +2755,7 @@ load_types(const uint8 *buf, const uint8 *buf_end, WASMModule *module,
             }
             for (j = 0; j < param_count + result_count; j++) {
                 if (!is_valid_value_type_for_interpreter(type->types[j])) {
-                    set_error_buf(error_buf, error_buf_size,
-                                  "unknown value type");
+                    set_error(error, "unknown value type");
                     return false;
                 }
             }
@@ -2842,8 +2764,7 @@ load_types(const uint8 *buf, const uint8 *buf_end, WASMModule *module,
             ret_cell_num =
                 wasm_get_cell_num(type->types + param_count, result_count);
             if (param_cell_num > UINT16_MAX || ret_cell_num > UINT16_MAX) {
-                set_error_buf(error_buf, error_buf_size,
-                              "param count or result count too large");
+                set_error(error, "param count or result count too large");
                 return false;
             }
             type->param_cell_num = (uint16)param_cell_num;
@@ -2853,8 +2774,7 @@ load_types(const uint8 *buf, const uint8 *buf_end, WASMModule *module,
             for (j = 0; j < i; j++) {
                 if (wasm_type_equal(type, module->types[j], module->types, i)) {
                     if (module->types[j]->ref_count == UINT16_MAX) {
-                        set_error_buf(error_buf, error_buf_size,
-                                      "wasm type's ref count too large");
+                        set_error(error, "wasm type's ref count too large");
                         return false;
                     }
                     destroy_wasm_type(type);
@@ -2882,23 +2802,20 @@ load_types(const uint8 *buf, const uint8 *buf_end, WASMModule *module,
                        types has 32 */
                     if (rec_count > UINT16_MAX
                         || rec_count - 1 > UINT32_MAX - module->type_count) {
-                        set_error_buf(error_buf, error_buf_size,
-                                      "recursive type count too large");
+                        set_error(error, "recursive type count too large");
                         return false;
                     }
                     new_total_size =
                         sizeof(WASMFuncType *)
                         * (uint64)(module->type_count + rec_count - 1);
                     if (new_total_size > UINT32_MAX) {
-                        set_error_buf(error_buf, error_buf_size,
-                                      "allocate memory failed");
+                        set_error_no_memory(error, "allocate memory failed");
                         return false;
                     }
                     MEM_REALLOC(module->types, (uint32)total_size,
                                 (uint32)new_total_size);
                     module->type_count += rec_count - 1;
-                    if (!grow_ref_type_slots(module, module->type_count,
-                                             error_buf, error_buf_size))
+                    if (!grow_ref_type_slots(module, module->type_count, error))
                         return false;
                     total_size = new_total_size;
                 }
@@ -2929,22 +2846,20 @@ load_types(const uint8 *buf, const uint8 *buf_end, WASMModule *module,
                     || flag == DEFINED_TYPE_SUB_FINAL) {
                     read_leb_uint32(p, p_end, super_type_count);
                     if (super_type_count > 1) {
-                        set_error_buf(error_buf, error_buf_size,
-                                      "super type count too large");
+                        set_error(error, "super type count too large");
                         return false;
                     }
 
                     if (super_type_count > 0) {
                         read_leb_uint32(p, p_end, parent_type_idx);
                         if (parent_type_idx >= processed_type_count + j) {
-                            set_error_buf_v(error_buf, error_buf_size,
-                                            "unknown type %d", parent_type_idx);
+                            set_error_v(error, "unknown type %d",
+                                        parent_type_idx);
                             return false;
                         }
                         if (module->types[parent_type_idx]->is_sub_final) {
-                            set_error_buf(error_buf, error_buf_size,
-                                          "sub type can not inherit from "
-                                          "a final super type");
+                            set_error(error, "sub type can not inherit from "
+                                             "a final super type");
                             return false;
                         }
                     }
@@ -2959,30 +2874,26 @@ load_types(const uint8 *buf, const uint8 *buf_end, WASMModule *module,
                 if (flag == DEFINED_TYPE_FUNC) {
                     if (!resolve_func_type(&p, buf_end, module,
                                            processed_type_count + rec_count,
-                                           processed_type_count + j, error_buf,
-                                           error_buf_size)) {
+                                           processed_type_count + j, error)) {
                         return false;
                     }
                 }
                 else if (flag == DEFINED_TYPE_STRUCT) {
                     if (!resolve_struct_type(&p, buf_end, module,
                                              processed_type_count + rec_count,
-                                             processed_type_count + j,
-                                             error_buf, error_buf_size)) {
+                                             processed_type_count + j, error)) {
                         return false;
                     }
                 }
                 else if (flag == DEFINED_TYPE_ARRAY) {
                     if (!resolve_array_type(&p, buf_end, module,
                                             processed_type_count + rec_count,
-                                            processed_type_count + j, error_buf,
-                                            error_buf_size)) {
+                                            processed_type_count + j, error)) {
                         return false;
                     }
                 }
                 else {
-                    set_error_buf(error_buf, error_buf_size,
-                                  "invalid type flag");
+                    set_error(error, "invalid type flag");
                     return false;
                 }
 
@@ -3007,8 +2918,8 @@ load_types(const uint8 *buf, const uint8 *buf_end, WASMModule *module,
                     cur_type->parent_type = parent_type;
                     cur_type->root_type = parent_type->root_type;
                     if (parent_type->inherit_depth == UINT16_MAX) {
-                        set_error_buf(error_buf, error_buf_size,
-                                      "parent type's inherit depth too large");
+                        set_error(error,
+                                  "parent type's inherit depth too large");
                         return false;
                     }
                     cur_type->inherit_depth = parent_type->inherit_depth + 1;
@@ -3029,9 +2940,9 @@ load_types(const uint8 *buf, const uint8 *buf_end, WASMModule *module,
                     if (!wasm_type_is_subtype_of(cur_type, parent_type,
                                                  module->types,
                                                  module->type_count)) {
-                        set_error_buf_v(error_buf, error_buf_size,
-                                        "sub type %u does not match super type",
-                                        processed_type_count + j);
+                        set_error_v(error,
+                                    "sub type %u does not match super type",
+                                    processed_type_count + j);
                         return false;
                     }
                 }
@@ -3042,7 +2953,7 @@ load_types(const uint8 *buf, const uint8 *buf_end, WASMModule *module,
             if (rec_count > 0
                 && !canonicalize_type_group(module, group_table,
                                             processed_type_count, rec_count,
-                                            error_buf, error_buf_size))
+                                            error))
                 return false;
 
             if (rec_count > 1) {
@@ -3065,7 +2976,7 @@ load_types(const uint8 *buf, const uint8 *buf_end, WASMModule *module,
         if (module->type_count) {
             if (!(module->rtt_types = loader_malloc(
                       (uint64)sizeof(WASMRttType *) * module->type_count,
-                      error_buf, error_buf_size))) {
+                      error))) {
                 return false;
             }
         }
@@ -3074,13 +2985,13 @@ load_types(const uint8 *buf, const uint8 *buf_end, WASMModule *module,
 
     for (i = 0; i < module->type_count; i++) {
         if (module->types[i] == NULL) {
-            set_error_buf_v(error_buf, error_buf_size, "unknown type %d", i);
+            set_error_v(error, "unknown type %d", i);
             return false;
         }
     }
 
     if (p != p_end) {
-        set_error_buf(error_buf, error_buf_size, "section size mismatch");
+        set_error(error, "section size mismatch");
         return false;
     }
 
@@ -3092,18 +3003,17 @@ fail:
 
 static bool
 load_type_section(const uint8 *buf, const uint8 *buf_end, WASMModule *module,
-                  char *error_buf, uint32 error_buf_size)
+                  WASMError *error)
 {
 #if WASM_ENABLE_GC != 0
     TypeGroupTable group_table = { 0 };
-    bool ret = load_types(buf, buf_end, module, &group_table, error_buf,
-                          error_buf_size);
+    bool ret = load_types(buf, buf_end, module, &group_table, error);
 
     if (group_table.buckets)
         wasm_runtime_free(group_table.buckets);
     return ret;
 #else
-    return load_types(buf, buf_end, module, error_buf, error_buf_size);
+    return load_types(buf, buf_end, module, error);
 #endif
 }
 
@@ -3146,12 +3056,12 @@ adjust_table_max_size(bool is_table64, uint32 init_size, uint32 max_size_flag,
  */
 static WASMExport *
 wasm_loader_find_export(const WASMModule *module, WASMName module_name,
-                        WASMName field_name, uint8 export_kind, char *error_buf,
-                        uint32 error_buf_size)
+                        WASMName field_name, uint8 export_kind,
+                        WASMError *error)
 {
     WASMExport *export =
         loader_find_export((WASMModuleCommon *)module, module_name, field_name,
-                           export_kind, error_buf, error_buf_size);
+                           export_kind, error);
     return export;
 }
 #endif
@@ -3164,7 +3074,7 @@ wasm_loader_resolve_table(const WASMModule *parent_module, WASMName module_name,
                           const WASMRefType *elem_ref_type,
 #endif
                           uint32 table_flag, uint32 init_size, uint32 max_size,
-                          char *error_buf, uint32 error_buf_size)
+                          WASMError *error)
 {
     WASMModuleCommon *module_reg;
     WASMTable *table = NULL;
@@ -3175,14 +3085,13 @@ wasm_loader_resolve_table(const WASMModule *parent_module, WASMName module_name,
     if (!module_reg || module_reg->module_type != Wasm_Module_Bytecode) {
         LOG_DEBUG("can not find a module named %.*s for table",
                   WASM_NAME_ARGS(module_name));
-        set_error_buf(error_buf, error_buf_size, "unknown import");
+        set_error(error, "unknown import");
         return NULL;
     }
 
     module = (WASMModule *)module_reg;
-    export =
-        wasm_loader_find_export(module, module_name, table_name,
-                                EXPORT_KIND_TABLE, error_buf, error_buf_size);
+    export = wasm_loader_find_export(module, module_name, table_name,
+                                     EXPORT_KIND_TABLE, error);
     if (!export) {
         return NULL;
     }
@@ -3194,13 +3103,13 @@ wasm_loader_resolve_table(const WASMModule *parent_module, WASMName module_name,
             &module->import_tables[export->index].u.table;
 
         if (!import->import_module) {
-            set_error_buf(error_buf, error_buf_size, "unknown import");
+            set_error(error, "unknown import");
             return NULL;
         }
         module = import->import_module;
         export = wasm_loader_find_export(module, import->module_name,
                                          import->field_name, EXPORT_KIND_TABLE,
-                                         error_buf, error_buf_size);
+                                         error);
         if (!export) {
             return NULL;
         }
@@ -3227,7 +3136,7 @@ wasm_loader_resolve_table(const WASMModule *parent_module, WASMName module_name,
                   WASM_NAME_ARGS(module_name), WASM_NAME_ARGS(table_name),
                   table->table_type.init_size, table->declared_max_size,
                   init_size, max_size);
-        set_error_buf(error_buf, error_buf_size, "incompatible import type");
+        set_error(error, "incompatible import type");
         return NULL;
     }
 
@@ -3237,8 +3146,7 @@ wasm_loader_resolve_table(const WASMModule *parent_module, WASMName module_name,
 static WASMMemory *
 wasm_loader_resolve_memory(WASMName module_name, WASMName memory_name,
                            uint32 mem_flag, uint32 init_page_count,
-                           uint32 max_page_count, char *error_buf,
-                           uint32 error_buf_size)
+                           uint32 max_page_count, WASMError *error)
 {
     WASMModuleCommon *module_reg;
     WASMMemory *memory = NULL;
@@ -3249,14 +3157,13 @@ wasm_loader_resolve_memory(WASMName module_name, WASMName memory_name,
     if (!module_reg || module_reg->module_type != Wasm_Module_Bytecode) {
         LOG_DEBUG("can not find a module named %.*s for memory",
                   WASM_NAME_ARGS(module_name));
-        set_error_buf(error_buf, error_buf_size, "unknown import");
+        set_error(error, "unknown import");
         return NULL;
     }
 
     module = (WASMModule *)module_reg;
-    export =
-        wasm_loader_find_export(module, module_name, memory_name,
-                                EXPORT_KIND_MEMORY, error_buf, error_buf_size);
+    export = wasm_loader_find_export(module, module_name, memory_name,
+                                     EXPORT_KIND_MEMORY, error);
     if (!export) {
         return NULL;
     }
@@ -3266,7 +3173,7 @@ wasm_loader_resolve_memory(WASMName module_name, WASMName memory_name,
         memory = module->import_memories[export->index]
                      .u.memory.import_memory_linked;
         if (!memory) {
-            set_error_buf(error_buf, error_buf_size, "unknown import");
+            set_error(error, "unknown import");
             return NULL;
         }
     }
@@ -3282,7 +3189,7 @@ wasm_loader_resolve_memory(WASMName module_name, WASMName memory_name,
                   WASM_NAME_ARGS(module_name), WASM_NAME_ARGS(memory_name),
                   memory->init_page_count, memory->max_page_count,
                   init_page_count, max_page_count);
-        set_error_buf(error_buf, error_buf_size, "incompatible import type");
+        set_error(error, "incompatible import type");
         return NULL;
     }
     return memory;
@@ -3295,8 +3202,7 @@ wasm_loader_resolve_global(const WASMModule *parent_module,
 #if WASM_ENABLE_GC != 0
                            const WASMRefType *ref_type,
 #endif
-                           bool is_mutable, char *error_buf,
-                           uint32 error_buf_size)
+                           bool is_mutable, WASMError *error)
 {
     WASMModuleCommon *module_reg;
     WASMGlobal *global = NULL;
@@ -3307,14 +3213,13 @@ wasm_loader_resolve_global(const WASMModule *parent_module,
     if (!module_reg || module_reg->module_type != Wasm_Module_Bytecode) {
         LOG_DEBUG("can not find a module named %.*s for global",
                   WASM_NAME_ARGS(module_name));
-        set_error_buf(error_buf, error_buf_size, "unknown import");
+        set_error(error, "unknown import");
         return NULL;
     }
 
     module = (WASMModule *)module_reg;
-    export =
-        wasm_loader_find_export(module, module_name, global_name,
-                                EXPORT_KIND_GLOBAL, error_buf, error_buf_size);
+    export = wasm_loader_find_export(module, module_name, global_name,
+                                     EXPORT_KIND_GLOBAL, error);
     if (!export) {
         return NULL;
     }
@@ -3326,13 +3231,13 @@ wasm_loader_resolve_global(const WASMModule *parent_module,
             &module->import_globals[export->index].u.global;
 
         if (!import->import_module) {
-            set_error_buf(error_buf, error_buf_size, "unknown import");
+            set_error(error, "unknown import");
             return NULL;
         }
         module = import->import_module;
         export = wasm_loader_find_export(module, import->module_name,
                                          import->field_name, EXPORT_KIND_GLOBAL,
-                                         error_buf, error_buf_size);
+                                         error);
         if (!export) {
             return NULL;
         }
@@ -3362,7 +3267,7 @@ wasm_loader_resolve_global(const WASMModule *parent_module,
                   WASM_NAME_ARGS(module_name), WASM_NAME_ARGS(global_name),
                   global->type.val_type, global->type.is_mutable, type,
                   is_mutable);
-        set_error_buf(error_buf, error_buf_size, "incompatible import type");
+        set_error(error, "incompatible import type");
         return NULL;
     }
     return global;
@@ -3372,8 +3277,7 @@ wasm_loader_resolve_global(const WASMModule *parent_module,
 static WASMTag *
 wasm_loader_resolve_tag(const WASMModule *parent_module, WASMName module_name,
                         WASMName tag_name,
-                        const WASMFuncType *expected_tag_type, char *error_buf,
-                        uint32 error_buf_size)
+                        const WASMFuncType *expected_tag_type, WASMError *error)
 {
     WASMModuleCommon *module_reg;
     WASMTag *tag = NULL;
@@ -3385,14 +3289,13 @@ wasm_loader_resolve_tag(const WASMModule *parent_module, WASMName module_name,
     if (!module_reg || module_reg->module_type != Wasm_Module_Bytecode) {
         LOG_DEBUG("can not find a module named %.*s for tag %.*s",
                   WASM_NAME_ARGS(module_name), WASM_NAME_ARGS(tag_name));
-        set_error_buf(error_buf, error_buf_size, "unknown import");
+        set_error(error, "unknown import");
         return NULL;
     }
 
     module = (WASMModule *)module_reg;
-    export =
-        wasm_loader_find_export(module, module_name, tag_name, EXPORT_KIND_TAG,
-                                error_buf, error_buf_size);
+    export = wasm_loader_find_export(module, module_name, tag_name,
+                                     EXPORT_KIND_TAG, error);
     if (!export) {
         return NULL;
     }
@@ -3404,7 +3307,7 @@ wasm_loader_resolve_tag(const WASMModule *parent_module, WASMName module_name,
         tag = module->import_tags[export->index].u.tag.import_tag_linked;
         tag_type = module->import_tags[export->index].u.tag.tag_type;
         if (!tag) {
-            set_error_buf(error_buf, error_buf_size, "unknown import");
+            set_error(error, "unknown import");
             return NULL;
         }
     }
@@ -3428,7 +3331,7 @@ wasm_loader_resolve_tag(const WASMModule *parent_module, WASMName module_name,
 #endif
         LOG_DEBUG("%.*s.%.*s failed the type check",
                   WASM_NAME_ARGS(module_name), WASM_NAME_ARGS(tag_name));
-        set_error_buf(error_buf, error_buf_size, "incompatible import type");
+        set_error(error, "incompatible import type");
         return NULL;
     }
 
@@ -3441,7 +3344,7 @@ static bool
 load_function_import(const uint8 **p_buf, const uint8 *buf_end,
                      const WASMModule *parent_module, WASMName sub_module_name,
                      WASMName function_name, WASMFunctionImport *function,
-                     bool no_resolve, char *error_buf, uint32 error_buf_size)
+                     bool no_resolve, WASMError *error)
 {
     const uint8 *p = *p_buf, *p_end = buf_end;
     uint32 declare_type_index = 0;
@@ -3449,8 +3352,7 @@ load_function_import(const uint8 **p_buf, const uint8 *buf_end,
     read_leb_uint32(p, p_end, declare_type_index);
     *p_buf = p;
 
-    if (!check_function_type(parent_module, declare_type_index, error_buf,
-                             error_buf_size)) {
+    if (!check_function_type(parent_module, declare_type_index, error)) {
         return false;
     }
 
@@ -3482,12 +3384,10 @@ fail:
 }
 
 static bool
-check_table_max_size(uint32 init_size, uint32 max_size, char *error_buf,
-                     uint32 error_buf_size)
+check_table_max_size(uint32 init_size, uint32 max_size, WASMError *error)
 {
     if (max_size < init_size) {
-        set_error_buf(error_buf, error_buf_size,
-                      "size minimum must not be greater than maximum");
+        set_error(error, "size minimum must not be greater than maximum");
         return false;
     }
     return true;
@@ -3496,8 +3396,7 @@ check_table_max_size(uint32 init_size, uint32 max_size, char *error_buf,
 static bool
 load_table_import(const uint8 **p_buf, const uint8 *buf_end,
                   WASMModule *parent_module, WASMName sub_module_name,
-                  WASMName table_name, WASMTableImport *table, char *error_buf,
-                  uint32 error_buf_size)
+                  WASMName table_name, WASMTableImport *table, WASMError *error)
 {
     const uint8 *p = *p_buf, *p_end = buf_end, *p_org;
     uint32 declare_elem_type = 0, table_flag = 0, declare_init_size = 0,
@@ -3521,23 +3420,22 @@ load_table_import(const uint8 **p_buf, const uint8 *buf_end,
         && VALUE_TYPE_EXTERNREF != declare_elem_type
 #endif
     ) {
-        set_error_buf(error_buf, error_buf_size, "incompatible import type");
+        set_error(error, "incompatible import type");
         return false;
     }
 #else /* else of WASM_ENABLE_GC == 0 */
     if (!resolve_value_type(&p, p_end, parent_module, parent_module->type_count,
-                            &need_ref_type_map, &ref_type, false, error_buf,
-                            error_buf_size)) {
+                            &need_ref_type_map, &ref_type, false, error)) {
         return false;
     }
     if (!wasm_is_type_reftype(ref_type.ref_type)) {
-        set_error_buf(error_buf, error_buf_size, "type mismatch");
+        set_error(error, "type mismatch");
         return false;
     }
     declare_elem_type = ref_type.ref_type;
     if (need_ref_type_map) {
-        if (!(table->table_type.elem_ref_type = reftype_set_insert(
-                  parent_module, &ref_type, error_buf, error_buf_size))) {
+        if (!(table->table_type.elem_ref_type =
+                  reftype_set_insert(parent_module, &ref_type, error))) {
             return false;
         }
     }
@@ -3553,19 +3451,18 @@ load_table_import(const uint8 **p_buf, const uint8 *buf_end,
     is_table64 = table_flag & TABLE64_FLAG;
     if (p - p_org > 1) {
         LOG_VERBOSE("integer representation too long(import table)");
-        set_error_buf(error_buf, error_buf_size, "invalid limits flags");
+        set_error(error, "invalid limits flags");
         return false;
     }
 
-    if (!wasm_table_check_flags(table_flag, error_buf, error_buf_size, false)) {
+    if (!wasm_table_check_flags(table_flag, error, false)) {
         return false;
     }
 
     read_leb_uint32(p, p_end, declare_init_size);
     if (table_flag & MAX_TABLE_SIZE_FLAG) {
         read_leb_uint32(p, p_end, declare_max_size);
-        if (!check_table_max_size(declare_init_size, declare_max_size,
-                                  error_buf, error_buf_size))
+        if (!check_table_max_size(declare_init_size, declare_max_size, error))
             return false;
     }
 
@@ -3574,8 +3471,7 @@ load_table_import(const uint8 **p_buf, const uint8 *buf_end,
 #if WASM_ENABLE_MULTI_MODULE != 0
     if (!wasm_runtime_is_built_in_module(sub_module_name)) {
         sub_module = (WASMModule *)wasm_runtime_load_depended_module(
-            (WASMModuleCommon *)parent_module, sub_module_name, error_buf,
-            error_buf_size);
+            (WASMModuleCommon *)parent_module, sub_module_name, error);
         if (sub_module) {
             linked_table = wasm_loader_resolve_table(
                 parent_module, sub_module_name, table_name,
@@ -3583,8 +3479,7 @@ load_table_import(const uint8 **p_buf, const uint8 *buf_end,
 #if WASM_ENABLE_GC != 0
                 table->table_type.elem_ref_type,
 #endif
-                table_flag, declare_init_size, declare_max_size, error_buf,
-                error_buf_size);
+                table_flag, declare_init_size, declare_max_size, error);
             if (linked_table) {
                 /* reset with linked table limit */
                 declare_init_size = linked_table->table_type.init_size;
@@ -3606,8 +3501,7 @@ load_table_import(const uint8 **p_buf, const uint8 *buf_end,
         && !table->import_module
 #endif
     ) {
-        set_error_buf(error_buf, error_buf_size,
-                      "unsupported import of a non-nullable table");
+        set_error(error, "unsupported import of a non-nullable table");
         return false;
     }
 #endif
@@ -3623,15 +3517,13 @@ load_table_import(const uint8 **p_buf, const uint8 *buf_end,
             && !wasm_name_is(table_name, "table64")
 #endif
         ) {
-            set_error_buf(error_buf, error_buf_size,
-                          "incompatible import type or unknown import");
+            set_error(error, "incompatible import type or unknown import");
             return false;
         }
 
         if (declare_init_size > spectest_table_init_size
             || declare_max_size < spectest_table_max_size) {
-            set_error_buf(error_buf, error_buf_size,
-                          "incompatible import type");
+            set_error(error, "incompatible import type");
             return false;
         }
 
@@ -3652,21 +3544,19 @@ fail:
 }
 
 static bool
-check_memory_init_size(bool is_memory64, uint32 init_size, char *error_buf,
-                       uint32 error_buf_size)
+check_memory_init_size(bool is_memory64, uint32 init_size, WASMError *error)
 {
     uint32 default_max_size =
         is_memory64 ? DEFAULT_MEM64_MAX_PAGES : DEFAULT_MAX_PAGES;
 
     if (!is_memory64 && init_size > default_max_size) {
-        set_error_buf(error_buf, error_buf_size,
-                      "memory size must be at most 65536 pages (4GiB)");
+        set_error(error, "memory size must be at most 65536 pages (4GiB)");
         return false;
     }
 #if WASM_ENABLE_MEMORY64 != 0
     else if (is_memory64 && init_size > default_max_size) {
-        set_error_buf(
-            error_buf, error_buf_size,
+        set_error(
+            error,
             "memory size must be at most 4,294,967,295 pages (274 Terabyte)");
         return false;
     }
@@ -3676,26 +3566,24 @@ check_memory_init_size(bool is_memory64, uint32 init_size, char *error_buf,
 
 static bool
 check_memory_max_size(bool is_memory64, uint32 init_size, uint32 max_size,
-                      char *error_buf, uint32 error_buf_size)
+                      WASMError *error)
 {
     uint32 default_max_size =
         is_memory64 ? DEFAULT_MEM64_MAX_PAGES : DEFAULT_MAX_PAGES;
 
     if (max_size < init_size) {
-        set_error_buf(error_buf, error_buf_size,
-                      "size minimum must not be greater than maximum");
+        set_error(error, "size minimum must not be greater than maximum");
         return false;
     }
 
     if (!is_memory64 && max_size > default_max_size) {
-        set_error_buf(error_buf, error_buf_size,
-                      "memory size must be at most 65536 pages (4GiB)");
+        set_error(error, "memory size must be at most 65536 pages (4GiB)");
         return false;
     }
 #if WASM_ENABLE_MEMORY64 != 0
     else if (is_memory64 && max_size > default_max_size) {
-        set_error_buf(
-            error_buf, error_buf_size,
+        set_error(
+            error,
             "memory size must be at most 4,294,967,295 pages (274 Terabyte)");
         return false;
     }
@@ -3708,7 +3596,7 @@ static bool
 load_memory_import(const uint8 **p_buf, const uint8 *buf_end,
                    WASMModule *parent_module, WASMName sub_module_name,
                    WASMName memory_name, WASMMemoryImport *memory,
-                   char *error_buf, uint32 error_buf_size)
+                   WASMError *error)
 {
     const uint8 *p = *p_buf, *p_end = buf_end, *p_org;
     uint32 max_page_count;
@@ -3726,17 +3614,16 @@ load_memory_import(const uint8 **p_buf, const uint8 *buf_end,
     is_memory64 = mem_flag & MEMORY64_FLAG;
     if (p - p_org > 1) {
         LOG_VERBOSE("integer representation too long(import memory)");
-        set_error_buf(error_buf, error_buf_size, "invalid limits flags");
+        set_error(error, "invalid limits flags");
         return false;
     }
 
-    if (!wasm_memory_check_flags(mem_flag, error_buf, error_buf_size, false)) {
+    if (!wasm_memory_check_flags(mem_flag, error, false)) {
         return false;
     }
 
     read_leb_uint32(p, p_end, declare_init_page_count);
-    if (!check_memory_init_size(is_memory64, declare_init_page_count, error_buf,
-                                error_buf_size)) {
+    if (!check_memory_init_size(is_memory64, declare_init_page_count, error)) {
         return false;
     }
 
@@ -3744,8 +3631,7 @@ load_memory_import(const uint8 **p_buf, const uint8 *buf_end,
     if (mem_flag & MAX_PAGE_COUNT_FLAG) {
         read_leb_uint32(p, p_end, declare_max_page_count);
         if (!check_memory_max_size(is_memory64, declare_init_page_count,
-                                   declare_max_page_count, error_buf,
-                                   error_buf_size)) {
+                                   declare_max_page_count, error)) {
             return false;
         }
         if (declare_max_page_count > max_page_count) {
@@ -3760,12 +3646,11 @@ load_memory_import(const uint8 **p_buf, const uint8 *buf_end,
 #if WASM_ENABLE_MULTI_MODULE != 0
     if (!wasm_runtime_is_built_in_module(sub_module_name)) {
         sub_module = (WASMModule *)wasm_runtime_load_depended_module(
-            (WASMModuleCommon *)parent_module, sub_module_name, error_buf,
-            error_buf_size);
+            (WASMModuleCommon *)parent_module, sub_module_name, error);
         if (sub_module) {
             linked_memory = wasm_loader_resolve_memory(
                 sub_module_name, memory_name, mem_flag, declare_init_page_count,
-                declare_max_page_count, error_buf, error_buf_size);
+                declare_max_page_count, error);
             if (linked_memory) {
                 /**
                  * reset with linked memory limit
@@ -3785,15 +3670,13 @@ load_memory_import(const uint8 **p_buf, const uint8 *buf_end,
         uint32 spectest_memory_max_page = 2;
 
         if (!wasm_name_is(memory_name, "memory")) {
-            set_error_buf(error_buf, error_buf_size,
-                          "incompatible import type or unknown import");
+            set_error(error, "incompatible import type or unknown import");
             return false;
         }
 
         if (declare_init_page_count > spectest_memory_init_page
             || declare_max_page_count < spectest_memory_max_page) {
-            set_error_buf(error_buf, error_buf_size,
-                          "incompatible import type");
+            set_error(error, "incompatible import type");
             return false;
         }
 
@@ -3807,15 +3690,13 @@ load_memory_import(const uint8 **p_buf, const uint8 *buf_end,
         uint32 spectest_memory_max_page = 1;
 
         if (!wasm_name_is(memory_name, "bar")) {
-            set_error_buf(error_buf, error_buf_size,
-                          "incompatible import type or unknown import");
+            set_error(error, "incompatible import type or unknown import");
             return false;
         }
 
         if (declare_init_page_count > spectest_memory_init_page
             || declare_max_page_count < spectest_memory_max_page) {
-            set_error_buf(error_buf, error_buf_size,
-                          "incompatible import type");
+            set_error(error, "incompatible import type");
             return false;
         }
 
@@ -3844,7 +3725,7 @@ load_tag_import(const uint8 **p_buf, const uint8 *buf_end,
                 const WASMModule *parent_module, /* this module ! */
                 WASMName sub_module_name, WASMName tag_name,
                 WASMTagImport *tag, /* structure to fill */
-                char *error_buf, uint32 error_buf_size)
+                WASMError *error)
 {
     /* attribute and type of the import statement */
     uint8 declare_tag_attribute;
@@ -3858,15 +3739,14 @@ load_tag_import(const uint8 **p_buf, const uint8 *buf_end,
     CHECK_BUF(p, p_end, 1);
     declare_tag_attribute = read_uint8(p);
     if (declare_tag_attribute != 0) {
-        set_error_buf(error_buf, error_buf_size, "unknown tag attribute");
+        set_error(error, "unknown tag attribute");
         goto fail;
     }
 
     /* get type */
     read_leb_uint32(p, p_end, declare_type_index);
     /* compare against module->types */
-    if (!check_function_type(parent_module, declare_type_index, error_buf,
-                             error_buf_size)) {
+    if (!check_function_type(parent_module, declare_type_index, error)) {
         goto fail;
     }
 
@@ -3875,8 +3755,7 @@ load_tag_import(const uint8 **p_buf, const uint8 *buf_end,
 
     /* check, that the type of the declared tag returns void */
     if (declare_tag_type->result_count != 0) {
-        set_error_buf(error_buf, error_buf_size,
-                      "tag type signature does not return void");
+        set_error(error, "tag type signature does not return void");
 
         goto fail;
     }
@@ -3884,15 +3763,14 @@ load_tag_import(const uint8 **p_buf, const uint8 *buf_end,
 #if WASM_ENABLE_MULTI_MODULE != 0
     if (!wasm_runtime_is_built_in_module(sub_module_name)) {
         sub_module = (WASMModule *)wasm_runtime_load_depended_module(
-            (WASMModuleCommon *)parent_module, sub_module_name, error_buf,
-            error_buf_size);
+            (WASMModuleCommon *)parent_module, sub_module_name, error);
         if (sub_module) {
             /* wasm_loader_resolve_tag checks, that the imported tag
              * and the declared tag have the same type
              */
-            WASMTag *linked_tag = wasm_loader_resolve_tag(
-                parent_module, sub_module_name, tag_name, declare_tag_type,
-                error_buf, error_buf_size);
+            WASMTag *linked_tag =
+                wasm_loader_resolve_tag(parent_module, sub_module_name,
+                                        tag_name, declare_tag_type, error);
             if (linked_tag) {
                 tag->import_module = sub_module;
                 tag->import_tag_linked = linked_tag;
@@ -3923,7 +3801,7 @@ static bool
 load_global_import(const uint8 **p_buf, const uint8 *buf_end,
                    WASMModule *parent_module, WASMName sub_module_name,
                    WASMName global_name, WASMGlobalImport *global,
-                   char *error_buf, uint32 error_buf_size)
+                   WASMError *error)
 {
     const uint8 *p = *p_buf, *p_end = buf_end;
     uint8 declare_type = 0;
@@ -3943,20 +3821,19 @@ load_global_import(const uint8 **p_buf, const uint8 *buf_end,
     /* global type */
     declare_type = read_uint8(p);
     if (!is_valid_value_type_for_interpreter(declare_type)) {
-        set_error_buf(error_buf, error_buf_size, "type mismatch");
+        set_error(error, "type mismatch");
         return false;
     }
     declare_mutable = read_uint8(p);
 #else
     if (!resolve_value_type(&p, p_end, parent_module, parent_module->type_count,
-                            &need_ref_type_map, &ref_type, false, error_buf,
-                            error_buf_size)) {
+                            &need_ref_type_map, &ref_type, false, error)) {
         return false;
     }
     declare_type = ref_type.ref_type;
     if (need_ref_type_map) {
-        if (!(global->ref_type = reftype_set_insert(
-                  parent_module, &ref_type, error_buf, error_buf_size))) {
+        if (!(global->ref_type =
+                  reftype_set_insert(parent_module, &ref_type, error))) {
             return false;
         }
     }
@@ -3971,7 +3848,7 @@ load_global_import(const uint8 **p_buf, const uint8 *buf_end,
 
     *p_buf = p;
 
-    if (!check_mutability(declare_mutable, error_buf, error_buf_size)) {
+    if (!check_mutability(declare_mutable, error)) {
         return false;
     }
 
@@ -3981,8 +3858,7 @@ load_global_import(const uint8 **p_buf, const uint8 *buf_end,
     if (ret) {
         if (global->type.val_type != declare_type
             || global->type.is_mutable != declare_mutable) {
-            set_error_buf(error_buf, error_buf_size,
-                          "incompatible import type");
+            set_error(error, "incompatible import type");
             return false;
         }
         global->is_linked = true;
@@ -3992,8 +3868,7 @@ load_global_import(const uint8 **p_buf, const uint8 *buf_end,
     if (!global->is_linked
         && !wasm_runtime_is_built_in_module(sub_module_name)) {
         sub_module = (WASMModule *)wasm_runtime_load_depended_module(
-            (WASMModuleCommon *)parent_module, sub_module_name, error_buf,
-            error_buf_size);
+            (WASMModuleCommon *)parent_module, sub_module_name, error);
         if (sub_module) {
             /* check sub modules */
             linked_global = wasm_loader_resolve_global(
@@ -4001,7 +3876,7 @@ load_global_import(const uint8 **p_buf, const uint8 *buf_end,
 #if WASM_ENABLE_GC != 0
                 global->ref_type,
 #endif
-                declare_mutable, error_buf, error_buf_size);
+                declare_mutable, error);
             if (linked_global) {
                 global->import_module = sub_module;
                 global->is_linked = true;
@@ -4024,7 +3899,7 @@ fail:
 
 static bool
 load_table(const uint8 **p_buf, const uint8 *buf_end, WASMModule *module,
-           WASMTable *table, char *error_buf, uint32 error_buf_size)
+           WASMTable *table, WASMError *error)
 {
     const uint8 *p = *p_buf, *p_end = buf_end, *p_org;
 #if WASM_ENABLE_GC != 0
@@ -4042,13 +3917,12 @@ load_table(const uint8 **p_buf, const uint8 *buf_end, WASMModule *module,
         && VALUE_TYPE_EXTERNREF != table->table_type.elem_type
 #endif
     ) {
-        set_error_buf(error_buf, error_buf_size, "incompatible import type");
+        set_error(error, "incompatible import type");
         return false;
     }
 #else /* else of WASM_ENABLE_GC == 0 */
     if (!resolve_value_type(&p, p_end, module, module->type_count,
-                            &need_ref_type_map, &ref_type, false, error_buf,
-                            error_buf_size)) {
+                            &need_ref_type_map, &ref_type, false, error)) {
         return false;
     }
     /*
@@ -4057,13 +3931,13 @@ load_table(const uint8 **p_buf, const uint8 *buf_end, WASMModule *module,
      * after sync up with the latest GC spec
      */
     if (!wasm_is_type_reftype(ref_type.ref_type)) {
-        set_error_buf(error_buf, error_buf_size, "type mismatch");
+        set_error(error, "type mismatch");
         return false;
     }
     table->table_type.elem_type = ref_type.ref_type;
     if (need_ref_type_map) {
-        if (!(table->table_type.elem_ref_type = reftype_set_insert(
-                  module, &ref_type, error_buf, error_buf_size))) {
+        if (!(table->table_type.elem_ref_type =
+                  reftype_set_insert(module, &ref_type, error))) {
             return false;
         }
     }
@@ -4080,12 +3954,11 @@ load_table(const uint8 **p_buf, const uint8 *buf_end, WASMModule *module,
     is_table64 = table->table_type.flags & TABLE64_FLAG;
     if (p - p_org > 1) {
         LOG_VERBOSE("integer representation too long(table)");
-        set_error_buf(error_buf, error_buf_size, "invalid limits flags");
+        set_error(error, "invalid limits flags");
         return false;
     }
 
-    if (!wasm_table_check_flags(table->table_type.flags, error_buf,
-                                error_buf_size, false)) {
+    if (!wasm_table_check_flags(table->table_type.flags, error, false)) {
         return false;
     }
 
@@ -4093,8 +3966,7 @@ load_table(const uint8 **p_buf, const uint8 *buf_end, WASMModule *module,
     if (table->table_type.flags & MAX_TABLE_SIZE_FLAG) {
         read_leb_uint32(p, p_end, table->table_type.max_size);
         if (!check_table_max_size(table->table_type.init_size,
-                                  table->table_type.max_size, error_buf,
-                                  error_buf_size))
+                                  table->table_type.max_size, error))
             return false;
     }
 
@@ -4113,7 +3985,7 @@ fail:
 
 static bool
 load_memory(const uint8 **p_buf, const uint8 *buf_end, WASMMemory *memory,
-            char *error_buf, uint32 error_buf_size)
+            WASMError *error)
 {
     const uint8 *p = *p_buf, *p_end = buf_end, *p_org;
     uint32 max_page_count;
@@ -4124,26 +3996,23 @@ load_memory(const uint8 **p_buf, const uint8 *buf_end, WASMMemory *memory,
     is_memory64 = memory->flags & MEMORY64_FLAG;
     if (p - p_org > 1) {
         LOG_VERBOSE("integer representation too long(memory)");
-        set_error_buf(error_buf, error_buf_size, "invalid limits flags");
+        set_error(error, "invalid limits flags");
         return false;
     }
 
-    if (!wasm_memory_check_flags(memory->flags, error_buf, error_buf_size,
-                                 false)) {
+    if (!wasm_memory_check_flags(memory->flags, error, false)) {
         return false;
     }
 
     read_leb_uint32(p, p_end, memory->init_page_count);
-    if (!check_memory_init_size(is_memory64, memory->init_page_count, error_buf,
-                                error_buf_size))
+    if (!check_memory_init_size(is_memory64, memory->init_page_count, error))
         return false;
 
     max_page_count = is_memory64 ? DEFAULT_MEM64_MAX_PAGES : DEFAULT_MAX_PAGES;
     if (memory->flags & 1) {
         read_leb_uint32(p, p_end, memory->max_page_count);
         if (!check_memory_max_size(is_memory64, memory->init_page_count,
-                                   memory->max_page_count, error_buf,
-                                   error_buf_size))
+                                   memory->max_page_count, error))
             return false;
         if (memory->max_page_count > max_page_count)
             memory->max_page_count = max_page_count;
@@ -4170,7 +4039,7 @@ cmp_export_name(const void *a, const void *b)
 static bool
 load_import_section(const uint8 *buf, const uint8 *buf_end, WASMModule *module,
                     bool is_load_from_file_buf, bool no_resolve,
-                    char *error_buf, uint32 error_buf_size)
+                    WASMError *error)
 {
     const uint8 *p = buf, *p_end = buf_end, *p_old;
     uint32 import_count, name_len, type_index, i, u32, flags;
@@ -4190,8 +4059,7 @@ load_import_section(const uint8 *buf, const uint8 *buf_end, WASMModule *module,
     if (import_count) {
         module->import_count = import_count;
         total_size = sizeof(WASMImport) * (uint64)import_count;
-        if (!(module->imports =
-                  loader_malloc(total_size, error_buf, error_buf_size))) {
+        if (!(module->imports = loader_malloc(total_size, error))) {
             return false;
         }
 
@@ -4239,8 +4107,7 @@ load_import_section(const uint8 *buf, const uint8 *buf_end, WASMModule *module,
 
                     if (module->import_table_count > 1) {
 #if WASM_ENABLE_REF_TYPES == 0 && WASM_ENABLE_GC == 0
-                        set_error_buf(error_buf, error_buf_size,
-                                      "multiple tables");
+                        set_error(error, "multiple tables");
                         return false;
 #endif
                     }
@@ -4254,8 +4121,7 @@ load_import_section(const uint8 *buf, const uint8 *buf_end, WASMModule *module,
                     module->import_memory_count++;
 #if WASM_ENABLE_MULTI_MEMORY == 0
                     if (module->import_memory_count > 1) {
-                        set_error_buf(error_buf, error_buf_size,
-                                      "multiple memories");
+                        set_error(error, "multiple memories");
                         return false;
                     }
 #endif
@@ -4296,8 +4162,7 @@ load_import_section(const uint8 *buf, const uint8 *buf_end, WASMModule *module,
                     break;
 
                 default:
-                    set_error_buf(error_buf, error_buf_size,
-                                  "invalid import kind");
+                    set_error(error, "invalid import kind");
                     return false;
             }
         }
@@ -4337,7 +4202,7 @@ load_import_section(const uint8 *buf, const uint8 *buf_end, WASMModule *module,
             read_leb_uint32(p, p_end, name_len);
             CHECK_BUF(p, p_end, name_len);
             if (!read_name(p, name_len, module, is_load_from_file_buf,
-                           &sub_module_name, error_buf, error_buf_size)) {
+                           &sub_module_name, error)) {
                 return false;
             }
             p += name_len;
@@ -4346,7 +4211,7 @@ load_import_section(const uint8 *buf, const uint8 *buf_end, WASMModule *module,
             read_leb_uint32(p, p_end, name_len);
             CHECK_BUF(p, p_end, name_len);
             if (!read_name(p, name_len, module, is_load_from_file_buf,
-                           &field_name, error_buf, error_buf_size)) {
+                           &field_name, error)) {
                 return false;
             }
             p += name_len;
@@ -4359,10 +4224,9 @@ load_import_section(const uint8 *buf, const uint8 *buf_end, WASMModule *module,
                 case IMPORT_KIND_FUNC: /* import function */
                     bh_assert(import_functions);
                     import = import_functions++;
-                    if (!load_function_import(&p, p_end, module,
-                                              sub_module_name, field_name,
-                                              &import->u.function, no_resolve,
-                                              error_buf, error_buf_size)) {
+                    if (!load_function_import(
+                            &p, p_end, module, sub_module_name, field_name,
+                            &import->u.function, no_resolve, error)) {
                         return false;
                     }
                     break;
@@ -4372,7 +4236,7 @@ load_import_section(const uint8 *buf, const uint8 *buf_end, WASMModule *module,
                     import = import_tables++;
                     if (!load_table_import(&p, p_end, module, sub_module_name,
                                            field_name, &import->u.table,
-                                           error_buf, error_buf_size)) {
+                                           error)) {
                         LOG_DEBUG("can not import such a table (%.*s,%.*s)",
                                   WASM_NAME_ARGS(sub_module_name),
                                   WASM_NAME_ARGS(field_name));
@@ -4385,7 +4249,7 @@ load_import_section(const uint8 *buf, const uint8 *buf_end, WASMModule *module,
                     import = import_memories++;
                     if (!load_memory_import(&p, p_end, module, sub_module_name,
                                             field_name, &import->u.memory,
-                                            error_buf, error_buf_size)) {
+                                            error)) {
                         return false;
                     }
                     break;
@@ -4395,8 +4259,7 @@ load_import_section(const uint8 *buf, const uint8 *buf_end, WASMModule *module,
                     bh_assert(import_tags);
                     import = import_tags++;
                     if (!load_tag_import(&p, p_end, module, sub_module_name,
-                                         field_name, &import->u.tag, error_buf,
-                                         error_buf_size)) {
+                                         field_name, &import->u.tag, error)) {
                         return false;
                     }
                     break;
@@ -4407,14 +4270,13 @@ load_import_section(const uint8 *buf, const uint8 *buf_end, WASMModule *module,
                     import = import_globals++;
                     if (!load_global_import(&p, p_end, module, sub_module_name,
                                             field_name, &import->u.global,
-                                            error_buf, error_buf_size)) {
+                                            error)) {
                         return false;
                     }
                     break;
 
                 default:
-                    set_error_buf(error_buf, error_buf_size,
-                                  "invalid import kind");
+                    set_error(error, "invalid import kind");
                     return false;
             }
             import->kind = kind;
@@ -4436,7 +4298,7 @@ load_import_section(const uint8 *buf, const uint8 *buf_end, WASMModule *module,
     }
 
     if (p != p_end) {
-        set_error_buf(error_buf, error_buf_size, "section size mismatch");
+        set_error(error, "section size mismatch");
         return false;
     }
 
@@ -4460,8 +4322,7 @@ is_gc_traced_type(uint8 type)
 /* Make func->local_ref_marks: one mark per cell of the params and locals, or
    NULL when none of them holds a reference */
 static bool
-create_local_ref_marks(WASMFunction *func, char *error_buf,
-                       uint32 error_buf_size)
+create_local_ref_marks(WASMFunction *func, WASMError *error)
 {
     WASMFuncType *func_type = func->func_type;
     uint32 count = func_type->param_count + func->local_count;
@@ -4477,7 +4338,7 @@ create_local_ref_marks(WASMFunction *func, char *error_buf,
         if (!marks
             && !(marks = loader_malloc((uint64)func->param_cell_num
                                            + func->local_cell_num,
-                                       error_buf, error_buf_size)))
+                                       error)))
             return false;
         cell = func->local_offsets[i];
         marks[cell] = 1;
@@ -4491,8 +4352,7 @@ create_local_ref_marks(WASMFunction *func, char *error_buf,
 #endif
 
 static bool
-init_function_local_offsets(WASMFunction *func, char *error_buf,
-                            uint32 error_buf_size)
+init_function_local_offsets(WASMFunction *func, WASMError *error)
 {
     uint64 total_size =
         sizeof(uint16)
@@ -4504,8 +4364,7 @@ init_function_local_offsets(WASMFunction *func, char *error_buf,
      * which causes wasm loader return false.
      */
     if (total_size > 0
-        && !(func->local_offsets =
-                 loader_malloc(total_size, error_buf, error_buf_size))) {
+        && !(func->local_offsets = loader_malloc(total_size, error))) {
         return false;
     }
 
@@ -4516,8 +4375,7 @@ init_function_local_offsets(WASMFunction *func, char *error_buf,
 static bool
 load_function_section(const uint8 *buf, const uint8 *buf_end,
                       const uint8 *buf_code, const uint8 *buf_code_end,
-                      WASMModule *module, char *error_buf,
-                      uint32 error_buf_size)
+                      WASMModule *module, WASMError *error)
 {
     const uint8 *p = buf, *p_end = buf_end;
     const uint8 *p_code = buf_code, *p_code_end, *p_code_save;
@@ -4539,23 +4397,21 @@ load_function_section(const uint8 *buf, const uint8 *buf_end,
         read_leb_uint32(p_code, buf_code_end, code_count);
 
     if (func_count != code_count) {
-        set_error_buf(error_buf, error_buf_size,
-                      "function and code section have inconsistent lengths or "
-                      "unexpected end");
+        set_error(error,
+                  "function and code section have inconsistent lengths or "
+                  "unexpected end");
         return false;
     }
 
     CHECK_COUNT(p, p_end, func_count);
 
-    if (is_indices_overflow(module->import_function_count, func_count,
-                            error_buf, error_buf_size))
+    if (is_indices_overflow(module->import_function_count, func_count, error))
         return false;
 
     if (func_count) {
         module->function_count = func_count;
         total_size = sizeof(WASMFunction *) * (uint64)func_count;
-        if (!(module->functions =
-                  loader_malloc(total_size, error_buf, error_buf_size))) {
+        if (!(module->functions = loader_malloc(total_size, error))) {
             return false;
         }
 
@@ -4563,8 +4419,7 @@ load_function_section(const uint8 *buf, const uint8 *buf_end,
             /* Resolve function type */
             read_leb_uint32(p, p_end, type_index);
 
-            if (!check_function_type(module, type_index, error_buf,
-                                     error_buf_size)) {
+            if (!check_function_type(module, type_index, error)) {
                 return false;
             }
 
@@ -4574,8 +4429,7 @@ load_function_section(const uint8 *buf, const uint8 *buf_end,
 
             read_leb_uint32(p_code, buf_code_end, code_size);
             if (code_size == 0 || p_code + code_size > buf_code_end) {
-                set_error_buf(error_buf, error_buf_size,
-                              "invalid function code size");
+                set_error(error, "invalid function code size");
                 return false;
             }
 
@@ -4596,7 +4450,7 @@ load_function_section(const uint8 *buf, const uint8 *buf_end,
             for (j = 0; j < local_set_count; j++) {
                 read_leb_uint32(p_code, buf_code_end, sub_local_count);
                 if (sub_local_count > UINT32_MAX - local_count) {
-                    set_error_buf(error_buf, error_buf_size, "too many locals");
+                    set_error(error, "too many locals");
                     return false;
                 }
 #if WASM_ENABLE_GC == 0
@@ -4607,8 +4461,7 @@ load_function_section(const uint8 *buf, const uint8 *buf_end,
 #else
                 if (!resolve_value_type(&p_code, buf_code_end, module,
                                         module->type_count, &need_ref_type_map,
-                                        &ref_type, false, error_buf,
-                                        error_buf_size)) {
+                                        &ref_type, false, error)) {
                     return false;
                 }
                 local_count += sub_local_count;
@@ -4620,8 +4473,7 @@ load_function_section(const uint8 *buf, const uint8 *buf_end,
             /* Each local takes a cell or more. Checked before the room for them
                is allocated, as their count is not bound by the bytes. */
             if (local_count > UINT16_MAX) {
-                set_error_buf(error_buf, error_buf_size,
-                              "local count too large");
+                set_error(error, "local count too large");
                 return false;
             }
 
@@ -4630,8 +4482,8 @@ load_function_section(const uint8 *buf, const uint8 *buf_end,
              * their instruction sequence terminated with an explicit 0x0B
              * opcode for end. */
             if (p_code_end <= p_code || *(p_code_end - 1) != WASM_OP_END) {
-                set_error_buf(
-                    error_buf, error_buf_size,
+                set_error(
+                    error,
                     "section size mismatch: function body END opcode expected");
                 return false;
             }
@@ -4641,15 +4493,15 @@ load_function_section(const uint8 *buf, const uint8 *buf_end,
 
             total_size = sizeof(WASMFunction) + (uint64)local_count;
             if (!(func = module->functions[i] =
-                      loader_malloc(total_size, error_buf, error_buf_size))) {
+                      loader_malloc(total_size, error))) {
                 return false;
             }
 #if WASM_ENABLE_GC != 0
             if (ref_type_map_count > 0) {
                 total_size =
                     sizeof(WASMRefTypeMap) * (uint64)ref_type_map_count;
-                if (!(func->local_ref_type_maps = loader_malloc(
-                          total_size, error_buf, error_buf_size))) {
+                if (!(func->local_ref_type_maps =
+                          loader_malloc(total_size, error))) {
                     return false;
                 }
                 func->local_ref_type_map_count = ref_type_map_count;
@@ -4692,8 +4544,7 @@ load_function_section(const uint8 *buf, const uint8 *buf_end,
                 /* Note: sub_local_count is allowed to be 0 */
                 if (local_type_index > UINT32_MAX - sub_local_count
                     || local_type_index + sub_local_count > local_count) {
-                    set_error_buf(error_buf, error_buf_size,
-                                  "invalid local count");
+                    set_error(error, "invalid local count");
                     return false;
                 }
 #if WASM_ENABLE_GC == 0
@@ -4702,29 +4553,26 @@ load_function_section(const uint8 *buf, const uint8 *buf_end,
                 type = read_uint8(p_code);
                 if (!is_valid_value_type_for_interpreter(type)) {
                     if (type == VALUE_TYPE_V128)
-                        set_error_buf(error_buf, error_buf_size,
-                                      "v128 value type requires simd feature");
+                        set_error(error,
+                                  "v128 value type requires simd feature");
                     else if (type == VALUE_TYPE_FUNCREF
                              || type == VALUE_TYPE_EXTERNREF)
-                        set_error_buf(error_buf, error_buf_size,
-                                      "ref value type requires "
-                                      "reference types feature");
+                        set_error(error, "ref value type requires "
+                                         "reference types feature");
                     else
-                        set_error_buf_v(error_buf, error_buf_size,
-                                        "invalid local type 0x%02X", type);
+                        set_error_v(error, "invalid local type 0x%02X", type);
                     return false;
                 }
 #else
                 if (!resolve_value_type(&p_code, buf_code_end, module,
                                         module->type_count, &need_ref_type_map,
-                                        &ref_type, false, error_buf,
-                                        error_buf_size)) {
+                                        &ref_type, false, error)) {
                     return false;
                 }
                 if (need_ref_type_map) {
                     WASMRefType *ref_type_tmp;
-                    if (!(ref_type_tmp = reftype_set_insert(
-                              module, &ref_type, error_buf, error_buf_size))) {
+                    if (!(ref_type_tmp =
+                              reftype_set_insert(module, &ref_type, error))) {
                         return false;
                     }
                     for (k = 0; k < sub_local_count; k++) {
@@ -4774,19 +4622,18 @@ load_function_section(const uint8 *buf, const uint8 *buf_end,
             /* the offsets of the locals, after the params, have 16 bits */
             if (local_cell_num > UINT16_MAX
                 || func->param_cell_num + local_cell_num > UINT16_MAX) {
-                set_error_buf(error_buf, error_buf_size,
-                              "local count too large");
+                set_error(error, "local count too large");
                 return false;
             }
 
             func->local_cell_num = (uint16)local_cell_num;
 
-            if (!init_function_local_offsets(func, error_buf, error_buf_size))
+            if (!init_function_local_offsets(func, error))
                 return false;
 
 #if WASM_ENABLE_GC != 0 && WASM_ENABLE_FAST_INTERP == 0
             /* the fast interpreter makes them when it translates the code */
-            if (!create_local_ref_marks(func, error_buf, error_buf_size))
+            if (!create_local_ref_marks(func, error))
                 return false;
 #endif
 
@@ -4795,7 +4642,7 @@ load_function_section(const uint8 *buf, const uint8 *buf_end,
     }
 
     if (p != p_end) {
-        set_error_buf(error_buf, error_buf_size, "section size mismatch");
+        set_error(error, "section size mismatch");
         return false;
     }
 
@@ -4807,7 +4654,7 @@ fail:
 
 static bool
 load_table_section(const uint8 *buf, const uint8 *buf_end, WASMModule *module,
-                   char *error_buf, uint32 error_buf_size)
+                   WASMError *error)
 {
     const uint8 *p = buf, *p_end = buf_end;
     uint32 table_count, i;
@@ -4819,7 +4666,7 @@ load_table_section(const uint8 *buf, const uint8 *buf_end, WASMModule *module,
     if (module->import_table_count + table_count > 1) {
 #if WASM_ENABLE_REF_TYPES == 0 && WASM_ENABLE_GC == 0
         /* a total of one table is allowed */
-        set_error_buf(error_buf, error_buf_size, "multiple tables");
+        set_error(error, "multiple tables");
         return false;
 #endif
     }
@@ -4827,8 +4674,7 @@ load_table_section(const uint8 *buf, const uint8 *buf_end, WASMModule *module,
     if (table_count) {
         module->table_count = table_count;
         total_size = sizeof(WASMTable) * (uint64)table_count;
-        if (!(module->tables =
-                  loader_malloc(total_size, error_buf, error_buf_size))) {
+        if (!(module->tables = loader_malloc(total_size, error))) {
             return false;
         }
 
@@ -4847,8 +4693,7 @@ load_table_section(const uint8 *buf, const uint8 *buf_end, WASMModule *module,
                 flag = read_uint8(p);
 
                 if (flag != 0x00) {
-                    set_error_buf(error_buf, error_buf_size,
-                                  "invalid leading bytes for table");
+                    set_error(error, "invalid leading bytes for table");
                     return false;
                 }
                 has_init = true;
@@ -4858,23 +4703,21 @@ load_table_section(const uint8 *buf, const uint8 *buf_end, WASMModule *module,
             }
 #endif /* end of WASM_ENABLE_GC != 0 */
 
-            if (!load_table(&p, p_end, module, table, error_buf,
-                            error_buf_size))
+            if (!load_table(&p, p_end, module, table, error))
                 return false;
 
 #if WASM_ENABLE_GC != 0
             if (has_init) {
                 if (!load_init_expr(module, &p, p_end, &table->init_expr,
                                     table->table_type.elem_type,
-                                    table->table_type.elem_ref_type, error_buf,
-                                    error_buf_size))
+                                    table->table_type.elem_ref_type, error))
                     return false;
             }
             else {
                 if (wasm_is_reftype_htref_non_nullable(
                         table->table_type.elem_type)) {
-                    set_error_buf(
-                        error_buf, error_buf_size,
+                    set_error(
+                        error,
                         "type mismatch: non-nullable table without init expr");
                     return false;
                 }
@@ -4884,7 +4727,7 @@ load_table_section(const uint8 *buf, const uint8 *buf_end, WASMModule *module,
     }
 
     if (p != p_end) {
-        set_error_buf(error_buf, error_buf_size, "section size mismatch");
+        set_error(error, "section size mismatch");
         return false;
     }
 
@@ -4896,7 +4739,7 @@ fail:
 
 static bool
 load_memory_section(const uint8 *buf, const uint8 *buf_end, WASMModule *module,
-                    char *error_buf, uint32 error_buf_size)
+                    WASMError *error)
 {
     const uint8 *p = buf, *p_end = buf_end;
     uint32 memory_count, i;
@@ -4909,7 +4752,7 @@ load_memory_section(const uint8 *buf, const uint8 *buf_end, WASMModule *module,
 #if WASM_ENABLE_MULTI_MEMORY == 0
     /* a total of one memory is allowed */
     if (module->import_memory_count + memory_count > 1) {
-        set_error_buf(error_buf, error_buf_size, "multiple memories");
+        set_error(error, "multiple memories");
         return false;
     }
 #endif
@@ -4917,20 +4760,19 @@ load_memory_section(const uint8 *buf, const uint8 *buf_end, WASMModule *module,
     if (memory_count) {
         module->memory_count = memory_count;
         total_size = sizeof(WASMMemory) * (uint64)memory_count;
-        if (!(module->memories =
-                  loader_malloc(total_size, error_buf, error_buf_size))) {
+        if (!(module->memories = loader_malloc(total_size, error))) {
             return false;
         }
 
         /* load each memory */
         memory = module->memories;
         for (i = 0; i < memory_count; i++, memory++)
-            if (!load_memory(&p, p_end, memory, error_buf, error_buf_size))
+            if (!load_memory(&p, p_end, memory, error))
                 return false;
     }
 
     if (p != p_end) {
-        set_error_buf(error_buf, error_buf_size, "section size mismatch");
+        set_error(error, "section size mismatch");
         return false;
     }
 
@@ -4942,7 +4784,7 @@ fail:
 
 static bool
 load_global_section(const uint8 *buf, const uint8 *buf_end, WASMModule *module,
-                    char *error_buf, uint32 error_buf_size)
+                    WASMError *error)
 {
     const uint8 *p = buf, *p_end = buf_end;
     uint32 global_count, i;
@@ -4956,15 +4798,13 @@ load_global_section(const uint8 *buf, const uint8 *buf_end, WASMModule *module,
 
     read_leb_uint32(p, p_end, global_count);
     CHECK_COUNT(p, p_end, global_count);
-    if (is_indices_overflow(module->import_global_count, global_count,
-                            error_buf, error_buf_size))
+    if (is_indices_overflow(module->import_global_count, global_count, error))
         return false;
 
     module->global_count = 0;
     if (global_count) {
         total_size = sizeof(WASMGlobal) * (uint64)global_count;
-        if (!(module->globals =
-                  loader_malloc(total_size, error_buf, error_buf_size))) {
+        if (!(module->globals = loader_malloc(total_size, error))) {
             return false;
         }
 
@@ -4976,14 +4816,14 @@ load_global_section(const uint8 *buf, const uint8 *buf_end, WASMModule *module,
             /* global type */
             global->type.val_type = read_uint8(p);
             if (!is_valid_value_type_for_interpreter(global->type.val_type)) {
-                set_error_buf(error_buf, error_buf_size, "type mismatch");
+                set_error(error, "type mismatch");
                 return false;
             }
             mutable = read_uint8(p);
 #else
             if (!resolve_value_type(&p, p_end, module, module->type_count,
                                     &need_ref_type_map, &ref_type, false,
-                                    error_buf, error_buf_size)) {
+                                    error)) {
                 return false;
             }
             global->type.val_type = ref_type.ref_type;
@@ -4991,7 +4831,7 @@ load_global_section(const uint8 *buf, const uint8 *buf_end, WASMModule *module,
             mutable = read_uint8(p);
 #endif /* end of WASM_ENABLE_GC */
 
-            if (!check_mutability(mutable, error_buf, error_buf_size)) {
+            if (!check_mutability(mutable, error)) {
                 return false;
             }
             global->type.is_mutable = mutable ? true : false;
@@ -5004,7 +4844,7 @@ load_global_section(const uint8 *buf, const uint8 *buf_end, WASMModule *module,
 #else
                                 &ref_type,
 #endif
-                                error_buf, error_buf_size))
+                                error))
                 return false;
             /* Count the global now: a load that fails below frees the data
                of its expression with the module */
@@ -5013,8 +4853,8 @@ load_global_section(const uint8 *buf, const uint8 *buf_end, WASMModule *module,
 #if WASM_ENABLE_GC != 0
             /* The subtype check below reads global->ref_type */
             if (need_ref_type_map) {
-                if (!(global->ref_type = reftype_set_insert(
-                          module, &ref_type, error_buf, error_buf_size))) {
+                if (!(global->ref_type =
+                          reftype_set_insert(module, &ref_type, error))) {
                     return false;
                 }
             }
@@ -5026,7 +4866,7 @@ load_global_section(const uint8 *buf, const uint8 *buf_end, WASMModule *module,
 
                 if (global->init_expr.u.unary.v.global_index
                     >= module->import_global_count + i) {
-                    set_error_buf(error_buf, error_buf_size, "unknown global");
+                    set_error(error, "unknown global");
                     return false;
                 }
 
@@ -5049,7 +4889,7 @@ load_global_section(const uint8 *buf, const uint8 *buf_end, WASMModule *module,
                 if (!wasm_reftype_is_subtype_of(
                         global_type, global_ref_type, global->type.val_type,
                         global->ref_type, module->types, module->type_count)) {
-                    set_error_buf(error_buf, error_buf_size, "type mismatch");
+                    set_error(error, "type mismatch");
                     return false;
                 }
             }
@@ -5064,7 +4904,7 @@ load_global_section(const uint8 *buf, const uint8 *buf_end, WASMModule *module,
     }
 
     if (p != p_end) {
-        set_error_buf(error_buf, error_buf_size, "section size mismatch");
+        set_error(error, "section size mismatch");
         return false;
     }
 
@@ -5075,16 +4915,14 @@ fail:
 }
 
 static bool
-check_duplicate_exports(WASMModule *module, char *error_buf,
-                        uint32 error_buf_size)
+check_duplicate_exports(WASMModule *module, WASMError *error)
 {
     uint32 i;
     bool result = false;
     WASMName names_buf[32], *names = names_buf;
 
     if (module->export_count > 32) {
-        names = loader_malloc(module->export_count * sizeof(WASMName),
-                              error_buf, error_buf_size);
+        names = loader_malloc(module->export_count * sizeof(WASMName), error);
         if (!names) {
             return result;
         }
@@ -5098,7 +4936,7 @@ check_duplicate_exports(WASMModule *module, char *error_buf,
 
     for (i = 1; i < module->export_count; i++) {
         if (wasm_name_equal(names[i], names[i - 1])) {
-            set_error_buf(error_buf, error_buf_size, "duplicate export name");
+            set_error(error, "duplicate export name");
             goto cleanup;
         }
     }
@@ -5113,8 +4951,7 @@ cleanup:
 
 static bool
 load_export_section(const uint8 *buf, const uint8 *buf_end, WASMModule *module,
-                    bool is_load_from_file_buf, char *error_buf,
-                    uint32 error_buf_size)
+                    bool is_load_from_file_buf, WASMError *error)
 {
     const uint8 *p = buf, *p_end = buf_end;
     uint32 export_count, i, index;
@@ -5128,8 +4965,7 @@ load_export_section(const uint8 *buf, const uint8 *buf_end, WASMModule *module,
     if (export_count) {
         module->export_count = export_count;
         total_size = sizeof(WASMExport) * (uint64)export_count;
-        if (!(module->exports =
-                  loader_malloc(total_size, error_buf, error_buf_size))) {
+        if (!(module->exports = loader_malloc(total_size, error))) {
             return false;
         }
 
@@ -5138,15 +4974,14 @@ load_export_section(const uint8 *buf, const uint8 *buf_end, WASMModule *module,
             if (p == p_end) {
                 /* export section with inconsistent count:
                    n export declared, but less than n given */
-                set_error_buf(error_buf, error_buf_size,
-                              "length out of bounds");
+                set_error(error, "length out of bounds");
                 return false;
             }
             read_leb_uint32(p, p_end, str_len);
             CHECK_BUF(p, p_end, str_len);
 
             if (!read_name(p, str_len, module, is_load_from_file_buf,
-                           &export->name, error_buf, error_buf_size)) {
+                           &export->name, error)) {
                 return false;
             }
 
@@ -5161,8 +4996,7 @@ load_export_section(const uint8 *buf, const uint8 *buf_end, WASMModule *module,
                 case EXPORT_KIND_FUNC:
                     if (index >= module->function_count
                                      + module->import_function_count) {
-                        set_error_buf(error_buf, error_buf_size,
-                                      "unknown function");
+                        set_error(error, "unknown function");
                         return false;
                     }
                     declare_func_ref(module, index);
@@ -5177,8 +5011,7 @@ load_export_section(const uint8 *buf, const uint8 *buf_end, WASMModule *module,
                 case EXPORT_KIND_TABLE:
                     if (index
                         >= module->table_count + module->import_table_count) {
-                        set_error_buf(error_buf, error_buf_size,
-                                      "unknown table");
+                        set_error(error, "unknown table");
                         return false;
                     }
                     break;
@@ -5186,8 +5019,7 @@ load_export_section(const uint8 *buf, const uint8 *buf_end, WASMModule *module,
                 case EXPORT_KIND_MEMORY:
                     if (index
                         >= module->memory_count + module->import_memory_count) {
-                        set_error_buf(error_buf, error_buf_size,
-                                      "unknown memory");
+                        set_error(error, "unknown memory");
                         return false;
                     }
 #if WASM_ENABLE_MULTI_MEMORY != 0
@@ -5199,7 +5031,7 @@ load_export_section(const uint8 *buf, const uint8 *buf_end, WASMModule *module,
                 /* export tag */
                 case EXPORT_KIND_TAG:
                     if (index >= module->tag_count + module->import_tag_count) {
-                        set_error_buf(error_buf, error_buf_size, "unknown tag");
+                        set_error(error, "unknown tag");
                         return false;
                     }
                     break;
@@ -5209,26 +5041,24 @@ load_export_section(const uint8 *buf, const uint8 *buf_end, WASMModule *module,
                 case EXPORT_KIND_GLOBAL:
                     if (index
                         >= module->global_count + module->import_global_count) {
-                        set_error_buf(error_buf, error_buf_size,
-                                      "unknown global");
+                        set_error(error, "unknown global");
                         return false;
                     }
                     break;
 
                 default:
-                    set_error_buf(error_buf, error_buf_size,
-                                  "invalid export kind");
+                    set_error(error, "invalid export kind");
                     return false;
             }
         }
 
-        if (!check_duplicate_exports(module, error_buf, error_buf_size)) {
+        if (!check_duplicate_exports(module, error)) {
             return false;
         }
     }
 
     if (p != p_end) {
-        set_error_buf(error_buf, error_buf_size, "section size mismatch");
+        set_error(error, "section size mismatch");
         return false;
     }
 
@@ -5239,22 +5069,20 @@ fail:
 }
 
 static bool
-check_table_index(const WASMModule *module, uint32 table_index, char *error_buf,
-                  uint32 error_buf_size)
+check_table_index(const WASMModule *module, uint32 table_index,
+                  WASMError *error)
 {
 #if WASM_ENABLE_REF_TYPES == 0 && WASM_ENABLE_GC == 0
     if (table_index != 0) {
-        set_error_buf(
-            error_buf, error_buf_size,
-            "zero byte expected. The module uses reference types feature "
-            "which is disabled in the runtime.");
+        set_error(error,
+                  "zero byte expected. The module uses reference types feature "
+                  "which is disabled in the runtime.");
         return false;
     }
 #endif
 
     if (table_index >= module->import_table_count + module->table_count) {
-        set_error_buf_v(error_buf, error_buf_size, "unknown table %d",
-                        table_index);
+        set_error_v(error, "unknown table %d", table_index);
         return false;
     }
     return true;
@@ -5262,13 +5090,13 @@ check_table_index(const WASMModule *module, uint32 table_index, char *error_buf,
 
 static bool
 load_table_index(const uint8 **p_buf, const uint8 *buf_end, WASMModule *module,
-                 uint32 *p_table_index, char *error_buf, uint32 error_buf_size)
+                 uint32 *p_table_index, WASMError *error)
 {
     const uint8 *p = *p_buf, *p_end = buf_end;
     uint32 table_index;
 
     read_leb_uint32(p, p_end, table_index);
-    if (!check_table_index(module, table_index, error_buf, error_buf_size)) {
+    if (!check_table_index(module, table_index, error)) {
         return false;
     }
 
@@ -5282,7 +5110,7 @@ fail:
 /* The elements of the segment must go in its table */
 static bool
 check_table_elem_type(WASMModule *module, const WASMTableSeg *table_segment,
-                      char *error_buf, uint32 error_buf_size)
+                      WASMError *error)
 {
     uint32 table_index = table_segment->table_index;
     const WASMTableType *table_type =
@@ -5302,7 +5130,7 @@ check_table_elem_type(WASMModule *module, const WASMTableSeg *table_segment,
         return true;
 #endif
 
-    set_error_buf(error_buf, error_buf_size, "type mismatch");
+    set_error(error, "type mismatch");
     return false;
 }
 
@@ -5310,16 +5138,14 @@ check_table_elem_type(WASMModule *module, const WASMTableSeg *table_segment,
 /* Set the type (ref func), which is the one of a segment of function indexes */
 static bool
 set_elem_type_ref_func(WASMModule *module, uint32 *p_elem_type,
-                       WASMRefType **p_elem_ref_type, char *error_buf,
-                       uint32 error_buf_size)
+                       WASMRefType **p_elem_ref_type, WASMError *error)
 {
     WASMRefType elem_ref_type = { 0 };
 
     *p_elem_type = REF_TYPE_HT_NON_NULLABLE;
     wasm_set_refheaptype_common(&elem_ref_type.ref_ht_common, false,
                                 HEAP_TYPE_FUNC);
-    *p_elem_ref_type =
-        reftype_set_insert(module, &elem_ref_type, error_buf, error_buf_size);
+    *p_elem_ref_type = reftype_set_insert(module, &elem_ref_type, error);
     return *p_elem_ref_type != NULL;
 }
 #endif
@@ -5331,7 +5157,7 @@ load_elem_type(WASMModule *module, const uint8 **p_buf, const uint8 *buf_end,
 #if WASM_ENABLE_GC != 0
                WASMRefType **p_elem_ref_type,
 #endif
-               bool elemkind_zero, char *error_buf, uint32 error_buf_size)
+               bool elemkind_zero, WASMError *error)
 {
     const uint8 *p = *p_buf, *p_end = buf_end;
     uint8 elem_type;
@@ -5344,15 +5170,14 @@ load_elem_type(WASMModule *module, const uint8 **p_buf, const uint8 *buf_end,
     elem_type = read_uint8(p);
     if (elemkind_zero) {
         if (elem_type != 0) {
-            set_error_buf(error_buf, error_buf_size,
-                          "invalid reference type or unknown type");
+            set_error(error, "invalid reference type or unknown type");
             return false;
         }
         else {
             *p_buf = p;
 #if WASM_ENABLE_GC != 0
             return set_elem_type_ref_func(module, p_elem_type, p_elem_ref_type,
-                                          error_buf, error_buf_size);
+                                          error);
 #else
             *p_elem_type = VALUE_TYPE_FUNCREF;
             return true;
@@ -5362,8 +5187,7 @@ load_elem_type(WASMModule *module, const uint8 **p_buf, const uint8 *buf_end,
 
 #if WASM_ENABLE_GC == 0
     if (elem_type != VALUE_TYPE_FUNCREF && elem_type != VALUE_TYPE_EXTERNREF) {
-        set_error_buf(error_buf, error_buf_size,
-                      "invalid reference type or unknown type");
+        set_error(error, "invalid reference type or unknown type");
         return false;
     }
     *p_elem_type = elem_type;
@@ -5371,18 +5195,17 @@ load_elem_type(WASMModule *module, const uint8 **p_buf, const uint8 *buf_end,
     p--;
     if (!resolve_value_type((const uint8 **)&p, p_end, module,
                             module->type_count, &need_ref_type_map,
-                            &elem_ref_type, false, error_buf, error_buf_size)) {
+                            &elem_ref_type, false, error)) {
         return false;
     }
     if (!wasm_is_type_reftype(elem_ref_type.ref_type)) {
-        set_error_buf(error_buf, error_buf_size,
-                      "invalid reference type or unknown type");
+        set_error(error, "invalid reference type or unknown type");
         return false;
     }
     *p_elem_type = elem_ref_type.ref_type;
     if (need_ref_type_map) {
-        if (!(*p_elem_ref_type = reftype_set_insert(
-                  module, &elem_ref_type, error_buf, error_buf_size))) {
+        if (!(*p_elem_ref_type =
+                  reftype_set_insert(module, &elem_ref_type, error))) {
             return false;
         }
     }
@@ -5398,7 +5221,7 @@ fail:
 static bool
 load_func_index_vec(const uint8 **p_buf, const uint8 *buf_end,
                     WASMModule *module, WASMTableSeg *table_segment,
-                    char *error_buf, uint32 error_buf_size)
+                    WASMError *error)
 {
     const uint8 *p = *p_buf, *p_end = buf_end;
     uint32 function_count, function_index = 0, i;
@@ -5410,8 +5233,7 @@ load_func_index_vec(const uint8 **p_buf, const uint8 *buf_end,
     total_size = sizeof(InitializerExpression) * (uint64)function_count;
     if (total_size > 0
         && !(table_segment->init_values =
-                 (InitializerExpression *)loader_malloc(total_size, error_buf,
-                                                        error_buf_size))) {
+                 (InitializerExpression *)loader_malloc(total_size, error))) {
         return false;
     }
 
@@ -5419,8 +5241,7 @@ load_func_index_vec(const uint8 **p_buf, const uint8 *buf_end,
         InitializerExpression *init_expr = &table_segment->init_values[i];
 
         read_leb_uint32(p, p_end, function_index);
-        if (!check_function_index(module, function_index, error_buf,
-                                  error_buf_size)) {
+        if (!check_function_index(module, function_index, error)) {
             return false;
         }
 
@@ -5440,7 +5261,7 @@ fail:
 static bool
 load_init_expr_vec(const uint8 **p_buf, const uint8 *buf_end,
                    WASMModule *module, WASMTableSeg *table_segment,
-                   char *error_buf, uint32 error_buf_size)
+                   WASMError *error)
 {
     const uint8 *p = *p_buf, *p_end = buf_end;
     uint32 ref_count, i;
@@ -5452,8 +5273,7 @@ load_init_expr_vec(const uint8 **p_buf, const uint8 *buf_end,
     total_size = sizeof(InitializerExpression) * (uint64)ref_count;
     if (total_size > 0
         && !(table_segment->init_values =
-                 (InitializerExpression *)loader_malloc(total_size, error_buf,
-                                                        error_buf_size))) {
+                 (InitializerExpression *)loader_malloc(total_size, error))) {
         return false;
     }
 
@@ -5467,7 +5287,7 @@ load_init_expr_vec(const uint8 **p_buf, const uint8 *buf_end,
 #else
                             table_segment->elem_ref_type,
 #endif
-                            error_buf, error_buf_size))
+                            error))
             return false;
 
         /* an item is a global.get, a ref.null, or one of the instructions that
@@ -5488,8 +5308,7 @@ fail:
 
 static bool
 load_table_segment_section(const uint8 *buf, const uint8 *buf_end,
-                           WASMModule *module, char *error_buf,
-                           uint32 error_buf_size)
+                           WASMModule *module, WASMError *error)
 {
     const uint8 *p = buf, *p_end = buf_end;
     uint8 table_elem_idx_type;
@@ -5503,17 +5322,15 @@ load_table_segment_section(const uint8 *buf, const uint8 *buf_end,
     if (table_segment_count) {
         module->table_seg_count = table_segment_count;
         total_size = sizeof(WASMTableSeg) * (uint64)table_segment_count;
-        if (!(module->table_segments =
-                  loader_malloc(total_size, error_buf, error_buf_size))) {
+        if (!(module->table_segments = loader_malloc(total_size, error))) {
             return false;
         }
 
         table_segment = module->table_segments;
         for (i = 0; i < table_segment_count; i++, table_segment++) {
             if (p >= p_end) {
-                set_error_buf(error_buf, error_buf_size,
-                              "invalid value type or "
-                              "invalid elements segment kind");
+                set_error(error, "invalid value type or "
+                                 "invalid elements segment kind");
                 return false;
             }
             table_elem_idx_type = VALUE_TYPE_I32;
@@ -5530,8 +5347,7 @@ load_table_segment_section(const uint8 *buf, const uint8 *buf_end,
                         /* vec(funcidx) */
                         if (!set_elem_type_ref_func(
                                 module, &table_segment->elem_type,
-                                &table_segment->elem_ref_type, error_buf,
-                                error_buf_size))
+                                &table_segment->elem_ref_type, error))
                             return false;
                     }
                     else {
@@ -5544,7 +5360,7 @@ load_table_segment_section(const uint8 *buf, const uint8 *buf_end,
                     table_segment->table_index = 0;
 
                     if (!check_table_index(module, table_segment->table_index,
-                                           error_buf, error_buf_size))
+                                           error))
                         return false;
 
 #if WASM_ENABLE_MEMORY64 != 0
@@ -5555,27 +5371,23 @@ load_table_segment_section(const uint8 *buf, const uint8 *buf_end,
 #endif
                     if (!load_init_expr(module, &p, p_end,
                                         &table_segment->base_offset,
-                                        table_elem_idx_type, NULL, error_buf,
-                                        error_buf_size))
+                                        table_elem_idx_type, NULL, error))
                         return false;
 
                     if (table_segment->mode == 0) {
                         /* vec(funcidx) */
                         if (!load_func_index_vec(&p, p_end, module,
-                                                 table_segment, error_buf,
-                                                 error_buf_size))
+                                                 table_segment, error))
                             return false;
                     }
                     else {
                         /* vec(expr) */
                         if (!load_init_expr_vec(&p, p_end, module,
-                                                table_segment, error_buf,
-                                                error_buf_size))
+                                                table_segment, error))
                             return false;
                     }
 
-                    if (!check_table_elem_type(module, table_segment, error_buf,
-                                               error_buf_size))
+                    if (!check_table_elem_type(module, table_segment, error))
                         return false;
 
                     break;
@@ -5588,19 +5400,18 @@ load_table_segment_section(const uint8 *buf, const uint8 *buf_end,
 #if WASM_ENABLE_GC != 0
                                         &table_segment->elem_ref_type,
 #endif
-                                        true, error_buf, error_buf_size))
+                                        true, error))
                         return false;
                     /* vec(funcidx) */
                     if (!load_func_index_vec(&p, p_end, module, table_segment,
-                                             error_buf, error_buf_size))
+                                             error))
                         return false;
                     break;
                 /* elemkind/elemtype + table_idx + active */
                 case 2:
                 case 6:
                     if (!load_table_index(&p, p_end, module,
-                                          &table_segment->table_index,
-                                          error_buf, error_buf_size))
+                                          &table_segment->table_index, error))
                         return false;
 #if WASM_ENABLE_MEMORY64 != 0
                     table_elem_idx_type =
@@ -5610,35 +5421,30 @@ load_table_segment_section(const uint8 *buf, const uint8 *buf_end,
 #endif
                     if (!load_init_expr(module, &p, p_end,
                                         &table_segment->base_offset,
-                                        table_elem_idx_type, NULL, error_buf,
-                                        error_buf_size))
+                                        table_elem_idx_type, NULL, error))
                         return false;
-                    if (!load_elem_type(module, &p, p_end,
-                                        &table_segment->elem_type,
+                    if (!load_elem_type(
+                            module, &p, p_end, &table_segment->elem_type,
 #if WASM_ENABLE_GC != 0
-                                        &table_segment->elem_ref_type,
+                            &table_segment->elem_ref_type,
 #endif
-                                        table_segment->mode == 2 ? true : false,
-                                        error_buf, error_buf_size))
+                            table_segment->mode == 2 ? true : false, error))
                         return false;
 
                     if (table_segment->mode == 2) {
                         /* vec(funcidx) */
                         if (!load_func_index_vec(&p, p_end, module,
-                                                 table_segment, error_buf,
-                                                 error_buf_size))
+                                                 table_segment, error))
                             return false;
                     }
                     else {
                         /* vec(expr) */
                         if (!load_init_expr_vec(&p, p_end, module,
-                                                table_segment, error_buf,
-                                                error_buf_size))
+                                                table_segment, error))
                             return false;
                     }
 
-                    if (!check_table_elem_type(module, table_segment, error_buf,
-                                               error_buf_size))
+                    if (!check_table_elem_type(module, table_segment, error))
                         return false;
 
                     break;
@@ -5649,16 +5455,15 @@ load_table_segment_section(const uint8 *buf, const uint8 *buf_end,
 #if WASM_ENABLE_GC != 0
                                         &table_segment->elem_ref_type,
 #endif
-                                        false, error_buf, error_buf_size))
+                                        false, error))
                         return false;
                     /* vec(expr) */
                     if (!load_init_expr_vec(&p, p_end, module, table_segment,
-                                            error_buf, error_buf_size))
+                                            error))
                         return false;
                     break;
                 default:
-                    set_error_buf(error_buf, error_buf_size,
-                                  "unknown element segment kind");
+                    set_error(error, "unknown element segment kind");
                     return false;
             }
 #else /* else of WASM_ENABLE_REF_TYPES != 0 || WASM_ENABLE_GC != 0 */
@@ -5667,8 +5472,7 @@ load_table_segment_section(const uint8 *buf, const uint8 *buf_end,
              * for: (elem 0   (offset (i32.const 5)) $f1 $f2 $f1 $f2)
              */
             if (!load_table_index(&p, p_end, module,
-                                  &table_segment->table_index, error_buf,
-                                  error_buf_size))
+                                  &table_segment->table_index, error))
                 return false;
 #if WASM_ENABLE_MEMORY64 != 0
             table_elem_idx_type =
@@ -5677,26 +5481,22 @@ load_table_segment_section(const uint8 *buf, const uint8 *buf_end,
                     : VALUE_TYPE_I32;
 #endif
             if (!load_init_expr(module, &p, p_end, &table_segment->base_offset,
-                                table_elem_idx_type, NULL, error_buf,
-                                error_buf_size))
+                                table_elem_idx_type, NULL, error))
                 return false;
-            if (!load_func_index_vec(&p, p_end, module, table_segment,
-                                     error_buf, error_buf_size))
+            if (!load_func_index_vec(&p, p_end, module, table_segment, error))
                 return false;
 
             table_segment->elem_type = VALUE_TYPE_FUNCREF;
 
-            if (!check_table_elem_type(module, table_segment, error_buf,
-                                       error_buf_size))
+            if (!check_table_elem_type(module, table_segment, error))
                 return false;
 #endif /* end of WASM_ENABLE_REF_TYPES != 0 || WASM_ENABLE_GC != 0 */
 
 #if WASM_ENABLE_MEMORY64 != 0
             if (table_elem_idx_type == VALUE_TYPE_I64
                 && table_segment->base_offset.u.unary.v.u64 > UINT32_MAX) {
-                set_error_buf(error_buf, error_buf_size,
-                              "In table64, table base offset can't be "
-                              "larger than UINT32_MAX");
+                set_error(error, "In table64, table base offset can't be "
+                                 "larger than UINT32_MAX");
                 return false;
             }
 #endif
@@ -5704,7 +5504,7 @@ load_table_segment_section(const uint8 *buf, const uint8 *buf_end,
     }
 
     if (p != p_end) {
-        set_error_buf(error_buf, error_buf_size, "section size mismatch");
+        set_error(error, "section size mismatch");
         return false;
     }
 
@@ -5717,12 +5517,11 @@ fail:
 #if WASM_ENABLE_BULK_MEMORY != 0
 static bool
 check_data_count_consistency(bool has_datacount_section, int datacount_len,
-                             int data_seg_len, char *error_buf,
-                             uint32 error_buf_size)
+                             int data_seg_len, WASMError *error)
 {
     if (has_datacount_section && datacount_len != data_seg_len) {
-        set_error_buf(error_buf, error_buf_size,
-                      "data count and data section have inconsistent lengths");
+        set_error(error,
+                  "data count and data section have inconsistent lengths");
         return false;
     }
     return true;
@@ -5735,8 +5534,7 @@ load_data_segment_section(const uint8 *buf, const uint8 *buf_end,
 #if WASM_ENABLE_BULK_MEMORY != 0
                           bool has_datacount_section,
 #endif
-                          bool clone_data_seg, char *error_buf,
-                          uint32 error_buf_size)
+                          bool clone_data_seg, WASMError *error)
 {
     const uint8 *p = buf, *p_end = buf_end;
     uint32 data_seg_count, i, mem_index, data_seg_len;
@@ -5752,7 +5550,7 @@ load_data_segment_section(const uint8 *buf, const uint8 *buf_end,
 #if WASM_ENABLE_BULK_MEMORY != 0
     if (!check_data_count_consistency(has_datacount_section,
                                       module->data_seg_count1, data_seg_count,
-                                      error_buf, error_buf_size)) {
+                                      error)) {
         return false;
     }
 #endif
@@ -5760,8 +5558,7 @@ load_data_segment_section(const uint8 *buf, const uint8 *buf_end,
     if (data_seg_count) {
         module->data_seg_count = data_seg_count;
         total_size = sizeof(WASMDataSeg *) * (uint64)data_seg_count;
-        if (!(module->data_segments =
-                  loader_malloc(total_size, error_buf, error_buf_size))) {
+        if (!(module->data_segments = loader_malloc(total_size, error))) {
             return false;
         }
 
@@ -5782,28 +5579,26 @@ load_data_segment_section(const uint8 *buf, const uint8 *buf_end,
                 check_mem_index:
                     if (mem_index
                         >= module->import_memory_count + module->memory_count) {
-                        set_error_buf_v(error_buf, error_buf_size,
-                                        "unknown memory %d", mem_index);
+                        set_error_v(error, "unknown memory %d", mem_index);
                         return false;
                     }
                     break;
                 default:
-                    set_error_buf(error_buf, error_buf_size, "unknown memory");
+                    set_error(error, "unknown memory");
                     return false;
             }
 #else
             if (mem_index
                 >= module->import_memory_count + module->memory_count) {
-                set_error_buf_v(error_buf, error_buf_size, "unknown memory %d",
-                                mem_index);
+                set_error_v(error, "unknown memory %d", mem_index);
                 return false;
             }
 #endif /* WASM_ENABLE_BULK_MEMORY */
 
             /* the segment is in the module before its offset is read, so the
                unload frees the offset whatever fails after it */
-            if (!(dataseg = module->data_segments[i] = loader_malloc(
-                      sizeof(WASMDataSeg), error_buf, error_buf_size))) {
+            if (!(dataseg = module->data_segments[i] =
+                      loader_malloc(sizeof(WASMDataSeg), error))) {
                 return false;
             }
 
@@ -5832,8 +5627,7 @@ load_data_segment_section(const uint8 *buf, const uint8 *buf_end,
 
                 dataseg->memory_index = mem_index;
                 if (!load_init_expr(module, &p, p_end, &dataseg->base_offset,
-                                    mem_offset_type, NULL, error_buf,
-                                    error_buf_size))
+                                    mem_offset_type, NULL, error))
                     return false;
             }
 
@@ -5842,8 +5636,8 @@ load_data_segment_section(const uint8 *buf, const uint8 *buf_end,
             dataseg->data_length = data_seg_len;
             CHECK_BUF(p, p_end, data_seg_len);
             if (clone_data_seg) {
-                if (!(dataseg->data = loader_malloc(
-                          dataseg->data_length, error_buf, error_buf_size))) {
+                if (!(dataseg->data =
+                          loader_malloc(dataseg->data_length, error))) {
                     return false;
                 }
 
@@ -5859,7 +5653,7 @@ load_data_segment_section(const uint8 *buf, const uint8 *buf_end,
     }
 
     if (p != p_end) {
-        set_error_buf(error_buf, error_buf_size, "section size mismatch");
+        set_error(error, "section size mismatch");
         return false;
     }
 
@@ -5872,8 +5666,7 @@ fail:
 #if WASM_ENABLE_BULK_MEMORY != 0
 static bool
 load_datacount_section(const uint8 *buf, const uint8 *buf_end,
-                       WASMModule *module, char *error_buf,
-                       uint32 error_buf_size)
+                       WASMModule *module, WASMError *error)
 {
     const uint8 *p = buf, *p_end = buf_end;
     uint32 data_seg_count1 = 0;
@@ -5882,7 +5675,7 @@ load_datacount_section(const uint8 *buf, const uint8 *buf_end,
     module->data_seg_count1 = data_seg_count1;
 
     if (p != p_end) {
-        set_error_buf(error_buf, error_buf_size, "section size mismatch");
+        set_error(error, "section size mismatch");
         return false;
     }
 
@@ -5896,8 +5689,8 @@ fail:
 #if WASM_ENABLE_TAGS != 0
 static bool
 load_tag_section(const uint8 *buf, const uint8 *buf_end, const uint8 *buf_code,
-                 const uint8 *buf_code_end, WASMModule *module, char *error_buf,
-                 uint32 error_buf_size)
+                 const uint8 *buf_code_end, WASMModule *module,
+                 WASMError *error)
 {
     (void)buf_code;
     (void)buf_code_end;
@@ -5913,16 +5706,14 @@ load_tag_section(const uint8 *buf, const uint8 *buf_end, const uint8 *buf_code,
     /* get tag count */
     read_leb_uint32(p, p_end, section_tag_count);
     CHECK_COUNT(p, p_end, section_tag_count);
-    if (is_indices_overflow(module->import_tag_count, section_tag_count,
-                            error_buf, error_buf_size))
+    if (is_indices_overflow(module->import_tag_count, section_tag_count, error))
         return false;
 
     module->tag_count = section_tag_count;
 
     if (section_tag_count) {
         total_size = sizeof(WASMTag *) * module->tag_count;
-        if (!(module->tags =
-                  loader_malloc(total_size, error_buf, error_buf_size))) {
+        if (!(module->tags = loader_malloc(total_size, error))) {
             return false;
         }
         /* load each tag, imported tags precede the tags */
@@ -5933,16 +5724,14 @@ load_tag_section(const uint8 *buf, const uint8 *buf_end, const uint8 *buf_code,
             CHECK_BUF(p, p_end, 1);
             tag_attribute = read_uint8(p);
             if (tag_attribute != 0) {
-                set_error_buf(error_buf, error_buf_size,
-                              "unknown tag attribute");
+                set_error(error, "unknown tag attribute");
                 goto fail;
             }
 
             /* get type */
             read_leb_uint32(p, p_end, tag_type);
             /* compare against module->types */
-            if (!check_function_type(module, tag_type, error_buf,
-                                     error_buf_size)) {
+            if (!check_function_type(module, tag_type, error)) {
                 return false;
             }
 
@@ -5950,14 +5739,13 @@ load_tag_section(const uint8 *buf, const uint8 *buf_end, const uint8 *buf_code,
             /* check, that the type of the referred tag returns void */
             WASMFuncType *func_type = (WASMFuncType *)module->types[tag_type];
             if (func_type->result_count != 0) {
-                set_error_buf(error_buf, error_buf_size,
-                              "non-empty tag result type");
+                set_error(error, "non-empty tag result type");
 
                 goto fail;
             }
 
-            if (!(tag = module->tags[tag_index] = loader_malloc(
-                      sizeof(WASMTag), error_buf, error_buf_size))) {
+            if (!(tag = module->tags[tag_index] =
+                      loader_malloc(sizeof(WASMTag), error))) {
                 return false;
             }
 
@@ -5969,7 +5757,7 @@ load_tag_section(const uint8 *buf, const uint8 *buf_end, const uint8 *buf_code,
     }
 
     if (p != p_end) {
-        set_error_buf(error_buf, error_buf_size, "section size mismatch");
+        set_error(error, "section size mismatch");
         return false;
     }
 
@@ -5983,7 +5771,7 @@ fail:
 static bool
 load_code_section(const uint8 *buf, const uint8 *buf_end, const uint8 *buf_func,
                   const uint8 *buf_func_end, WASMModule *module,
-                  char *error_buf, uint32 error_buf_size)
+                  WASMError *error)
 {
     const uint8 *p = buf, *p_end = buf_end;
     const uint8 *p_func = buf_func;
@@ -5997,14 +5785,13 @@ load_code_section(const uint8 *buf, const uint8 *buf_end, const uint8 *buf_func,
         read_leb_uint32(p_func, buf_func_end, func_count);
 
     if (func_count != code_count) {
-        set_error_buf(error_buf, error_buf_size,
-                      "function and code section have inconsistent lengths");
+        set_error(error, "function and code section have inconsistent lengths");
         return false;
     }
 
     /* the end of load_from_sections checks the bytes after the last body */
     if (code_count == 0 && p != p_end) {
-        set_error_buf(error_buf, error_buf_size, "section size mismatch");
+        set_error(error, "section size mismatch");
         return false;
     }
 
@@ -6017,7 +5804,7 @@ fail:
 
 static bool
 load_start_section(const uint8 *buf, const uint8 *buf_end, WASMModule *module,
-                   char *error_buf, uint32 error_buf_size)
+                   WASMError *error)
 {
     const uint8 *p = buf, *p_end = buf_end;
     WASMFuncType *type;
@@ -6027,7 +5814,7 @@ load_start_section(const uint8 *buf, const uint8 *buf_end, WASMModule *module,
 
     if (start_function
         >= module->function_count + module->import_function_count) {
-        set_error_buf(error_buf, error_buf_size, "unknown function");
+        set_error(error, "unknown function");
         return false;
     }
 
@@ -6037,14 +5824,14 @@ load_start_section(const uint8 *buf, const uint8 *buf_end, WASMModule *module,
         type = module->functions[start_function - module->import_function_count]
                    ->func_type;
     if (type->param_count != 0 || type->result_count != 0) {
-        set_error_buf(error_buf, error_buf_size, "invalid start function");
+        set_error(error, "invalid start function");
         return false;
     }
 
     module->start_function = start_function;
 
     if (p != p_end) {
-        set_error_buf(error_buf, error_buf_size, "section size mismatch");
+        set_error(error, "section size mismatch");
         return false;
     }
 
@@ -6058,7 +5845,7 @@ fail:
 static bool
 load_stringref_section(const uint8 *buf, const uint8 *buf_end,
                        WASMModule *module, bool is_load_from_file_buf,
-                       char *error_buf, uint32 error_buf_size)
+                       WASMError *error)
 {
     const uint8 *p = buf, *p_end = buf_end;
     uint32 deferred_count, immediate_count, string_length, i;
@@ -6069,8 +5856,7 @@ load_stringref_section(const uint8 *buf, const uint8 *buf_end,
 
     /* proposal set deferred_count for future extension */
     if (deferred_count != 0) {
-        set_error_buf(error_buf, error_buf_size,
-                      "deferred string literals are not supported");
+        set_error(error, "deferred string literals are not supported");
         goto fail;
     }
 
@@ -6078,15 +5864,14 @@ load_stringref_section(const uint8 *buf, const uint8 *buf_end,
 
     if (immediate_count > 0) {
         total_size = sizeof(char *) * (uint64)immediate_count;
-        if (!(module->string_literal_ptrs =
-                  loader_malloc(total_size, error_buf, error_buf_size))) {
+        if (!(module->string_literal_ptrs = loader_malloc(total_size, error))) {
             goto fail;
         }
         module->string_literal_count = immediate_count;
 
         total_size = sizeof(uint32) * (uint64)immediate_count;
         if (!(module->string_literal_lengths =
-                  loader_malloc(total_size, error_buf, error_buf_size))) {
+                  loader_malloc(total_size, error))) {
             goto fail;
         }
 
@@ -6101,7 +5886,7 @@ load_stringref_section(const uint8 *buf, const uint8 *buf_end,
     }
 
     if (p != p_end) {
-        set_error_buf(error_buf, error_buf_size, "section size mismatch");
+        set_error(error, "section size mismatch");
         goto fail;
     }
 
@@ -6116,8 +5901,7 @@ fail:
 #if WASM_ENABLE_CUSTOM_NAME_SECTION != 0
 static bool
 handle_name_section(const uint8 *buf, const uint8 *buf_end, WASMModule *module,
-                    bool is_load_from_file_buf, char *error_buf,
-                    uint32 error_buf_size)
+                    bool is_load_from_file_buf, WASMError *error)
 {
     const uint8 *p = buf, *p_end = buf_end;
     uint32 name_type, subsection_size;
@@ -6130,7 +5914,7 @@ handle_name_section(const uint8 *buf, const uint8 *buf_end, WASMModule *module,
     int i = 0;
 
     if (p >= p_end) {
-        set_error_buf(error_buf, error_buf_size, "unexpected end");
+        set_error(error, "unexpected end");
         return false;
     }
 
@@ -6138,13 +5922,11 @@ handle_name_section(const uint8 *buf, const uint8 *buf_end, WASMModule *module,
         read_leb_uint32(p, p_end, name_type);
         if (i != 0) {
             if (name_type == previous_name_type) {
-                set_error_buf(error_buf, error_buf_size,
-                              "duplicate sub-section");
+                set_error(error, "duplicate sub-section");
                 return false;
             }
             if (name_type < previous_name_type) {
-                set_error_buf(error_buf, error_buf_size,
-                              "out-of-order sub-section");
+                set_error(error, "out-of-order sub-section");
                 return false;
             }
         }
@@ -6159,14 +5941,12 @@ handle_name_section(const uint8 *buf, const uint8 *buf_end, WASMModule *module,
                          name_index++) {
                         read_leb_uint32(p, p_end, func_index);
                         if (func_index == previous_func_index) {
-                            set_error_buf(error_buf, error_buf_size,
-                                          "duplicate function name");
+                            set_error(error, "duplicate function name");
                             return false;
                         }
                         if (func_index < previous_func_index
                             && previous_func_index != ~0U) {
-                            set_error_buf(error_buf, error_buf_size,
-                                          "out-of-order function index ");
+                            set_error(error, "out-of-order function index ");
                             return false;
                         }
                         previous_func_index = func_index;
@@ -6176,8 +5956,7 @@ handle_name_section(const uint8 *buf, const uint8 *buf_end, WASMModule *module,
                         if (func_index >= module->import_function_count) {
                             func_index -= module->import_function_count;
                             if (func_index >= module->function_count) {
-                                set_error_buf(error_buf, error_buf_size,
-                                              "out-of-range function index");
+                                set_error(error, "out-of-range function index");
                                 return false;
                             }
                             WASMName *name =
@@ -6185,7 +5964,7 @@ handle_name_section(const uint8 *buf, const uint8 *buf_end, WASMModule *module,
                             /* most of these names are different */
                             if (!read_new_name(p, func_name_len, module,
                                                is_load_from_file_buf, name,
-                                               error_buf, error_buf_size)) {
+                                               error)) {
                                 return false;
                             }
                         }
@@ -6233,26 +6012,23 @@ calculate_num_branch_instructions(const WASMFunction *func)
 
 static bool
 handle_branch_hint_section(const uint8 *buf, const uint8 *buf_end,
-                           WASMModule *module, char *error_buf,
-                           uint32 error_buf_size)
+                           WASMModule *module, WASMError *error)
 {
     if (module->function_hints == NULL) {
         module->function_hints = loader_malloc(
-            sizeof(struct WASMCompilationHint) * module->function_count,
-            error_buf, error_buf_size);
+            sizeof(struct WASMCompilationHint) * module->function_count, error);
     }
     uint32 numFunctionHints = 0;
     read_leb_uint32(buf, buf_end, numFunctionHints);
     for (uint32 i = 0; i < numFunctionHints; ++i) {
         uint32 func_idx;
         read_leb_uint32(buf, buf_end, func_idx);
-        if (!check_function_index(module, func_idx, error_buf,
-                                  error_buf_size)) {
+        if (!check_function_index(module, func_idx, error)) {
             goto fail;
         }
         if (func_idx < module->import_function_count) {
-            set_error_buf(error_buf, error_buf_size,
-                          "branch hint for imported function is not allowed");
+            set_error(error,
+                      "branch hint for imported function is not allowed");
             goto fail;
         }
 
@@ -6273,16 +6049,15 @@ handle_branch_hint_section(const uint8 *buf, const uint8 *buf_end,
         uint32 max_branch_instructions =
             calculate_num_branch_instructions(func);
         if (num_hints > max_branch_instructions) {
-            set_error_buf_v(
-                error_buf, error_buf_size,
+            set_error_v(
+                error,
                 "invalid number of branch hints: expected at most %u, got %u",
                 max_branch_instructions, num_hints);
             goto fail;
         }
 
         struct WASMCompilationHintBranchHint *new_hints = loader_malloc(
-            sizeof(struct WASMCompilationHintBranchHint) * num_hints, error_buf,
-            error_buf_size);
+            sizeof(struct WASMCompilationHintBranchHint) * num_hints, error);
         if (!new_hints) {
             goto fail;
         }
@@ -6294,20 +6069,19 @@ handle_branch_hint_section(const uint8 *buf, const uint8 *buf_end,
 
             /* Validate offset is within the function's code bounds */
             if (new_hint->offset >= func->code_size) {
-                set_error_buf_v(
-                    error_buf, error_buf_size,
-                    "invalid branch hint offset: %u exceeds function "
-                    "code size %u",
-                    new_hint->offset, func->code_size);
+                set_error_v(error,
+                            "invalid branch hint offset: %u exceeds function "
+                            "code size %u",
+                            new_hint->offset, func->code_size);
                 goto fail;
             }
 
             uint32 size;
             read_leb_uint32(buf, buf_end, size);
             if (size != 1) {
-                set_error_buf_v(error_buf, error_buf_size,
-                                "invalid branch hint size, expected 1, got %d.",
-                                size);
+                set_error_v(error,
+                            "invalid branch hint size, expected 1, got %d.",
+                            size);
                 /* Do not free new_hints here - any hints already linked into
                  * the module structure will be freed during module cleanup.
                  * Freeing here would cause a double-free. */
@@ -6321,9 +6095,9 @@ handle_branch_hint_section(const uint8 *buf, const uint8 *buf_end,
             else if (data == 0x01)
                 new_hint->is_likely = true;
             else {
-                set_error_buf_v(error_buf, error_buf_size,
-                                "invalid branch hint, expected 0 or 1, got %d",
-                                data);
+                set_error_v(error,
+                            "invalid branch hint, expected 0 or 1, got %d",
+                            data);
                 /* Do not free new_hints here - any hints already linked into
                  * the module structure will be freed during module cleanup.
                  * Freeing here would cause a double-free. */
@@ -6335,8 +6109,7 @@ handle_branch_hint_section(const uint8 *buf, const uint8 *buf_end,
         }
     }
     if (buf != buf_end) {
-        set_error_buf(error_buf, error_buf_size,
-                      "invalid branch hint section, not filled until end");
+        set_error(error, "invalid branch hint section, not filled until end");
         goto fail;
     }
     return true;
@@ -6347,15 +6120,14 @@ fail:
 
 static bool
 load_user_section(const uint8 *buf, const uint8 *buf_end, WASMModule *module,
-                  bool is_load_from_file_buf, char *error_buf,
-                  uint32 error_buf_size)
+                  bool is_load_from_file_buf, WASMError *error)
 {
     const uint8 *p = buf, *p_end = buf_end;
     char section_name[32];
     uint32 name_len, buffer_len;
 
     if (p >= p_end) {
-        set_error_buf(error_buf, error_buf_size, "unexpected end");
+        set_error(error, "unexpected end");
         return false;
     }
 
@@ -6364,7 +6136,7 @@ load_user_section(const uint8 *buf, const uint8 *buf_end, WASMModule *module,
     CHECK_BUF1(p, p_end, name_len);
 
     if (!wasm_check_utf8_str(p, name_len)) {
-        set_error_buf(error_buf, error_buf_size, "invalid UTF-8 encoding");
+        set_error(error, "invalid UTF-8 encoding");
         return false;
     }
 
@@ -6380,14 +6152,13 @@ load_user_section(const uint8 *buf, const uint8 *buf_end, WASMModule *module,
 
 #if WASM_ENABLE_CUSTOM_NAME_SECTION != 0
     if (name_len == 4 && memcmp(p, "name", 4) == 0) {
-        char reason[128] = { 0 };
+        WASMError reason = { 0 };
 
         /* an error in a custom section is not one of the module */
         if (!handle_name_section(p + name_len, p_end, module,
-                                 is_load_from_file_buf, reason,
-                                 sizeof(reason))) {
+                                 is_load_from_file_buf, &reason)) {
             LOG_WARNING("warning: the rest of the name section is ignored: %s",
-                        reason);
+                        reason.text);
         }
         else {
             module->name_section_buf = buf;
@@ -6400,8 +6171,7 @@ load_user_section(const uint8 *buf, const uint8 *buf_end, WASMModule *module,
 #if WASM_ENABLE_BRANCH_HINTS != 0
     if (name_len == 25
         && memcmp((const char *)p, "metadata.code.branch_hint", 25) == 0) {
-        if (!handle_branch_hint_section(p + name_len, p_end, module, error_buf,
-                                        error_buf_size)) {
+        if (!handle_branch_hint_section(p + name_len, p_end, module, error)) {
             return false;
         }
         LOG_VERBOSE("Load branch hint section success.");
@@ -6417,7 +6187,7 @@ load_user_section(const uint8 *buf, const uint8 *buf_end, WASMModule *module,
 #if WASM_ENABLE_LOAD_CUSTOM_SECTION != 0
     {
         WASMCustomSection *section =
-            loader_malloc(sizeof(WASMCustomSection), error_buf, error_buf_size);
+            loader_malloc(sizeof(WASMCustomSection), error);
 
         if (!section) {
             return false;
@@ -6491,7 +6261,7 @@ typedef enum PrepareMode {
 typedef struct WASMLoaderContext WASMLoaderContext;
 
 static WASMLoaderContext *
-wasm_loader_ctx_create(char *error_buf, uint32 error_buf_size);
+wasm_loader_ctx_create(WASMError *error);
 
 static void
 wasm_loader_ctx_destroy(WASMLoaderContext *ctx);
@@ -6502,8 +6272,7 @@ wasm_loader_ctx_destroy(WASMLoaderContext *ctx);
 static bool
 wasm_loader_prepare_bytecode(WASMModule *module, WASMFunction *func,
                              uint32 cur_func_idx, PrepareMode mode,
-                             WASMLoaderContext *reused_ctx, char *error_buf,
-                             uint32 error_buf_size);
+                             WASMLoaderContext *reused_ctx, WASMError *error);
 
 #if WASM_ENABLE_FAST_INTERP != 0 && WASM_ENABLE_LABELS_AS_VALUES != 0
 void **
@@ -6544,7 +6313,7 @@ prepare_start_callees(WASMModule *module)
         || module->start_function < module->import_function_count)
         return;
     if (!(module->start_callees = loader_malloc(
-              (uint64)sizeof(uint32) * module->function_count, NULL, 0)))
+              (uint64)sizeof(uint32) * module->function_count, NULL)))
         return;
 
     module->start_callees_head = START_CALLEES_END;
@@ -6554,7 +6323,7 @@ prepare_start_callees(WASMModule *module)
         module->start_callees_head = module->start_callees[i];
         if (!wasm_loader_prepare_bytecode(module, module->functions[i], i,
                                           PREPARE_VALIDATE_AND_TRANSLATE, NULL,
-                                          NULL, 0))
+                                          NULL))
             break;
     }
 
@@ -6587,7 +6356,7 @@ let_reachable_tables_grow(WASMModule *module)
 
 static bool
 load_from_sections(WASMModule *module, WASMSection *sections,
-                   const LoadArgs *args, char *error_buf, uint32 error_buf_size)
+                   const LoadArgs *args, WASMError *error)
 {
     WASMExport *export;
     WASMSection *section = sections;
@@ -6643,68 +6412,60 @@ load_from_sections(WASMModule *module, WASMSection *sections,
             case SECTION_TYPE_USER:
                 /* unsupported user section, ignore it. */
                 if (!load_user_section(buf, buf_end, module,
-                                       reuse_const_strings, error_buf,
-                                       error_buf_size))
+                                       reuse_const_strings, error))
                     return false;
                 break;
             case SECTION_TYPE_TYPE:
-                if (!load_type_section(buf, buf_end, module, error_buf,
-                                       error_buf_size))
+                if (!load_type_section(buf, buf_end, module, error))
                     return false;
                 break;
             case SECTION_TYPE_IMPORT:
                 if (!load_import_section(buf, buf_end, module,
                                          reuse_const_strings, args->no_resolve,
-                                         error_buf, error_buf_size))
+                                         error))
                     return false;
                 break;
             case SECTION_TYPE_FUNC:
                 if (!load_function_section(buf, buf_end, buf_code, buf_code_end,
-                                           module, error_buf, error_buf_size))
+                                           module, error))
                     return false;
                 break;
             case SECTION_TYPE_TABLE:
-                if (!load_table_section(buf, buf_end, module, error_buf,
-                                        error_buf_size))
+                if (!load_table_section(buf, buf_end, module, error))
                     return false;
                 break;
             case SECTION_TYPE_MEMORY:
-                if (!load_memory_section(buf, buf_end, module, error_buf,
-                                         error_buf_size))
+                if (!load_memory_section(buf, buf_end, module, error))
                     return false;
                 break;
 #if WASM_ENABLE_TAGS != 0
             case SECTION_TYPE_TAG:
                 /* load tag declaration section */
                 if (!load_tag_section(buf, buf_end, buf_code, buf_code_end,
-                                      module, error_buf, error_buf_size))
+                                      module, error))
                     return false;
                 break;
 #endif
             case SECTION_TYPE_GLOBAL:
-                if (!load_global_section(buf, buf_end, module, error_buf,
-                                         error_buf_size))
+                if (!load_global_section(buf, buf_end, module, error))
                     return false;
                 break;
             case SECTION_TYPE_EXPORT:
                 if (!load_export_section(buf, buf_end, module,
-                                         reuse_const_strings, error_buf,
-                                         error_buf_size))
+                                         reuse_const_strings, error))
                     return false;
                 break;
             case SECTION_TYPE_START:
-                if (!load_start_section(buf, buf_end, module, error_buf,
-                                        error_buf_size))
+                if (!load_start_section(buf, buf_end, module, error))
                     return false;
                 break;
             case SECTION_TYPE_ELEM:
-                if (!load_table_segment_section(buf, buf_end, module, error_buf,
-                                                error_buf_size))
+                if (!load_table_segment_section(buf, buf_end, module, error))
                     return false;
                 break;
             case SECTION_TYPE_CODE:
                 if (!load_code_section(buf, buf_end, buf_func, buf_func_end,
-                                       module, error_buf, error_buf_size))
+                                       module, error))
                     return false;
                 break;
             case SECTION_TYPE_DATA:
@@ -6712,14 +6473,12 @@ load_from_sections(WASMModule *module, WASMSection *sections,
 #if WASM_ENABLE_BULK_MEMORY != 0
                                                has_datacount_section,
 #endif
-                                               clone_data_seg, error_buf,
-                                               error_buf_size))
+                                               clone_data_seg, error))
                     return false;
                 break;
 #if WASM_ENABLE_BULK_MEMORY != 0
             case SECTION_TYPE_DATACOUNT:
-                if (!load_datacount_section(buf, buf_end, module, error_buf,
-                                            error_buf_size))
+                if (!load_datacount_section(buf, buf_end, module, error))
                     return false;
                 has_datacount_section = true;
                 break;
@@ -6727,13 +6486,12 @@ load_from_sections(WASMModule *module, WASMSection *sections,
 #if WASM_ENABLE_STRINGREF != 0
             case SECTION_TYPE_STRINGREF:
                 if (!load_stringref_section(buf, buf_end, module,
-                                            reuse_const_strings, error_buf,
-                                            error_buf_size))
+                                            reuse_const_strings, error))
                     return false;
                 break;
 #endif
             default:
-                set_error_buf(error_buf, error_buf_size, "invalid section id");
+                set_error(error, "invalid section id");
                 return false;
         }
 
@@ -6741,9 +6499,9 @@ load_from_sections(WASMModule *module, WASMSection *sections,
     }
 
 #if WASM_ENABLE_BULK_MEMORY != 0
-    if (!check_data_count_consistency(
-            has_datacount_section, module->data_seg_count1,
-            module->data_seg_count, error_buf, error_buf_size)) {
+    if (!check_data_count_consistency(has_datacount_section,
+                                      module->data_seg_count1,
+                                      module->data_seg_count, error)) {
         return false;
     }
 #endif
@@ -6888,8 +6646,7 @@ load_from_sections(WASMModule *module, WASMSection *sections,
 #endif
         /* a translation hands parts of its context to the function */
         if (prepare_mode == PREPARE_VALIDATE && module->function_count > 0
-            && !(loader_ctx =
-                     wasm_loader_ctx_create(error_buf, error_buf_size)))
+            && !(loader_ctx = wasm_loader_ctx_create(error)))
             return false;
         for (i = 0; valid && i < module->function_count; i++) {
 #if WASM_ENABLE_LAZY_TRANSLATION != 0
@@ -6897,9 +6654,9 @@ load_from_sections(WASMModule *module, WASMSection *sections,
             if (module->functions[i]->code_compiled)
                 continue;
 #endif
-            valid = wasm_loader_prepare_bytecode(module, module->functions[i],
-                                                 i, prepare_mode, loader_ctx,
-                                                 error_buf, error_buf_size);
+            valid =
+                wasm_loader_prepare_bytecode(module, module->functions[i], i,
+                                             prepare_mode, loader_ctx, error);
         }
         wasm_loader_ctx_destroy(loader_ctx);
         if (!valid)
@@ -6910,8 +6667,7 @@ load_from_sections(WASMModule *module, WASMSection *sections,
         WASMFunction *func = module->functions[module->function_count - 1];
 
         if (func->code + func->code_size != buf_code_end) {
-            set_error_buf(error_buf, error_buf_size,
-                          "code section size mismatch");
+            set_error(error, "code section size mismatch");
             return false;
         }
     }
@@ -7002,8 +6758,7 @@ load_from_sections(WASMModule *module, WASMSection *sections,
     }
 
 #if WASM_ENABLE_MEMORY64 != 0
-    if (!check_memory64_flags_consistency(module, error_buf, error_buf_size,
-                                          false))
+    if (!check_memory64_flags_consistency(module, error, false))
         return false;
 #endif
 
@@ -7016,10 +6771,9 @@ load_from_sections(WASMModule *module, WASMSection *sections,
 }
 
 static WASMModule *
-create_module(WASMName name, char *error_buf, uint32 error_buf_size)
+create_module(WASMName name, WASMError *error)
 {
-    WASMModule *module =
-        loader_malloc(sizeof(WASMModule), error_buf, error_buf_size);
+    WASMModule *module = loader_malloc(sizeof(WASMModule), error);
     bh_list_status ret;
 
     if (!module) {
@@ -7048,18 +6802,18 @@ create_module(WASMName name, char *error_buf, uint32 error_buf_size)
 
 #if WASM_ENABLE_GC != 0
     /* for the common heap types */
-    if (!grow_ref_type_slots(module, 0, error_buf, error_buf_size))
+    if (!grow_ref_type_slots(module, 0, error))
         goto fail1;
 
     if (os_mutex_init(&module->rtt_type_lock)) {
-        set_error_buf(error_buf, error_buf_size, "init rtt type lock failed");
+        set_error_no_memory(error, "init rtt type lock failed");
         goto fail2;
     }
 #endif
 
 #if WASM_ENABLE_LAZY_TRANSLATION != 0
     if (os_mutex_init(&module->translate_lock) != 0) {
-        set_error_buf(error_buf, error_buf_size, "init translate lock failed");
+        set_error_no_memory(error, "init translate lock failed");
         goto fail_translate_lock;
     }
 #endif
@@ -7086,18 +6840,15 @@ fail1:
 }
 
 WASMModule *
-wasm_loader_load_from_sections(WASMSection *section_list, char *error_buf,
-                               uint32 error_buf_size)
+wasm_loader_load_from_sections(WASMSection *section_list, WASMError *error)
 {
     LoadArgs args = { 0 };
-    WASMModule *module =
-        create_module(wasm_name_of(""), error_buf, error_buf_size);
+    WASMModule *module = create_module(wasm_name_of(""), error);
     if (!module)
         return NULL;
 
     args.wasm_binary_freeable = true;
-    if (!load_from_sections(module, section_list, &args, error_buf,
-                            error_buf_size)) {
+    if (!load_from_sections(module, section_list, &args, error)) {
         wasm_loader_unload(module);
         return NULL;
     }
@@ -7160,7 +6911,7 @@ get_section_index(uint8 section_type)
 
 static bool
 create_sections(const uint8 *buf, uint32 size, WASMSection **p_section_list,
-                char *error_buf, uint32 error_buf_size)
+                WASMError *error)
 {
     WASMSection *section_list_end = NULL, *section;
     const uint8 *p = buf, *p_end = buf + size;
@@ -7181,9 +6932,8 @@ create_sections(const uint8 *buf, uint32 size, WASMSection **p_section_list,
                    and in prescribed order. */
                 if (last_section_index != (uint8)-1
                     && (section_index <= last_section_index)) {
-                    set_error_buf(error_buf, error_buf_size,
-                                  "unexpected content after last section or "
-                                  "junk after last section");
+                    set_error(error, "unexpected content after last section or "
+                                     "junk after last section");
                     return false;
                 }
                 last_section_index = section_index;
@@ -7193,19 +6943,16 @@ create_sections(const uint8 *buf, uint32 size, WASMSection **p_section_list,
                of the module */
             {
                 uint64 size64;
-                if (!read_leb((uint8 **)&p, p_end, 32, false, &size64,
-                              error_buf, error_buf_size))
+                if (!read_leb((uint8 **)&p, p_end, 32, false, &size64, error))
                     return false;
                 section_size = (uint32)size64;
             }
             if (section_size > (uintptr_t)(p_end - p)) {
-                set_error_buf(error_buf, error_buf_size,
-                              "length out of bounds");
+                set_error(error, "length out of bounds");
                 return false;
             }
 
-            if (!(section = loader_malloc(sizeof(WASMSection), error_buf,
-                                          error_buf_size))) {
+            if (!(section = loader_malloc(sizeof(WASMSection), error))) {
                 return false;
             }
 
@@ -7223,7 +6970,7 @@ create_sections(const uint8 *buf, uint32 size, WASMSection **p_section_list,
             p += section_size;
         }
         else {
-            set_error_buf(error_buf, error_buf_size, "invalid section id");
+            set_error(error, "invalid section id");
             return false;
         }
     }
@@ -7254,7 +7001,7 @@ static union {
 
 static bool
 load(const uint8 *buf, uint32 size, WASMModule *module, const LoadArgs *args,
-     char *error_buf, uint32 error_buf_size)
+     WASMError *error)
 {
     const uint8 *buf_end = buf + size;
     const uint8 *p = buf, *p_end = buf_end;
@@ -7267,7 +7014,7 @@ load(const uint8 *buf, uint32 size, WASMModule *module, const LoadArgs *args,
         exchange32((uint8 *)&magic_number);
 
     if (magic_number != WASM_MAGIC_NUMBER) {
-        set_error_buf(error_buf, error_buf_size, "magic header not detected");
+        set_error(error, "magic header not detected");
         return false;
     }
 
@@ -7277,15 +7024,14 @@ load(const uint8 *buf, uint32 size, WASMModule *module, const LoadArgs *args,
         exchange32((uint8 *)&version);
 
     if (version != WASM_CURRENT_VERSION) {
-        set_error_buf(error_buf, error_buf_size, "unknown binary version");
+        set_error(error, "unknown binary version");
         return false;
     }
 
     module->package_version = version;
 
-    if (!create_sections(buf, size, &section_list, error_buf, error_buf_size)
-        || !load_from_sections(module, section_list, args, error_buf,
-                               error_buf_size)) {
+    if (!create_sections(buf, size, &section_list, error)
+        || !load_from_sections(module, section_list, args, error)) {
         destroy_sections(section_list);
         return false;
     }
@@ -7306,7 +7052,7 @@ check_wasi_abi_compatibility(const WASMModule *module,
 #if WASM_ENABLE_MULTI_MODULE != 0
                              bool main_module,
 #endif
-                             char *error_buf, uint32 error_buf_size)
+                             WASMError *error)
 {
     /**
      * The ABI is only of the modules that import wasi APIs. In the others,
@@ -7341,14 +7087,13 @@ check_wasi_abi_compatibility(const WASMModule *module,
     /* (func (export "_start") (...) */
     start = wasm_loader_find_export(module, wasm_name_of(""),
                                     wasm_name_of("_start"), EXPORT_KIND_FUNC,
-                                    error_buf, error_buf_size);
+                                    error);
 
 #if WASM_ENABLE_MULTI_MODULE != 0
     /* filter out commands (with `_start`) cases, with wasi APIs or not */
     if (start && !main_module) {
-        set_error_buf(
-            error_buf, error_buf_size,
-            "a command (with _start function) can not be a sub-module");
+        set_error(error,
+                  "a command (with _start function) can not be a sub-module");
         return false;
     }
 #endif
@@ -7358,8 +7103,8 @@ check_wasi_abi_compatibility(const WASMModule *module,
 
     if (start) {
         if (start->index < import_function_count) {
-            set_error_buf(
-                error_buf, error_buf_size,
+            set_error(
+                error,
                 "the builtin _start function can not be an import function");
             return false;
         }
@@ -7367,22 +7112,22 @@ check_wasi_abi_compatibility(const WASMModule *module,
         func_type =
             module->functions[start->index - import_function_count]->func_type;
         if (func_type->param_count || func_type->result_count) {
-            set_error_buf(error_buf, error_buf_size,
-                          "the signature of builtin _start function is wrong");
+            set_error(error,
+                      "the signature of builtin _start function is wrong");
             return false;
         }
     }
     else {
         /* (func (export "_initialize") (...) */
-        initialize = wasm_loader_find_export(
-            module, wasm_name_of(""), wasm_name_of("_initialize"),
-            EXPORT_KIND_FUNC, error_buf, error_buf_size);
+        initialize = wasm_loader_find_export(module, wasm_name_of(""),
+                                             wasm_name_of("_initialize"),
+                                             EXPORT_KIND_FUNC, error);
 
         if (initialize) {
             if (initialize->index < import_function_count) {
-                set_error_buf(error_buf, error_buf_size,
-                              "the builtin _initialize function can not be an "
-                              "import function");
+                set_error(error,
+                          "the builtin _initialize function can not be an "
+                          "import function");
                 return false;
             }
 
@@ -7390,8 +7135,8 @@ check_wasi_abi_compatibility(const WASMModule *module,
                 module->functions[initialize->index - import_function_count]
                     ->func_type;
             if (func_type->param_count || func_type->result_count) {
-                set_error_buf(
-                    error_buf, error_buf_size,
+                set_error(
+                    error,
                     "the signature of builtin _initialize function is wrong");
                 return false;
             }
@@ -7411,7 +7156,7 @@ check_wasi_abi_compatibility(const WASMModule *module,
 
     memory = wasm_loader_find_export(module, wasm_name_of(""),
                                      wasm_name_of("memory"), EXPORT_KIND_MEMORY,
-                                     error_buf, error_buf_size);
+                                     error);
     if (!memory
 #if WASM_ENABLE_LIB_WASI_THREADS != 0
         /*
@@ -7426,8 +7171,8 @@ check_wasi_abi_compatibility(const WASMModule *module,
         && module->import_memory_count == 0
 #endif
     ) {
-        set_error_buf(error_buf, error_buf_size,
-                      "a module with WASI apis must export memory by default");
+        set_error(error,
+                  "a module with WASI apis must export memory by default");
         return false;
     }
 
@@ -7440,10 +7185,9 @@ wasm_loader_load(uint8 *buf, uint32 size,
 #if WASM_ENABLE_MULTI_MODULE != 0
                  bool main_module,
 #endif
-                 const LoadArgs *args, char *error_buf, uint32 error_buf_size)
+                 const LoadArgs *args, WASMError *error)
 {
-    WASMModule *module =
-        create_module(wasm_name_of(args->name), error_buf, error_buf_size);
+    WASMModule *module = create_module(wasm_name_of(args->name), error);
     if (!module) {
         return NULL;
     }
@@ -7453,7 +7197,7 @@ wasm_loader_load(uint8 *buf, uint32 size,
     module->load_size = size;
 #endif
 
-    if (!load(buf, size, module, args, error_buf, error_buf_size)) {
+    if (!load(buf, size, module, args, error)) {
         goto fail;
     }
 
@@ -7463,7 +7207,7 @@ wasm_loader_load(uint8 *buf, uint32 size,
 #if WASM_ENABLE_MULTI_MODULE != 0
                                       main_module,
 #endif
-                                      error_buf, error_buf_size)) {
+                                      error)) {
         goto fail;
     }
 #endif
@@ -7698,9 +7442,8 @@ wasm_loader_find_block_addr(WASMExecEnv *exec_env, BlockAddr *block_addr_cache,
 {
     const uint8 *p = start_addr, *p_end = code_end_addr;
     uint8 *else_addr = NULL;
-    char error_buf[128];
+    WASMError errors, *error = &errors;
     uint32 block_nested_depth = 1, count, i, j, t;
-    uint32 error_buf_size = sizeof(error_buf);
     uint8 opcode, u8;
     /* zeroed only before the code is read: a hit of the cache, or of
        block_ends, is most of the calls */
@@ -8918,14 +8661,13 @@ struct WASMLoaderContext {
         }                                                                 \
     } while (0)
 
-#define CHECK_CSP_POP()                                             \
-    do {                                                            \
-        if (ctx->csp_num < 1) {                                     \
-            set_error_buf(error_buf, error_buf_size,                \
-                          "type mismatch: "                         \
-                          "expect data but block stack was empty"); \
-            goto fail;                                              \
-        }                                                           \
+#define CHECK_CSP_POP()                                                \
+    do {                                                               \
+        if (ctx->csp_num < 1) {                                        \
+            set_error(error, "type mismatch: "                         \
+                             "expect data but block stack was empty"); \
+            goto fail;                                                 \
+        }                                                              \
     } while (0)
 
 #if defined(__GNUC__) || defined(__clang__)
@@ -8952,8 +8694,7 @@ struct WASMLoaderContext {
 
 /* Make room for needed more cells, which the stack doesn't have */
 static WASM_NOINLINE bool
-grow_frame_offset(WASMLoaderContext *ctx, uint32 needed, char *error_buf,
-                  uint32 error_buf_size)
+grow_frame_offset(WASMLoaderContext *ctx, uint32 needed, WASMError *error)
 {
     uint32 cell_num = (uint32)(ctx->frame_offset - ctx->frame_offset_bottom);
     uint32 size = align_uint((cell_num + needed) * (uint32)sizeof(int16), 16);
@@ -9040,7 +8781,7 @@ free_all_label_param_frame_offsets(BranchBlock *frame_csp, uint32 csp_num)
 #if WASM_ENABLE_GC != 0
 static bool
 wasm_loader_init_local_use_masks(WASMLoaderContext *ctx, uint32 local_count,
-                                 char *error_buf, uint32 error_buf_size)
+                                 WASMError *error)
 {
     BranchBlock *current_csp = ctx->frame_csp - 1;
     uint32 local_mask_size;
@@ -9052,7 +8793,7 @@ wasm_loader_init_local_use_masks(WASMLoaderContext *ctx, uint32 local_count,
     if (!current_csp->local_use_mask) {
         local_mask_size = (local_count + 7) / 8;
         if (!(current_csp->local_use_mask =
-                  loader_malloc(local_mask_size, error_buf, error_buf_size))) {
+                  loader_malloc(local_mask_size, error))) {
             return false;
         }
         current_csp->local_use_mask_size = local_mask_size;
@@ -9206,32 +8947,31 @@ wasm_loader_ctx_destroy(WASMLoaderContext *ctx)
 }
 
 static WASMLoaderContext *
-wasm_loader_ctx_create(char *error_buf, uint32 error_buf_size)
+wasm_loader_ctx_create(WASMError *error)
 {
     WASMLoaderContext *loader_ctx =
-        loader_malloc(sizeof(WASMLoaderContext), error_buf, error_buf_size);
+        loader_malloc(sizeof(WASMLoaderContext), error);
     if (!loader_ctx)
         return NULL;
 
     loader_ctx->frame_ref_size = 32;
-    if (!(loader_ctx->frame_ref_bottom = loader_ctx->frame_ref = loader_malloc(
-              loader_ctx->frame_ref_size, error_buf, error_buf_size)))
+    if (!(loader_ctx->frame_ref_bottom = loader_ctx->frame_ref =
+              loader_malloc(loader_ctx->frame_ref_size, error)))
         goto fail;
     loader_ctx->frame_ref_boundary = loader_ctx->frame_ref_bottom + 32;
 
 #if WASM_ENABLE_GC != 0
     loader_ctx->frame_reftype_map_size = sizeof(WASMRefTypeMap) * 16;
     if (!(loader_ctx->frame_reftype_map_bottom = loader_ctx->frame_reftype_map =
-              loader_malloc(loader_ctx->frame_reftype_map_size, error_buf,
-                            error_buf_size)))
+              loader_malloc(loader_ctx->frame_reftype_map_size, error)))
         goto fail;
     loader_ctx->frame_reftype_map_boundary =
         loader_ctx->frame_reftype_map_bottom + 16;
 #endif
 
     loader_ctx->frame_csp_size = sizeof(BranchBlock) * 8;
-    if (!(loader_ctx->frame_csp_bottom = loader_ctx->frame_csp = loader_malloc(
-              loader_ctx->frame_csp_size, error_buf, error_buf_size)))
+    if (!(loader_ctx->frame_csp_bottom = loader_ctx->frame_csp =
+              loader_malloc(loader_ctx->frame_csp_size, error)))
         goto fail;
     loader_ctx->frame_csp_boundary = loader_ctx->frame_csp_bottom + 8;
     return loader_ctx;
@@ -9263,7 +9003,7 @@ wasm_loader_ctx_reset(WASMLoaderContext *ctx)
 /* Set the context, a new one or one that was reset, to load the function */
 static bool
 wasm_loader_ctx_init(WASMLoaderContext *loader_ctx, WASMFunction *func,
-                     PrepareMode mode, char *error_buf, uint32 error_buf_size)
+                     PrepareMode mode, WASMError *error)
 {
 #if WASM_ENABLE_FAST_INTERP != 0
     loader_ctx->validate_only = mode == PREPARE_VALIDATE;
@@ -9274,22 +9014,19 @@ wasm_loader_ctx_init(WASMLoaderContext *loader_ctx, WASMFunction *func,
     if (!loader_ctx->validate_only) {
         loader_ctx->frame_offset_size = sizeof(int16) * 32;
         if (!(loader_ctx->frame_offset_bottom = loader_ctx->frame_offset =
-                  loader_malloc(loader_ctx->frame_offset_size, error_buf,
-                                error_buf_size)))
+                  loader_malloc(loader_ctx->frame_offset_size, error)))
             return false;
         loader_ctx->frame_offset_boundary =
             loader_ctx->frame_offset_bottom + 32;
 
         loader_ctx->const_table_bits = 4;
         if (!(loader_ctx->consts = loader_malloc(
-                  sizeof(LoaderConst) << loader_ctx->const_table_bits,
-                  error_buf, error_buf_size)))
+                  sizeof(LoaderConst) << loader_ctx->const_table_bits, error)))
             return false;
     }
 
     if (func->param_cell_num >= (int32)INT16_MAX - func->local_cell_num) {
-        set_error_buf(error_buf, error_buf_size,
-                      "fast interpreter offset overflow");
+        set_error(error, "fast interpreter offset overflow");
         return false;
     }
 
@@ -9309,8 +9046,7 @@ wasm_loader_ctx_init(WASMLoaderContext *loader_ctx, WASMFunction *func,
    nullable. */
 static bool
 init_local_ref_types(WASMLoaderContext *ctx, const WASMFunction *func,
-                     uint32 *p_mask_count, char *error_buf,
-                     uint32 error_buf_size)
+                     uint32 *p_mask_count, WASMError *error)
 {
     const WASMFuncType *type = func->func_type;
     const WASMRefTypeMap *map;
@@ -9326,8 +9062,8 @@ init_local_ref_types(WASMLoaderContext *ctx, const WASMFunction *func,
         if (ctx->local_ref_types)
             wasm_runtime_free(ctx->local_ref_types);
         ctx->local_ref_type_max = 0;
-        if (!(ctx->local_ref_types = loader_malloc(
-                  sizeof(WASMRefType *) * count, error_buf, error_buf_size)))
+        if (!(ctx->local_ref_types =
+                  loader_malloc(sizeof(WASMRefType *) * count, error)))
             return false;
         ctx->local_ref_type_max = (uint32)count;
     }
@@ -9350,7 +9086,7 @@ init_local_ref_types(WASMLoaderContext *ctx, const WASMFunction *func,
 /* Zero the counts of the accesses to each memory, if there are several */
 static bool
 init_memory_access_counts(WASMLoaderContext *ctx, const WASMModule *module,
-                          char *error_buf, uint32 error_buf_size)
+                          WASMError *error)
 {
     uint32 count = module->import_memory_count + module->memory_count;
 
@@ -9358,8 +9094,7 @@ init_memory_access_counts(WASMLoaderContext *ctx, const WASMModule *module,
         memset(ctx->memory_access_counts, 0, sizeof(uint32) * count);
     else if (count > 1
              && !(ctx->memory_access_counts =
-                      loader_malloc(sizeof(uint32) * (uint64)count, error_buf,
-                                    error_buf_size)))
+                      loader_malloc(sizeof(uint32) * (uint64)count, error)))
         return false;
     return true;
 }
@@ -9379,8 +9114,7 @@ number_cell_num(uint8 type)
 }
 
 static bool
-check_stack_push(WASMLoaderContext *ctx, uint8 type, char *error_buf,
-                 uint32 error_buf_size)
+check_stack_push(WASMLoaderContext *ctx, uint8 type, WASMError *error)
 {
     uint32 cell_num_needed = wasm_value_type_cell_num(type);
 
@@ -9437,12 +9171,12 @@ push_frame_ref_slow(WASMLoaderContext *ctx, uint8 type,
 #if WASM_ENABLE_GC != 0
                     WASMRefType *ref_type_canon,
 #endif
-                    char *error_buf, uint32 error_buf_size)
+                    WASMError *error)
 {
     uint32 type_cell_num = wasm_value_type_cell_num(type);
     uint32 i;
 
-    if (!check_stack_push(ctx, type, error_buf, error_buf_size))
+    if (!check_stack_push(ctx, type, error))
         return false;
 
 #if WASM_ENABLE_GC != 0
@@ -9452,8 +9186,8 @@ push_frame_ref_slow(WASMLoaderContext *ctx, uint8 type,
 
         bh_assert(!ref_type || known_ref_type(ctx) == ref_type);
         if (!ref_type
-            && !(ref_type = reftype_set_insert(ctx->module, ctx->ref_type_tmp,
-                                               error_buf, error_buf_size)))
+            && !(ref_type =
+                     reftype_set_insert(ctx->module, ctx->ref_type_tmp, error)))
             return false;
 
         ctx->frame_reftype_map->index = ctx->stack_cell_num;
@@ -9470,8 +9204,7 @@ push_frame_ref_slow(WASMLoaderContext *ctx, uint8 type,
     if (ctx->stack_cell_num > ctx->max_stack_cell_num) {
         ctx->max_stack_cell_num = ctx->stack_cell_num;
         if (ctx->max_stack_cell_num > UINT16_MAX) {
-            set_error_buf(error_buf, error_buf_size,
-                          "operand stack depth limit exceeded");
+            set_error(error, "operand stack depth limit exceeded");
             return false;
         }
     }
@@ -9479,8 +9212,7 @@ push_frame_ref_slow(WASMLoaderContext *ctx, uint8 type,
 }
 
 static bool
-wasm_loader_push_frame_ref(WASMLoaderContext *ctx, uint8 type, char *error_buf,
-                           uint32 error_buf_size)
+wasm_loader_push_frame_ref(WASMLoaderContext *ctx, uint8 type, WASMError *error)
 {
     uint32 type_cell_num = number_cell_num(type);
 #if WASM_ENABLE_GC != 0
@@ -9522,7 +9254,7 @@ wasm_loader_push_frame_ref(WASMLoaderContext *ctx, uint8 type, char *error_buf,
 #if WASM_ENABLE_GC != 0
                                ref_type_canon,
 #endif
-                               error_buf, error_buf_size);
+                               error);
 }
 
 static bool
@@ -9535,7 +9267,7 @@ check_stack_top_values(WASMLoaderContext *ctx, uint8 *frame_ref,
 #if WASM_ENABLE_GC != 0
                        WASMRefType *ref_type,
 #endif
-                       char *error_buf, uint32 error_buf_size)
+                       WASMError *error)
 {
     int32 type_cell_num = (int32)wasm_value_type_cell_num(type), i;
 #if WASM_ENABLE_GC != 0
@@ -9543,17 +9275,15 @@ check_stack_top_values(WASMLoaderContext *ctx, uint8 *frame_ref,
 #endif
 
     if (stack_cell_num < type_cell_num) {
-        set_error_buf(error_buf, error_buf_size,
-                      "type mismatch: expect data but stack was empty");
+        set_error(error, "type mismatch: expect data but stack was empty");
         return false;
     }
 
 #if WASM_ENABLE_GC == 0
     for (i = 0; i < type_cell_num; i++) {
         if (*(frame_ref - 1 - i) != type) {
-            set_error_buf_v(error_buf, error_buf_size, "%s%s%s",
-                            "type mismatch: expect ",
-                            wasm_loader_type_name(type), " but got other");
+            set_error_v(error, "%s%s%s", "type mismatch: expect ",
+                        wasm_loader_type_name(type), " but got other");
             return false;
         }
     }
@@ -9565,16 +9295,14 @@ check_stack_top_values(WASMLoaderContext *ctx, uint8 *frame_ref,
     if (!wasm_reftype_is_subtype_of(*(frame_ref - 1), frame_reftype, type,
                                     ref_type, ctx->module->types,
                                     ctx->module->type_count)) {
-        set_error_buf_v(error_buf, error_buf_size, "%s%s%s",
-                        "type mismatch: expect ", wasm_loader_type_name(type),
-                        " but got other");
+        set_error_v(error, "%s%s%s", "type mismatch: expect ",
+                    wasm_loader_type_name(type), " but got other");
         return false;
     }
     for (i = 0; i < type_cell_num - 1; i++) {
         if (*(frame_ref - 2 - i) != *(frame_ref - 1)) {
-            set_error_buf_v(error_buf, error_buf_size, "%s%s%s",
-                            "type mismatch: expect ",
-                            wasm_loader_type_name(type), " but got other");
+            set_error_v(error, "%s%s%s", "type mismatch: expect ",
+                        wasm_loader_type_name(type), " but got other");
             return false;
         }
     }
@@ -9584,8 +9312,7 @@ check_stack_top_values(WASMLoaderContext *ctx, uint8 *frame_ref,
 }
 
 static bool
-check_stack_pop(WASMLoaderContext *ctx, uint8 type, char *error_buf,
-                uint32 error_buf_size)
+check_stack_pop(WASMLoaderContext *ctx, uint8 type, WASMError *error)
 {
     int32 block_stack_cell_num =
         (int32)(ctx->stack_cell_num - (ctx->frame_csp - 1)->stack_cell_num);
@@ -9604,9 +9331,8 @@ check_stack_pop(WASMLoaderContext *ctx, uint8 type, char *error_buf,
         if (top_type == VALUE_TYPE_ANY_REF) {
             if (type == VALUE_TYPE_ANY_REF || wasm_is_type_reftype(type))
                 return true;
-            set_error_buf_v(error_buf, error_buf_size, "%s%s%s",
-                            "type mismatch: expect ",
-                            wasm_loader_type_name(type), " but got other");
+            set_error_v(error, "%s%s%s", "type mismatch: expect ",
+                        wasm_loader_type_name(type), " but got other");
             return false;
         }
 #endif
@@ -9641,7 +9367,7 @@ check_stack_pop(WASMLoaderContext *ctx, uint8 type, char *error_buf,
 #if WASM_ENABLE_GC != 0
                                 ctx->ref_type_tmp,
 #endif
-                                error_buf, error_buf_size)) {
+                                error)) {
         return false;
     }
 
@@ -9651,8 +9377,7 @@ check_stack_pop(WASMLoaderContext *ctx, uint8 type, char *error_buf,
 /* What wasm_loader_pop_frame_ref leaves: a subtype, a polymorphic stack or an
    error */
 static WASM_NOINLINE bool
-pop_frame_ref_slow(WASMLoaderContext *ctx, uint8 type, char *error_buf,
-                   uint32 error_buf_size)
+pop_frame_ref_slow(WASMLoaderContext *ctx, uint8 type, WASMError *error)
 {
     BranchBlock *cur_block = ctx->frame_csp - 1;
     int32 available_stack_cell =
@@ -9667,7 +9392,7 @@ pop_frame_ref_slow(WASMLoaderContext *ctx, uint8 type, char *error_buf,
     if (type == VALUE_TYPE_VOID)
         return true;
 
-    if (!check_stack_pop(ctx, type, error_buf, error_buf_size))
+    if (!check_stack_pop(ctx, type, error))
         return false;
 
     bh_assert(available_stack_cell > 0);
@@ -9687,8 +9412,7 @@ pop_frame_ref_slow(WASMLoaderContext *ctx, uint8 type, char *error_buf,
 }
 
 static bool
-wasm_loader_pop_frame_ref(WASMLoaderContext *ctx, uint8 type, char *error_buf,
-                          uint32 error_buf_size)
+wasm_loader_pop_frame_ref(WASMLoaderContext *ctx, uint8 type, WASMError *error)
 {
     BranchBlock *cur_block = ctx->frame_csp - 1;
     int32 available_stack_cell =
@@ -9733,15 +9457,14 @@ wasm_loader_pop_frame_ref(WASMLoaderContext *ctx, uint8 type, char *error_buf,
     }
 #endif
 
-    return pop_frame_ref_slow(ctx, type, error_buf, error_buf_size);
+    return pop_frame_ref_slow(ctx, type, error);
 }
 
 #if WASM_ENABLE_GC != 0
 /* Get the stack top element of current block */
 static bool
 wasm_loader_get_frame_ref_top(WASMLoaderContext *ctx, uint8 *p_type,
-                              WASMRefType **p_ref_type, char *error_buf,
-                              uint32 error_buf_size)
+                              WASMRefType **p_ref_type, WASMError *error)
 {
     BranchBlock *cur_block = ctx->frame_csp - 1;
     int32 available_stack_cell =
@@ -9755,9 +9478,8 @@ wasm_loader_get_frame_ref_top(WASMLoaderContext *ctx, uint8 *p_type,
             return true;
         }
         else {
-            set_error_buf(
-                error_buf, error_buf_size,
-                "type mismatch: expect data but block stack was empty");
+            set_error(error,
+                      "type mismatch: expect data but block stack was empty");
             return false;
         }
     }
@@ -9778,30 +9500,27 @@ wasm_loader_get_frame_ref_top(WASMLoaderContext *ctx, uint8 *p_type,
 #if WASM_ENABLE_FAST_INTERP != 0
 static bool
 wasm_loader_pop_frame_ref_offset(WASMLoaderContext *ctx, uint8 type,
-                                 char *error_buf, uint32 error_buf_size);
+                                 WASMError *error);
 #endif
 
 /* Check whether the stack top elem is a heap object, and if yes,
    pop and return it. Its type in dead code may be VALUE_TYPE_ANY_REF. */
 static bool
 wasm_loader_pop_heap_obj(WASMLoaderContext *ctx, uint8 *p_type,
-                         WASMRefType *ref_ht_ret, char *error_buf,
-                         uint32 error_buf_size)
+                         WASMRefType *ref_ht_ret, WASMError *error)
 {
     uint8 type = 0;
     WASMRefType *ref_type = NULL;
 
     /* Get stack top element */
-    if (!wasm_loader_get_frame_ref_top(ctx, &type, &ref_type, error_buf,
-                                       error_buf_size)) {
+    if (!wasm_loader_get_frame_ref_top(ctx, &type, &ref_type, error)) {
         return false;
     }
 
     if (!is_any_type(type) /* block isn't in stack polymorphic state */
         /* stack top isn't a ref type */
         && !wasm_is_type_reftype(type)) {
-        set_error_buf(error_buf, error_buf_size,
-                      "type mismatch: expect heap object but got others");
+        set_error(error, "type mismatch: expect heap object but got others");
         return false;
     }
 
@@ -9812,12 +9531,11 @@ wasm_loader_pop_heap_obj(WASMLoaderContext *ctx, uint8 *p_type,
     }
 
 #if WASM_ENABLE_FAST_INTERP != 0
-    if (!wasm_loader_pop_frame_ref_offset(ctx, type, error_buf,
-                                          error_buf_size)) {
+    if (!wasm_loader_pop_frame_ref_offset(ctx, type, error)) {
         return false;
     }
 #else
-    if (!wasm_loader_pop_frame_ref(ctx, type, error_buf, error_buf_size)) {
+    if (!wasm_loader_pop_frame_ref(ctx, type, error)) {
         return false;
     }
 #endif
@@ -9835,14 +9553,12 @@ wasm_loader_pop_heap_obj(WASMLoaderContext *ctx, uint8 *p_type,
    and if yes, pop it and return the converted (ref ht) */
 static bool
 wasm_loader_pop_nullable_ht(WASMLoaderContext *ctx, uint8 *p_type,
-                            WASMRefType *ref_ht_ret, char *error_buf,
-                            uint32 error_buf_size)
+                            WASMRefType *ref_ht_ret, WASMError *error)
 {
     uint8 type = 0;
     WASMRefType ref_type = { 0 };
 
-    if (!wasm_loader_pop_heap_obj(ctx, &type, &ref_type, error_buf,
-                                  error_buf_size)) {
+    if (!wasm_loader_pop_heap_obj(ctx, &type, &ref_type, error)) {
         return false;
     }
 
@@ -9872,15 +9588,14 @@ wasm_loader_pop_nullable_ht(WASMLoaderContext *ctx, uint8 *p_type,
 
 static bool
 wasm_loader_push_pop_frame_ref(WASMLoaderContext *ctx, uint8 pop_cnt,
-                               uint8 type_push, uint8 type_pop, char *error_buf,
-                               uint32 error_buf_size)
+                               uint8 type_push, uint8 type_pop,
+                               WASMError *error)
 {
     for (int i = 0; i < pop_cnt; i++) {
-        if (!wasm_loader_pop_frame_ref(ctx, type_pop, error_buf,
-                                       error_buf_size))
+        if (!wasm_loader_pop_frame_ref(ctx, type_pop, error))
             return false;
     }
-    if (!wasm_loader_push_frame_ref(ctx, type_push, error_buf, error_buf_size))
+    if (!wasm_loader_push_frame_ref(ctx, type_push, error))
         return false;
     return true;
 }
@@ -9888,7 +9603,7 @@ wasm_loader_push_pop_frame_ref(WASMLoaderContext *ctx, uint8 pop_cnt,
 static bool
 wasm_loader_push_frame_csp(WASMLoaderContext *ctx, uint8 label_type,
                            BlockType block_type, uint8 *start_addr,
-                           char *error_buf, uint32 error_buf_size)
+                           WASMError *error)
 {
     CHECK_CSP_PUSH();
     memset(ctx->frame_csp, 0, sizeof(BranchBlock));
@@ -9917,8 +9632,7 @@ wasm_loader_push_frame_csp(WASMLoaderContext *ctx, uint8 label_type,
     if (ctx->csp_num > ctx->max_csp_num) {
         ctx->max_csp_num = ctx->csp_num;
         if (ctx->max_csp_num > UINT16_MAX) {
-            set_error_buf(error_buf, error_buf_size,
-                          "label stack depth limit exceeded");
+            set_error(error, "label stack depth limit exceeded");
             return false;
         }
     }
@@ -9928,8 +9642,7 @@ fail:
 }
 
 static bool
-wasm_loader_pop_frame_csp(WASMLoaderContext *ctx, char *error_buf,
-                          uint32 error_buf_size)
+wasm_loader_pop_frame_csp(WASMLoaderContext *ctx, WASMError *error)
 {
     CHECK_CSP_POP();
 #if WASM_ENABLE_FAST_INTERP != 0
@@ -9951,8 +9664,7 @@ fail:
 /* Give the block just pushed an entry, with start, the key of the
    interpreter's cache, an offset in code */
 static bool
-add_block_end(WASMLoaderContext *ctx, uint32 start, char *error_buf,
-              uint32 error_buf_size)
+add_block_end(WASMLoaderContext *ctx, uint32 start, WASMError *error)
 {
     WASMBlockEnd entry = { start, 0, 0 };
 
@@ -10038,8 +9750,7 @@ is_gc_safepoint(uint8 opcode, const uint8 *p, const uint8 *p_end)
    is never the GC's to find; in the classic one, where they are on the
    operand stack. */
 static bool
-gc_stack_map_begin(WASMLoaderContext *ctx, uint32 code_start, char *error_buf,
-                   uint32 error_buf_size)
+gc_stack_map_begin(WASMLoaderContext *ctx, uint32 code_start, WASMError *error)
 {
     WASMGCStackMap *map;
     uint16 *run, *cells;
@@ -10189,15 +9900,14 @@ gc_stack_map_end(WASMLoaderContext *ctx, uint32 code_end)
 #define emit_empty_label_addr_and_frame_ip(type)                            \
     do {                                                                    \
         if (!emit_target(loader_ctx, loader_ctx->frame_csp - 1, type, NULL, \
-                         error_buf, error_buf_size))                        \
+                         error))                                            \
             goto fail;                                                      \
     } while (0)
 
-#define emit_br_info(frame_csp, is_br)                                         \
-    do {                                                                       \
-        if (!wasm_loader_emit_br_info(loader_ctx, frame_csp, is_br, error_buf, \
-                                      error_buf_size))                         \
-            goto fail;                                                         \
+#define emit_br_info(frame_csp, is_br)                                      \
+    do {                                                                    \
+        if (!wasm_loader_emit_br_info(loader_ctx, frame_csp, is_br, error)) \
+            goto fail;                                                      \
     } while (0)
 
 /* Whether the handler of an instruction writes its result after it reads the
@@ -10261,15 +9971,14 @@ writes_result_last(const LoaderInstr *instr)
             loader_ctx->frame_offset - wasm_value_type_cell_num(local_type)); \
     } while (0)
 
-#define GET_CONST_OFFSET(type, val)                                         \
-    do {                                                                    \
-        if (VALIDATE_ONLY(loader_ctx))                                      \
-            /* any offset but 0, which would emit the constant */           \
-            operand_offset = -1;                                            \
-        else if (!(wasm_loader_get_const_offset(loader_ctx, type, &val,     \
-                                                &operand_offset, error_buf, \
-                                                error_buf_size)))           \
-            goto fail;                                                      \
+#define GET_CONST_OFFSET(type, val)                                       \
+    do {                                                                  \
+        if (VALIDATE_ONLY(loader_ctx))                                    \
+            /* any offset but 0, which would emit the constant */         \
+            operand_offset = -1;                                          \
+        else if (!(wasm_loader_get_const_offset(loader_ctx, type, &val,   \
+                                                &operand_offset, error))) \
+            goto fail;                                                    \
     } while (0)
 
 #define emit_operand(ctx, offset)            \
@@ -10345,7 +10054,7 @@ wasm_loader_ctx_reinit(WASMLoaderContext *ctx)
     }
     else {
         if (!(ctx->code_compiled = ctx->p_code_compiled =
-                  loader_malloc(ctx->code_compiled_peak_size, NULL, 0)))
+                  loader_malloc(ctx->code_compiled_peak_size, NULL)))
             return false;
         ctx->p_code_compiled_end =
             ctx->p_code_compiled + ctx->code_compiled_peak_size;
@@ -10483,7 +10192,7 @@ add_code_start_cost(uint32 *costs, uint32 offset, uint32 cost)
 
 /* Record that the code holds an address of the code at p_code_compiled */
 static bool
-add_code_ptr(WASMLoaderContext *ctx, char *error_buf, uint32 error_buf_size)
+add_code_ptr(WASMLoaderContext *ctx, WASMError *error)
 {
     if (!ctx->one_traverse)
         return true;
@@ -10566,8 +10275,7 @@ alloc_code(WASMLoaderContext *ctx, uint32 size)
 /* Move the code of the only traverse to a block of its size, and the preserved
    locals to the cells after those of the operands */
 static bool
-relocate_code(WASMLoaderContext *ctx, uint32 size, char *error_buf,
-              uint32 error_buf_size)
+relocate_code(WASMLoaderContext *ctx, uint32 size, WASMError *error)
 {
     uint8 *code_old = ctx->code_compiled, *code, *ptr;
     int32 distance = ctx->preserved_local_offset - ctx->max_dynamic_offset;
@@ -10575,7 +10283,7 @@ relocate_code(WASMLoaderContext *ctx, uint32 size, char *error_buf,
 
 #define RELOCATE(ptr) (code + ((uint8 *)(ptr) - code_old))
     if (!(code = alloc_code(ctx, size))) {
-        set_error_buf(error_buf, error_buf_size, "allocate memory failed");
+        set_error_no_memory(error, "allocate memory failed");
         return false;
     }
     code += ctx->code_padding;
@@ -10620,8 +10328,7 @@ relocate_code(WASMLoaderContext *ctx, uint32 size, char *error_buf,
 /* The cells of the constants in *p_consts, in the order of their offsets, or
    NULL without any */
 static bool
-create_consts(const WASMLoaderContext *ctx, uint8 **p_consts, char *error_buf,
-              uint32 error_buf_size)
+create_consts(const WASMLoaderContext *ctx, uint8 **p_consts, WASMError *error)
 {
     uint8 *consts;
     uint32 i;
@@ -10630,7 +10337,7 @@ create_consts(const WASMLoaderContext *ctx, uint8 **p_consts, char *error_buf,
     if (ctx->const_cell_num == 0)
         return true;
     if (!(consts = loader_malloc((uint64)sizeof(uint32) * ctx->const_cell_num,
-                                 error_buf, error_buf_size)))
+                                 error)))
         return false;
     for (i = 0; i < 1u << ctx->const_table_bits; i++) {
         const LoaderConst *c = ctx->consts + i;
@@ -10653,7 +10360,7 @@ create_consts(const WASMLoaderContext *ctx, uint8 **p_consts, char *error_buf,
    stack maps and its EH tables */
 static bool
 finish_translation(WASMLoaderContext *loader_ctx, WASMFunction *func,
-                   char *error_buf, uint32 error_buf_size)
+                   WASMError *error)
 {
     /* The second traverse may emit less than the first measured */
     uint32 code_compiled_size =
@@ -10663,14 +10370,13 @@ finish_translation(WASMLoaderContext *loader_ctx, WASMFunction *func,
     /* what can fail comes first, so a failure leaves the function as
        it was, and its next call translates it again */
     if (loader_ctx->one_traverse
-        && !relocate_code(loader_ctx, code_compiled_size, error_buf,
-                          error_buf_size))
+        && !relocate_code(loader_ctx, code_compiled_size, error))
         return false;
-    if (!create_consts(loader_ctx, &consts, error_buf, error_buf_size))
+    if (!create_consts(loader_ctx, &consts, error))
         return false;
 
 #if WASM_ENABLE_GC != 0
-    if (!create_local_ref_marks(func, error_buf, error_buf_size)) {
+    if (!create_local_ref_marks(func, error)) {
         if (consts)
             wasm_runtime_free(consts);
         return false;
@@ -10778,8 +10484,7 @@ wasm_loader_emit_uint32(WASMLoaderContext *ctx, uint32 value)
 static WASM_NOINLINE void
 add_preserved_use(WASMLoaderContext *ctx)
 {
-    char *error_buf = NULL;
-    uint32 error_buf_size = 0;
+    WASMError *error = NULL;
 
     GROW_ARRAY(ctx->preserved_uses, ctx->preserved_use_count,
                ctx->preserved_use_max, 32);
@@ -10965,11 +10670,11 @@ wasm_loader_hot_memidx(const WASMLoaderContext *ctx, uint32 memory_count)
    one before each block that starts with such an operand */
 static bool
 mark_local_set_in_block(WASMLoaderContext *ctx, uint32 local_offset,
-                        char *error_buf, uint32 error_buf_size)
+                        WASMError *error)
 {
     if (!ctx->locals_set_in_blocks
-        && !(ctx->locals_set_in_blocks = loader_malloc(
-                 ctx->start_dynamic_offset, error_buf, error_buf_size)))
+        && !(ctx->locals_set_in_blocks =
+                 loader_malloc(ctx->start_dynamic_offset, error)))
         return false;
     if (!ctx->locals_set_in_blocks[local_offset]) {
         /* a traverse after one that measured finds none */
@@ -11038,8 +10743,7 @@ redo_copying_local_gets(WASMLoaderContext *ctx)
 static bool
 preserve_referenced_local(WASMLoaderContext *loader_ctx, uint8 opcode,
                           uint32 local_index, uint32 local_type,
-                          bool *preserved, char *error_buf,
-                          uint32 error_buf_size)
+                          bool *preserved, WASMError *error)
 {
 
     uint32 i = 0;
@@ -11077,8 +10781,7 @@ preserve_referenced_local(WASMLoaderContext *loader_ctx, uint8 opcode,
                 emit_label(opcode);
             }
             if (is_set && i < (loader_ctx->frame_csp - 1)->stack_cell_num
-                && !mark_local_set_in_block(loader_ctx, local_index, error_buf,
-                                            error_buf_size))
+                && !mark_local_set_in_block(loader_ctx, local_index, error))
                 return false;
             loader_ctx->frame_offset_bottom[i] = preserved_offset;
         }
@@ -11094,14 +10797,13 @@ preserve_referenced_local(WASMLoaderContext *loader_ctx, uint8 opcode,
         }
     }
 
-    (void)error_buf;
-    (void)error_buf_size;
+    (void)error;
     return true;
 }
 
 static bool
 preserve_local_for_block(WASMLoaderContext *loader_ctx, uint8 opcode,
-                         bool skip_top, char *error_buf, uint32 error_buf_size)
+                         bool skip_top, WASMError *error)
 {
     uint32 i = 0, cell_num = loader_ctx->stack_cell_num;
     bool preserve_local;
@@ -11119,7 +10821,7 @@ preserve_local_for_block(WASMLoaderContext *loader_ctx, uint8 opcode,
         (uint32)(loader_ctx->frame_ref - loader_ctx->frame_ref_bottom);
     if (frame_offset_cell < loader_ctx->stack_cell_num
         || frame_ref_cell < loader_ctx->stack_cell_num) {
-        set_error_buf(error_buf, error_buf_size, "stack cell num error");
+        set_error(error, "stack cell num error");
         return false;
     }
 
@@ -11134,8 +10836,7 @@ preserve_local_for_block(WASMLoaderContext *loader_ctx, uint8 opcode,
         if ((cur_offset < loader_ctx->start_dynamic_offset) && (cur_offset >= 0)
             && loader_ctx->locals_set_in_blocks[cur_offset]) {
             if (!(preserve_referenced_local(loader_ctx, opcode, cur_offset,
-                                            cur_type, &preserve_local,
-                                            error_buf, error_buf_size)))
+                                            cur_type, &preserve_local, error)))
                 return false;
         }
 
@@ -11156,7 +10857,7 @@ preserve_local_for_block(WASMLoaderContext *loader_ctx, uint8 opcode,
 static bool
 add_label_patch_to_list(WASMLoaderContext *ctx, BranchBlock *frame_csp,
                         uint8 patch_type, const LoaderJump *jump,
-                        char *error_buf, uint32 error_buf_size)
+                        WASMError *error)
 {
     BranchBlockPatch *patch;
 
@@ -11164,8 +10865,7 @@ add_label_patch_to_list(WASMLoaderContext *ctx, BranchBlock *frame_csp,
     if (!ctx->p_code_compiled)
         return true;
 
-    if (!(patch = loader_malloc(sizeof(BranchBlockPatch), error_buf,
-                                error_buf_size))) {
+    if (!(patch = loader_malloc(sizeof(BranchBlockPatch), error))) {
         return false;
     }
     patch->patch_type = patch_type;
@@ -11187,16 +10887,15 @@ add_label_patch_to_list(WASMLoaderContext *ctx, BranchBlock *frame_csp,
    ends, if a return may take its place, or NULL. */
 static bool
 emit_target(WASMLoaderContext *ctx, BranchBlock *block, uint8 patch_type,
-            const LoaderJump *jump, char *error_buf, uint32 error_buf_size)
+            const LoaderJump *jump, WASMError *error)
 {
     uint8 *target = NULL;
 
-    if (!add_code_ptr(ctx, error_buf, error_buf_size))
+    if (!add_code_ptr(ctx, error))
         return false;
     if (block->label_type == LABEL_TYPE_LOOP)
         target = block->code_compiled;
-    else if (!add_label_patch_to_list(ctx, block, patch_type, jump, error_buf,
-                                      error_buf_size))
+    else if (!add_label_patch_to_list(ctx, block, patch_type, jump, error))
         return false;
     /* to be patched, unless it is a loop's */
     wasm_loader_emit_ptr(ctx, target);
@@ -11207,7 +10906,7 @@ emit_target(WASMLoaderContext *ctx, BranchBlock *block, uint8 patch_type,
    goes on at to. The exits that lead elsewhere are dropped. */
 static bool
 add_exit(WASMLoaderContext *ctx, const LoaderJump *jump, uint32 from, uint32 to,
-         char *error_buf, uint32 error_buf_size)
+         WASMError *error)
 {
     if (ctx->exit_target != from)
         ctx->exit_count = 0;
@@ -11221,7 +10920,7 @@ fail:
 
 static bool
 apply_label_patch(WASMLoaderContext *ctx, uint8 depth, uint8 patch_type,
-                  char *error_buf, uint32 error_buf_size)
+                  WASMError *error)
 {
     BranchBlock *frame_csp = ctx->frame_csp - depth;
     BranchBlockPatch *node = frame_csp->patch_list;
@@ -11235,7 +10934,7 @@ apply_label_patch(WASMLoaderContext *ctx, uint8 depth, uint8 patch_type,
             STORE_PTR(node->code_compiled, ctx->p_code_compiled);
             if (node->jump.label_end > 0
                 && !add_exit(ctx, &node->jump, get_code_offset(ctx),
-                             get_code_offset(ctx), error_buf, error_buf_size))
+                             get_code_offset(ctx), error))
                 return false;
             if (node_prev == NULL) {
                 frame_csp->patch_list = node_next;
@@ -11255,7 +10954,7 @@ apply_label_patch(WASMLoaderContext *ctx, uint8 depth, uint8 patch_type,
 
 #if WASM_ENABLE_EXCE_HANDLING != 0
 static WASMFastEHClause *
-add_eh_clause(WASMLoaderContext *ctx, char *error_buf, uint32 error_buf_size)
+add_eh_clause(WASMLoaderContext *ctx, WASMError *error)
 {
     GROW_ARRAY(ctx->eh_clauses, ctx->eh_clause_count, ctx->eh_clause_max, 4);
     return ctx->eh_clauses + ctx->eh_clause_count++;
@@ -11265,8 +10964,8 @@ fail:
 
 /* Add the handler of a block that ends here, if it is a try_table */
 static bool
-end_try_table(WASMLoaderContext *ctx, const BranchBlock *block, char *error_buf,
-              uint32 error_buf_size)
+end_try_table(WASMLoaderContext *ctx, const BranchBlock *block,
+              WASMError *error)
 {
     WASMFastEHHandler *handler;
 
@@ -11304,8 +11003,7 @@ set_catch_targets(WASMLoaderContext *ctx, const BranchBlock *block)
 /* Keep the cells before end for the operands: a branch, or a catch clause,
    writes the values of its label there, and it may be the only one to */
 static bool
-reserve_dynamic_cells(WASMLoaderContext *ctx, uint32 end, char *error_buf,
-                      uint32 error_buf_size)
+reserve_dynamic_cells(WASMLoaderContext *ctx, uint32 end, WASMError *error)
 {
     if (end > (uint32)ctx->max_dynamic_offset) {
         if (end >= (uint32)ctx->preserved_local_offset
@@ -11316,8 +11014,7 @@ reserve_dynamic_cells(WASMLoaderContext *ctx, uint32 end, char *error_buf,
         }
         /* they may not reach the preserved locals */
         if (end >= (uint32)ctx->preserved_local_offset) {
-            set_error_buf(error_buf, error_buf_size,
-                          "fast interpreter offset overflow");
+            set_error(error, "fast interpreter offset overflow");
             return false;
         }
         ctx->max_dynamic_offset = (int16)end;
@@ -11757,7 +11454,7 @@ emit_plain_br_if(WASMLoaderContext *loader_ctx)
    the top of the stack, of cell_num cells, or none if that is 0. */
 static bool
 emit_jump(WASMLoaderContext *loader_ctx, BranchBlock *block, uint32 cell_num,
-          char *error_buf, uint32 error_buf_size)
+          WASMError *error)
 {
     LoaderJump jump = { 0 };
     bool copies, jumps_too = false;
@@ -11792,13 +11489,12 @@ emit_jump(WASMLoaderContext *loader_ctx, BranchBlock *block, uint32 cell_num,
         if (cell_num == 0 && returns_cells(loader_ctx, 0))
             jump.label_end = get_code_offset(loader_ctx);
     }
-    return emit_target(loader_ctx, block, PATCH_END, &jump, error_buf,
-                       error_buf_size);
+    return emit_target(loader_ctx, block, PATCH_END, &jump, error);
 }
 
 static bool
 wasm_loader_emit_br_info(WASMLoaderContext *ctx, BranchBlock *frame_csp,
-                         bool is_br, char *error_buf, uint32 error_buf_size)
+                         bool is_br, WASMError *error)
 {
     /* br info layout:
      *  a) arity of target block
@@ -11844,8 +11540,7 @@ wasm_loader_emit_br_info(WASMLoaderContext *ctx, BranchBlock *frame_csp,
     cell_num = wasm_get_cell_num(types, arity);
     dynamic_offset = label_offset(frame_csp) + cell_num;
     if (arity > 0) {
-        if (!reserve_dynamic_cells(ctx, dynamic_offset, error_buf,
-                                   error_buf_size))
+        if (!reserve_dynamic_cells(ctx, dynamic_offset, error))
             return false;
         if (is_br)
             ctx->dynamic_offset = dynamic_offset;
@@ -11857,15 +11552,14 @@ wasm_loader_emit_br_info(WASMLoaderContext *ctx, BranchBlock *frame_csp,
     if (is_br && arity <= 1
         && (WASM_ENABLE_STOP == 0 || frame_csp->label_type != LABEL_TYPE_LOOP)
         && !(ctx->frame_csp - 1)->is_stack_polymorphic)
-        return emit_jump(ctx, frame_csp, cell_num, error_buf, error_buf_size);
+        return emit_jump(ctx, frame_csp, cell_num, error);
 
 #if WASM_HAS_WIDE_OPCODES != 0
     if (ctx->instr.opcode == WASM_OP_BR_IF) {
         if (arity > 0)
             fuse_test_and_branch(ctx, EXT_OP_BR_IF_WITH_VALUES_I32_EQZ);
         else if (emit_plain_br_if(ctx))
-            return emit_target(ctx, frame_csp, PATCH_END, NULL, error_buf,
-                               error_buf_size);
+            return emit_target(ctx, frame_csp, PATCH_END, NULL, error);
     }
 #endif
 
@@ -11895,8 +11589,7 @@ wasm_loader_emit_br_info(WASMLoaderContext *ctx, BranchBlock *frame_csp,
     }
 
     /* Part f */
-    return emit_target(ctx, frame_csp, PATCH_END, NULL, error_buf,
-                       error_buf_size);
+    return emit_target(ctx, frame_csp, PATCH_END, NULL, error);
 }
 
 /* Push the offset of an operand: operand_offset if disable_emit is set, and
@@ -11904,7 +11597,7 @@ wasm_loader_emit_br_info(WASMLoaderContext *ctx, BranchBlock *frame_csp,
 static bool
 push_following_frame_offset(WASMLoaderContext *ctx, uint8 type,
                             bool disable_emit, int16 operand_offset,
-                            char *error_buf, uint32 error_buf_size)
+                            WASMError *error)
 {
     uint32 cell_num = number_cell_num(type);
     int32 dynamic_offset;
@@ -11915,7 +11608,7 @@ push_following_frame_offset(WASMLoaderContext *ctx, uint8 type,
     bh_assert(!ctx->validate_only);
 
     if (ctx->frame_offset + cell_num > ctx->frame_offset_boundary
-        && !grow_frame_offset(ctx, cell_num, error_buf, error_buf_size))
+        && !grow_frame_offset(ctx, cell_num, error))
         return false;
 
     if (disable_emit)
@@ -11927,8 +11620,7 @@ push_following_frame_offset(WASMLoaderContext *ctx, uint8 type,
         *ctx->frame_offset = ctx->dynamic_offset;
         dynamic_offset = ctx->dynamic_offset + (int32)cell_num;
         if (dynamic_offset > ctx->max_dynamic_offset
-            && !reserve_dynamic_cells(ctx, (uint32)dynamic_offset, error_buf,
-                                      error_buf_size))
+            && !reserve_dynamic_cells(ctx, (uint32)dynamic_offset, error))
             return false;
         ctx->dynamic_offset = (int16)dynamic_offset;
     }
@@ -11939,12 +11631,12 @@ push_following_frame_offset(WASMLoaderContext *ctx, uint8 type,
 static inline bool
 wasm_loader_push_frame_offset(WASMLoaderContext *ctx, uint8 type,
                               bool disable_emit, int16 operand_offset,
-                              char *error_buf, uint32 error_buf_size)
+                              WASMError *error)
 {
     if (!disable_emit)
         ctx->dynamic_offset = next_operand_offset(ctx, type);
     return push_following_frame_offset(ctx, type, disable_emit, operand_offset,
-                                       error_buf, error_buf_size);
+                                       error);
 }
 
 /* Give back the cells of the value just taken off the stack, if they are
@@ -11988,7 +11680,7 @@ take_frame_offset(WASMLoaderContext *ctx, uint32 cell_num)
     will be modified by wasm_loader_pop_frame_ref */
 static bool
 wasm_loader_pop_frame_offset(WASMLoaderContext *ctx, uint8 type,
-                             char *error_buf, uint32 error_buf_size)
+                             WASMError *error)
 {
     /* if ctx->frame_csp equals ctx->frame_csp_bottom,
        then current block is the function block */
@@ -12023,8 +11715,7 @@ wasm_loader_pop_frame_offset(WASMLoaderContext *ctx, uint8 type,
 
     take_frame_offset(ctx, cell_num_to_pop);
 
-    (void)error_buf;
-    (void)error_buf_size;
+    (void)error;
     return true;
 }
 
@@ -12041,18 +11732,15 @@ drop_frame_offset(WASMLoaderContext *ctx, uint32 cell_num)
 
 static WASM_NOINLINE bool
 push_frame_ref_and_offset(WASMLoaderContext *ctx, uint8 type, bool disable_emit,
-                          int16 operand_offset, char *error_buf,
-                          uint32 error_buf_size)
+                          int16 operand_offset, WASMError *error)
 {
     return wasm_loader_push_frame_offset(ctx, type, disable_emit,
-                                         operand_offset, error_buf,
-                                         error_buf_size)
-           && wasm_loader_push_frame_ref(ctx, type, error_buf, error_buf_size);
+                                         operand_offset, error)
+           && wasm_loader_push_frame_ref(ctx, type, error);
 }
 
 static WASM_NOINLINE bool
-pop_frame_ref_and_offset(WASMLoaderContext *ctx, uint8 type, char *error_buf,
-                         uint32 error_buf_size)
+pop_frame_ref_and_offset(WASMLoaderContext *ctx, uint8 type, WASMError *error)
 {
     uint32 cell_num = number_cell_num(type);
 
@@ -12067,52 +11755,52 @@ pop_frame_ref_and_offset(WASMLoaderContext *ctx, uint8 type, char *error_buf,
                >= (ctx->frame_csp - 1)->stack_cell_num + cell_num
         && !is_any_type(*(ctx->frame_ref - 1))) {
         take_frame_offset(ctx, cell_num);
-        return wasm_loader_pop_frame_ref(ctx, type, error_buf, error_buf_size);
+        return wasm_loader_pop_frame_ref(ctx, type, error);
     }
 
     /* put wasm_loader_pop_frame_offset in front of wasm_loader_pop_frame_ref */
-    return wasm_loader_pop_frame_offset(ctx, type, error_buf, error_buf_size)
-           && wasm_loader_pop_frame_ref(ctx, type, error_buf, error_buf_size);
+    return wasm_loader_pop_frame_offset(ctx, type, error)
+           && wasm_loader_pop_frame_ref(ctx, type, error);
 }
 
 static bool
 wasm_loader_push_frame_ref_offset(WASMLoaderContext *ctx, uint8 type,
                                   bool disable_emit, int16 operand_offset,
-                                  char *error_buf, uint32 error_buf_size)
+                                  WASMError *error)
 {
     if (ctx->validate_only)
-        return wasm_loader_push_frame_ref(ctx, type, error_buf, error_buf_size);
+        return wasm_loader_push_frame_ref(ctx, type, error);
     return push_frame_ref_and_offset(ctx, type, disable_emit, operand_offset,
-                                     error_buf, error_buf_size);
+                                     error);
 }
 
 static bool
 wasm_loader_pop_frame_ref_offset(WASMLoaderContext *ctx, uint8 type,
-                                 char *error_buf, uint32 error_buf_size)
+                                 WASMError *error)
 {
     if (ctx->validate_only)
-        return wasm_loader_pop_frame_ref(ctx, type, error_buf, error_buf_size);
-    return pop_frame_ref_and_offset(ctx, type, error_buf, error_buf_size);
+        return wasm_loader_pop_frame_ref(ctx, type, error);
+    return pop_frame_ref_and_offset(ctx, type, error);
 }
 
 static bool
 wasm_loader_push_pop_frame_ref_offset(WASMLoaderContext *ctx, uint8 pop_cnt,
                                       uint8 type_push, uint8 type_pop,
                                       bool disable_emit, int16 operand_offset,
-                                      char *error_buf, uint32 error_buf_size)
+                                      WASMError *error)
 {
     uint8 i;
 
     if (ctx->validate_only)
         return wasm_loader_push_pop_frame_ref(ctx, pop_cnt, type_push, type_pop,
-                                              error_buf, error_buf_size);
+                                              error);
 
     for (i = 0; i < pop_cnt; i++) {
-        if (!pop_frame_ref_and_offset(ctx, type_pop, error_buf, error_buf_size))
+        if (!pop_frame_ref_and_offset(ctx, type_pop, error))
             return false;
     }
     return push_frame_ref_and_offset(ctx, type_push, disable_emit,
-                                     operand_offset, error_buf, error_buf_size);
+                                     operand_offset, error);
 }
 
 /* The slot of the constant in the table, or the free one it would take */
@@ -12131,13 +11819,12 @@ find_const(LoaderConst *consts, uint32 table_bits, uint64 value, bool is_64_bit)
 
 /* Double the table of constants */
 static bool
-grow_consts(WASMLoaderContext *ctx, char *error_buf, uint32 error_buf_size)
+grow_consts(WASMLoaderContext *ctx, WASMError *error)
 {
     uint32 bits = ctx->const_table_bits + 1, i;
     LoaderConst *consts, *c;
 
-    if (!(consts = loader_malloc((uint64)sizeof(LoaderConst) << bits, error_buf,
-                                 error_buf_size)))
+    if (!(consts = loader_malloc((uint64)sizeof(LoaderConst) << bits, error)))
         return false;
     for (i = 0; i < 1u << ctx->const_table_bits; i++) {
         c = ctx->consts + i;
@@ -12162,8 +11849,7 @@ grow_consts(WASMLoaderContext *ctx, char *error_buf, uint32 error_buf_size)
    stores would wait for both. */
 static bool
 wasm_loader_get_const_offset(WASMLoaderContext *ctx, uint8 type, void *value,
-                             int16 *offset, char *error_buf,
-                             uint32 error_buf_size)
+                             int16 *offset, WASMError *error)
 {
     /* i64 and f64 are the same, by their raw bytes, and so are i32 and f32 */
     bool is_64_bit = type == VALUE_TYPE_I64 || type == VALUE_TYPE_F64;
@@ -12173,7 +11859,7 @@ wasm_loader_get_const_offset(WASMLoaderContext *ctx, uint8 type, void *value,
     bh_assert(!ctx->validate_only);
     bh_assert(is_64_bit || type == VALUE_TYPE_I32 || type == VALUE_TYPE_F32);
     if (ctx->const_num >= (1u << ctx->const_table_bits) / 2
-        && !grow_consts(ctx, error_buf, error_buf_size))
+        && !grow_consts(ctx, error))
         return false;
 
     key = is_64_bit ? *(uint64 *)value : *(uint32 *)value;
@@ -12220,38 +11906,35 @@ wasm_loader_get_const_offset(WASMLoaderContext *ctx, uint8 type, void *value,
     do {                                                                      \
         if (!wasm_loader_push_frame_ref_offset(loader_ctx, VALUE_TYPE_##Type, \
                                                disable_emit, operand_offset,  \
-                                               error_buf, error_buf_size))    \
+                                               error))                        \
             goto fail;                                                        \
     } while (0)
 
 #define TEMPLATE_PUSH_REF(Type)                                                \
     do {                                                                       \
         if (!wasm_loader_push_frame_ref_offset(loader_ctx, Type, disable_emit, \
-                                               operand_offset, error_buf,      \
-                                               error_buf_size))                \
+                                               operand_offset, error))         \
             goto fail;                                                         \
     } while (0)
 
 #define TEMPLATE_POP(Type)                                                   \
     do {                                                                     \
         if (!wasm_loader_pop_frame_ref_offset(loader_ctx, VALUE_TYPE_##Type, \
-                                              error_buf, error_buf_size))    \
+                                              error))                        \
             goto fail;                                                       \
     } while (0)
 
-#define TEMPLATE_POP_REF(Type)                                             \
-    do {                                                                   \
-        if (!wasm_loader_pop_frame_ref_offset(loader_ctx, Type, error_buf, \
-                                              error_buf_size))             \
-            goto fail;                                                     \
+#define TEMPLATE_POP_REF(Type)                                          \
+    do {                                                                \
+        if (!wasm_loader_pop_frame_ref_offset(loader_ctx, Type, error)) \
+            goto fail;                                                  \
     } while (0)
 
 #define PUSH_OFFSET_TYPE(type)                                                \
     do {                                                                      \
         if (!VALIDATE_ONLY(loader_ctx)                                        \
             && !wasm_loader_push_frame_offset(loader_ctx, type, disable_emit, \
-                                              operand_offset, error_buf,      \
-                                              error_buf_size))                \
+                                              operand_offset, error))         \
             goto fail;                                                        \
     } while (0)
 
@@ -12260,8 +11943,7 @@ wasm_loader_get_const_offset(WASMLoaderContext *ctx, uint8 type, void *value,
     do {                                                                    \
         if (!VALIDATE_ONLY(loader_ctx)                                      \
             && !push_following_frame_offset(loader_ctx, type, disable_emit, \
-                                            operand_offset, error_buf,      \
-                                            error_buf_size))                \
+                                            operand_offset, error))         \
             goto fail;                                                      \
     } while (0)
 
@@ -12277,29 +11959,28 @@ wasm_loader_get_const_offset(WASMLoaderContext *ctx, uint8 type, void *value,
             PUSH_FOLLOWING_OFFSET_TYPE(result_type);            \
     } while (0)
 
-#define POP_OFFSET_TYPE(type)                                             \
-    do {                                                                  \
-        if (!VALIDATE_ONLY(loader_ctx)                                    \
-            && !wasm_loader_pop_frame_offset(loader_ctx, type, error_buf, \
-                                             error_buf_size))             \
-            goto fail;                                                    \
+#define POP_OFFSET_TYPE(type)                                          \
+    do {                                                               \
+        if (!VALIDATE_ONLY(loader_ctx)                                 \
+            && !wasm_loader_pop_frame_offset(loader_ctx, type, error)) \
+            goto fail;                                                 \
     } while (0)
 
-#define POP_AND_PUSH(type_pop, type_push)                         \
-    do {                                                          \
-        if (!(wasm_loader_push_pop_frame_ref_offset(              \
-                loader_ctx, 1, type_push, type_pop, disable_emit, \
-                operand_offset, error_buf, error_buf_size)))      \
-            goto fail;                                            \
+#define POP_AND_PUSH(type_pop, type_push)                                     \
+    do {                                                                      \
+        if (!(wasm_loader_push_pop_frame_ref_offset(loader_ctx, 1, type_push, \
+                                                    type_pop, disable_emit,   \
+                                                    operand_offset, error)))  \
+            goto fail;                                                        \
     } while (0)
 
 /* type of POPs should be the same */
-#define POP2_AND_PUSH(type_pop, type_push)                        \
-    do {                                                          \
-        if (!(wasm_loader_push_pop_frame_ref_offset(              \
-                loader_ctx, 2, type_push, type_pop, disable_emit, \
-                operand_offset, error_buf, error_buf_size)))      \
-            goto fail;                                            \
+#define POP2_AND_PUSH(type_pop, type_push)                                    \
+    do {                                                                      \
+        if (!(wasm_loader_push_pop_frame_ref_offset(loader_ctx, 2, type_push, \
+                                                    type_pop, disable_emit,   \
+                                                    operand_offset, error)))  \
+            goto fail;                                                        \
     } while (0)
 
 #else /* WASM_ENABLE_FAST_INTERP */
@@ -12307,36 +11988,33 @@ wasm_loader_get_const_offset(WASMLoaderContext *ctx, uint8 type, void *value,
 #define TEMPLATE_PUSH(Type)                                             \
     do {                                                                \
         if (!(wasm_loader_push_frame_ref(loader_ctx, VALUE_TYPE_##Type, \
-                                         error_buf, error_buf_size)))   \
+                                         error)))                       \
             goto fail;                                                  \
     } while (0)
 
-#define TEMPLATE_PUSH_REF(Type)                                       \
-    do {                                                              \
-        if (!(wasm_loader_push_frame_ref(loader_ctx, Type, error_buf, \
-                                         error_buf_size)))            \
-            goto fail;                                                \
+#define TEMPLATE_PUSH_REF(Type)                                     \
+    do {                                                            \
+        if (!(wasm_loader_push_frame_ref(loader_ctx, Type, error))) \
+            goto fail;                                              \
     } while (0)
 
 #define TEMPLATE_POP(Type)                                             \
     do {                                                               \
         if (!(wasm_loader_pop_frame_ref(loader_ctx, VALUE_TYPE_##Type, \
-                                        error_buf, error_buf_size)))   \
+                                        error)))                       \
             goto fail;                                                 \
     } while (0)
 
-#define TEMPLATE_POP_REF(Type)                                       \
-    do {                                                             \
-        if (!(wasm_loader_pop_frame_ref(loader_ctx, Type, error_buf, \
-                                        error_buf_size)))            \
-            goto fail;                                               \
+#define TEMPLATE_POP_REF(Type)                                     \
+    do {                                                           \
+        if (!(wasm_loader_pop_frame_ref(loader_ctx, Type, error))) \
+            goto fail;                                             \
     } while (0)
 
 #define POP_AND_PUSH(type_pop, type_push)                              \
     do {                                                               \
         if (!(wasm_loader_push_pop_frame_ref(loader_ctx, 1, type_push, \
-                                             type_pop, error_buf,      \
-                                             error_buf_size)))         \
+                                             type_pop, error)))        \
             goto fail;                                                 \
     } while (0)
 
@@ -12344,8 +12022,7 @@ wasm_loader_get_const_offset(WASMLoaderContext *ctx, uint8 type, void *value,
 #define POP2_AND_PUSH(type_pop, type_push)                             \
     do {                                                               \
         if (!(wasm_loader_push_pop_frame_ref(loader_ctx, 2, type_push, \
-                                             type_pop, error_buf,      \
-                                             error_buf_size)))         \
+                                             type_pop, error)))        \
             goto fail;                                                 \
     } while (0)
 #endif /* WASM_ENABLE_FAST_INTERP */
@@ -12385,7 +12062,7 @@ wasm_loader_get_const_offset(WASMLoaderContext *ctx, uint8 type, void *value,
 
 static bool
 reserve_block_ret(WASMLoaderContext *loader_ctx, uint8 opcode,
-                  bool disable_emit, char *error_buf, uint32 error_buf_size)
+                  bool disable_emit, WASMError *error)
 {
     int16 operand_offset = 0;
     BranchBlock *block = (opcode == WASM_OP_ELSE) ? loader_ctx->frame_csp - 1
@@ -12422,8 +12099,7 @@ reserve_block_ret(WASMLoaderContext *loader_ctx, uint8 opcode,
     /* Copy one result and jump over the else branch at once */
     if (opcode == WASM_OP_ELSE && return_count <= 1)
         return emit_jump(loader_ctx, block,
-                         wasm_get_cell_num(return_types, return_count),
-                         error_buf, error_buf_size);
+                         wasm_get_cell_num(return_types, return_count), error);
 
     /* If there is only one return value, use EXT_OP_COPY_STACK_TOP/_I64/V128
      * instead of EXT_OP_COPY_STACK_VALUES for interpreter performance. */
@@ -12442,8 +12118,7 @@ reserve_block_ret(WASMLoaderContext *loader_ctx, uint8 opcode,
             emit_operand(loader_ctx, copy.dst);
             if (loader_ctx->p_code_compiled && returns_cells(loader_ctx, cell)
                 && !add_exit(loader_ctx, &copy, start,
-                             get_code_offset(loader_ctx), error_buf,
-                             error_buf_size))
+                             get_code_offset(loader_ctx), error))
                 return false;
 
             loader_ctx->frame_offset -= cell;
@@ -12471,7 +12146,7 @@ reserve_block_ret(WASMLoaderContext *loader_ctx, uint8 opcode,
         uint8 cells = (uint8)wasm_value_type_cell_num(return_types[i]);
 
         if (frame_offset - cells < loader_ctx->frame_offset_bottom) {
-            set_error_buf(error_buf, error_buf_size, "frame offset underflow");
+            set_error(error, "frame offset underflow");
             goto fail;
         }
 
@@ -12493,7 +12168,7 @@ reserve_block_ret(WASMLoaderContext *loader_ctx, uint8 opcode,
             * (sizeof(*cells) + sizeof(*src_offsets) + sizeof(*dst_offsets));
 
         /* Allocate memory for the emit data */
-        if (!(emit_data = loader_malloc(size, error_buf, error_buf_size)))
+        if (!(emit_data = loader_malloc(size, error)))
             return false;
 
         /* the offsets come first, as they need an even address */
@@ -12536,7 +12211,7 @@ reserve_block_ret(WASMLoaderContext *loader_ctx, uint8 opcode,
                 loader_ctx->dynamic_offset = dynamic_offset;
                 if (!(push_following_frame_offset(loader_ctx, return_types[i],
                                                   disable_emit, operand_offset,
-                                                  error_buf, error_buf_size))) {
+                                                  error))) {
                     wasm_runtime_free(emit_data);
                     goto fail;
                 }
@@ -12564,26 +12239,23 @@ reserve_block_ret(WASMLoaderContext *loader_ctx, uint8 opcode,
 
     /* the else jumps over its branch */
     return opcode != WASM_OP_ELSE
-           || emit_target(loader_ctx, block, PATCH_END, NULL, error_buf,
-                          error_buf_size);
+           || emit_target(loader_ctx, block, PATCH_END, NULL, error);
 
 fail:
     return false;
 }
 #endif /* WASM_ENABLE_FAST_INTERP */
 
-#define PUSH_TYPE(type)                                               \
-    do {                                                              \
-        if (!(wasm_loader_push_frame_ref(loader_ctx, type, error_buf, \
-                                         error_buf_size)))            \
-            goto fail;                                                \
+#define PUSH_TYPE(type)                                             \
+    do {                                                            \
+        if (!(wasm_loader_push_frame_ref(loader_ctx, type, error))) \
+            goto fail;                                              \
     } while (0)
 
-#define POP_TYPE(type)                                               \
-    do {                                                             \
-        if (!(wasm_loader_pop_frame_ref(loader_ctx, type, error_buf, \
-                                        error_buf_size)))            \
-            goto fail;                                               \
+#define POP_TYPE(type)                                             \
+    do {                                                           \
+        if (!(wasm_loader_pop_frame_ref(loader_ctx, type, error))) \
+            goto fail;                                             \
     } while (0)
 
 #if WASM_ENABLE_GC != 0
@@ -12622,36 +12294,34 @@ fail:
 #define PUSH_CSP(label_type, block_type, _start_addr)                       \
     do {                                                                    \
         if (!wasm_loader_push_frame_csp(loader_ctx, label_type, block_type, \
-                                        _start_addr, error_buf,             \
-                                        error_buf_size))                    \
+                                        _start_addr, error))                \
             goto fail;                                                      \
     } while (0)
 
-#define POP_CSP()                                                              \
-    do {                                                                       \
-        if (!wasm_loader_pop_frame_csp(loader_ctx, error_buf, error_buf_size)) \
-            goto fail;                                                         \
+#define POP_CSP()                                          \
+    do {                                                   \
+        if (!wasm_loader_pop_frame_csp(loader_ctx, error)) \
+            goto fail;                                     \
     } while (0)
 #else
-#define PUSH_CSP(label_type, block_type, _start_addr)                          \
-    do {                                                                       \
-        if (!wasm_loader_push_frame_csp(loader_ctx, label_type, block_type,    \
-                                        _start_addr, error_buf,                \
-                                        error_buf_size))                       \
-            goto fail;                                                         \
-        if (mask_count > 0                                                     \
-            && !wasm_loader_init_local_use_masks(loader_ctx, mask_count,       \
-                                                 error_buf, error_buf_size)) { \
-            goto fail;                                                         \
-        }                                                                      \
+#define PUSH_CSP(label_type, block_type, _start_addr)                       \
+    do {                                                                    \
+        if (!wasm_loader_push_frame_csp(loader_ctx, label_type, block_type, \
+                                        _start_addr, error))                \
+            goto fail;                                                      \
+        if (mask_count > 0                                                  \
+            && !wasm_loader_init_local_use_masks(loader_ctx, mask_count,    \
+                                                 error)) {                  \
+            goto fail;                                                      \
+        }                                                                   \
     } while (0)
 
-#define POP_CSP()                                                              \
-    do {                                                                       \
-        if (mask_count > 0)                                                    \
-            wasm_loader_destroy_curr_local_use_masks(loader_ctx);              \
-        if (!wasm_loader_pop_frame_csp(loader_ctx, error_buf, error_buf_size)) \
-            goto fail;                                                         \
+#define POP_CSP()                                                 \
+    do {                                                          \
+        if (mask_count > 0)                                       \
+            wasm_loader_destroy_curr_local_use_masks(loader_ctx); \
+        if (!wasm_loader_pop_frame_csp(loader_ctx, error))        \
+            goto fail;                                            \
     } while (0)
 #endif /* end of WASM_ENABLE_GC == 0 */
 
@@ -12668,40 +12338,38 @@ fail:
     } while (0)
 #endif /* end of WASM_ENABLE_GC == 0 */
 
-#define GET_LOCAL_INDEX_TYPE_AND_OFFSET()                                  \
-    do {                                                                   \
-        read_leb_uint32(p, p_end, local_idx);                              \
-        if (local_idx >= param_count + local_count) {                      \
-            set_error_buf_v(error_buf, error_buf_size, "unknown local %u", \
-                            local_idx);                                    \
-            goto fail;                                                     \
-        }                                                                  \
-        local_type = local_idx < param_count                               \
-                         ? param_types[local_idx]                          \
-                         : local_types[local_idx - param_count];           \
-        local_offset = local_offsets[local_idx];                           \
-        GET_LOCAL_REFTYPE();                                               \
+#define GET_LOCAL_INDEX_TYPE_AND_OFFSET()                        \
+    do {                                                         \
+        read_leb_uint32(p, p_end, local_idx);                    \
+        if (local_idx >= param_count + local_count) {            \
+            set_error_v(error, "unknown local %u", local_idx);   \
+            goto fail;                                           \
+        }                                                        \
+        local_type = local_idx < param_count                     \
+                         ? param_types[local_idx]                \
+                         : local_types[local_idx - param_count]; \
+        local_offset = local_offsets[local_idx];                 \
+        GET_LOCAL_REFTYPE();                                     \
     } while (0)
 
 static bool
-check_memory(WASMModule *module, char *error_buf, uint32 error_buf_size)
+check_memory(WASMModule *module, WASMError *error)
 {
     if (module->memory_count == 0 && module->import_memory_count == 0) {
-        set_error_buf(error_buf, error_buf_size, "unknown memory");
+        set_error(error, "unknown memory");
         return false;
     }
     return true;
 }
 
-#define CHECK_MEMORY()                                        \
-    do {                                                      \
-        if (!check_memory(module, error_buf, error_buf_size)) \
-            goto fail;                                        \
+#define CHECK_MEMORY()                    \
+    do {                                  \
+        if (!check_memory(module, error)) \
+            goto fail;                    \
     } while (0)
 
 static bool
-check_memory_access_align(uint8 opcode, uint32 align, char *error_buf,
-                          uint32 error_buf_size)
+check_memory_access_align(uint8 opcode, uint32 align, WASMError *error)
 {
     uint8 mem_access_aligns[] = {
         2, 3, 2, 3, 0, 0, 1, 1, 0, 0, 1, 1, 2, 2, /* loads */
@@ -12709,9 +12377,8 @@ check_memory_access_align(uint8 opcode, uint32 align, char *error_buf,
     };
     bh_assert(opcode >= WASM_OP_I32_LOAD && opcode <= WASM_OP_I64_STORE32);
     if (align > mem_access_aligns[opcode - WASM_OP_I32_LOAD]) {
-        set_error_buf(error_buf, error_buf_size,
-                      "invalid memop flags: alignment must not be larger "
-                      "than natural");
+        set_error(error, "invalid memop flags: alignment must not be larger "
+                         "than natural");
         return false;
     }
     return true;
@@ -12720,8 +12387,7 @@ check_memory_access_align(uint8 opcode, uint32 align, char *error_buf,
 #if WASM_ENABLE_SIMD != 0
 #if WASM_ENABLE_FAST_INTERP != 0
 static bool
-check_simd_memory_access_align(uint8 opcode, uint32 align, char *error_buf,
-                               uint32 error_buf_size)
+check_simd_memory_access_align(uint8 opcode, uint32 align, WASMError *error)
 {
     uint8 mem_access_aligns[] = {
         4,                /* load */
@@ -12739,8 +12405,7 @@ check_simd_memory_access_align(uint8 opcode, uint32 align, char *error_buf,
     if (!((opcode <= SIMD_v128_store)
           || (SIMD_v128_load8_lane <= opcode
               && opcode <= SIMD_v128_load64_zero))) {
-        set_error_buf(error_buf, error_buf_size,
-                      "the opcode doesn't include memarg");
+        set_error(error, "the opcode doesn't include memarg");
         return false;
     }
 
@@ -12749,9 +12414,8 @@ check_simd_memory_access_align(uint8 opcode, uint32 align, char *error_buf,
         || (SIMD_v128_load8_lane <= opcode && opcode <= SIMD_v128_load64_zero
             && align > mem_access_aligns_load_lane[opcode
                                                    - SIMD_v128_load8_lane])) {
-        set_error_buf(error_buf, error_buf_size,
-                      "invalid memop flags: alignment must not be larger "
-                      "than natural");
+        set_error(error, "invalid memop flags: alignment must not be larger "
+                         "than natural");
         return false;
     }
 
@@ -12759,8 +12423,7 @@ check_simd_memory_access_align(uint8 opcode, uint32 align, char *error_buf,
 }
 
 static bool
-check_simd_access_lane(uint8 opcode, uint8 lane, char *error_buf,
-                       uint32 error_buf_size)
+check_simd_access_lane(uint8 opcode, uint8 lane, WASMError *error)
 {
     switch (opcode) {
         case SIMD_i8x16_extract_lane_s:
@@ -12817,17 +12480,17 @@ check_simd_access_lane(uint8 opcode, uint8 lane, char *error_buf,
 
     return true;
 fail:
-    set_error_buf(error_buf, error_buf_size, "invalid lane index");
+    set_error(error, "invalid lane index");
     return false;
 }
 
 static bool
-check_simd_shuffle_mask(V128 mask, char *error_buf, uint32 error_buf_size)
+check_simd_shuffle_mask(V128 mask, WASMError *error)
 {
     uint8 i;
     for (i = 0; i != 16; ++i) {
         if (mask.i8x16[i] < 0 || mask.i8x16[i] >= 32) {
-            set_error_buf(error_buf, error_buf_size, "invalid lane index");
+            set_error(error, "invalid lane index");
             return false;
         }
     }
@@ -12838,8 +12501,7 @@ check_simd_shuffle_mask(V128 mask, char *error_buf, uint32 error_buf_size)
 
 #if WASM_ENABLE_SHARED_MEMORY != 0
 static bool
-check_memory_align_equal(uint8 opcode, uint32 align, char *error_buf,
-                         uint32 error_buf_size)
+check_memory_align_equal(uint8 opcode, uint32 align, WASMError *error)
 {
     uint8 wait_notify_aligns[] = { 2, 2, 3 };
     uint8 mem_access_aligns[] = {
@@ -12858,8 +12520,7 @@ check_memory_align_equal(uint8 opcode, uint32 align, char *error_buf,
         expect = mem_access_aligns[(opcode - WASM_OP_ATOMIC_I32_LOAD) % 7];
     }
     if (align != expect) {
-        set_error_buf(error_buf, error_buf_size,
-                      "alignment isn't equal to natural");
+        set_error(error, "alignment isn't equal to natural");
         return false;
     }
     return true;
@@ -12875,7 +12536,7 @@ check_stack_top_types(WASMLoaderContext *ctx, const uint8 *types, uint32 count,
                       const WASMRefTypeMap *reftype_maps,
                       uint32 reftype_map_count, bool set_types,
 #endif
-                      char *error_buf, uint32 error_buf_size)
+                      WASMError *error)
 {
     BranchBlock *cur_block = ctx->frame_csp - 1;
     uint8 *frame_ref = ctx->frame_ref;
@@ -12914,7 +12575,7 @@ check_stack_top_types(WASMLoaderContext *ctx, const uint8 *types, uint32 count,
 #if WASM_ENABLE_GC != 0
                                         ref_type,
 #endif
-                                        error_buf, error_buf_size))
+                                        error))
                 return false;
 #if WASM_ENABLE_GC != 0
             is_same = false;
@@ -12947,8 +12608,7 @@ check_stack_top_types(WASMLoaderContext *ctx, const uint8 *types, uint32 count,
             ctx->ref_type_canon = reftype_maps[j].ref_type;
             j++;
         }
-        if (!wasm_loader_push_frame_ref(ctx, types[i], error_buf,
-                                        error_buf_size))
+        if (!wasm_loader_push_frame_ref(ctx, types[i], error))
             return false;
     }
 #endif
@@ -12957,7 +12617,7 @@ check_stack_top_types(WASMLoaderContext *ctx, const uint8 *types, uint32 count,
 
 static bool
 wasm_loader_check_br(WASMLoaderContext *loader_ctx, uint32 depth, uint8 opcode,
-                     char *error_buf, uint32 error_buf_size)
+                     WASMError *error)
 {
     BranchBlock *target_block, *cur_block;
     BlockType *target_block_type;
@@ -12993,9 +12653,8 @@ wasm_loader_check_br(WASMLoaderContext *loader_ctx, uint32 depth, uint8 opcode,
 
     bh_assert(loader_ctx->csp_num > 0);
     if (loader_ctx->csp_num - 1 < depth) {
-        set_error_buf(error_buf, error_buf_size,
-                      "unknown label, "
-                      "unexpected end of section or function");
+        set_error(error, "unknown label, "
+                         "unexpected end of section or function");
         return false;
     }
 
@@ -13057,8 +12716,7 @@ wasm_loader_check_br(WASMLoaderContext *loader_ctx, uint32 depth, uint8 opcode,
             total_size = (uint64)sizeof(uint8)
                          * (frame_ref_old - frame_ref_after_popped);
             if (total_size > sizeof(frame_ref_tmp)
-                && !(frame_ref_buf = loader_malloc(total_size, error_buf,
-                                                   error_buf_size))) {
+                && !(frame_ref_buf = loader_malloc(total_size, error))) {
                 goto fail;
             }
             bh_memcpy_s(frame_ref_buf, (uint32)total_size,
@@ -13070,8 +12728,8 @@ wasm_loader_check_br(WASMLoaderContext *loader_ctx, uint32 depth, uint8 opcode,
                 (uint64)sizeof(WASMRefTypeMap)
                 * (frame_reftype_map_old - frame_reftype_map_after_popped);
             if (total_size > sizeof(frame_reftype_map_tmp)
-                && !(frame_reftype_map_buf = loader_malloc(
-                         total_size, error_buf, error_buf_size))) {
+                && !(frame_reftype_map_buf =
+                         loader_malloc(total_size, error))) {
                 goto fail;
             }
             bh_memcpy_s(frame_reftype_map_buf, (uint32)total_size,
@@ -13083,8 +12741,7 @@ wasm_loader_check_br(WASMLoaderContext *loader_ctx, uint32 depth, uint8 opcode,
             total_size = (uint64)sizeof(int16)
                          * (frame_offset_old - frame_offset_after_popped);
             if (total_size > sizeof(frame_offset_tmp)
-                && !(frame_offset_buf = loader_malloc(total_size, error_buf,
-                                                      error_buf_size))) {
+                && !(frame_offset_buf = loader_malloc(total_size, error))) {
                 goto fail;
             }
             bh_memcpy_s(frame_offset_buf, (uint32)total_size,
@@ -13175,7 +12832,7 @@ wasm_loader_check_br(WASMLoaderContext *loader_ctx, uint32 depth, uint8 opcode,
                                   opcode != WASM_OP_BR
                                       && opcode != WASM_OP_BR_TABLE,
 #endif
-                                  error_buf, error_buf_size))
+                                  error))
         goto fail;
 
 #if WASM_ENABLE_FAST_INTERP != 0
@@ -13202,15 +12859,14 @@ fail:
 
 static BranchBlock *
 check_branch_block(WASMLoaderContext *loader_ctx, uint8 **p_buf, uint8 *buf_end,
-                   uint8 opcode, char *error_buf, uint32 error_buf_size)
+                   uint8 opcode, WASMError *error)
 {
     uint8 *p = *p_buf, *p_end = buf_end;
     BranchBlock *frame_csp_tmp;
     uint32 depth;
 
     read_leb_uint32(p, p_end, depth);
-    if (!wasm_loader_check_br(loader_ctx, depth, opcode, error_buf,
-                              error_buf_size)) {
+    if (!wasm_loader_check_br(loader_ctx, depth, opcode, error)) {
         goto fail;
     }
 
@@ -13226,33 +12882,29 @@ fail:
 /* Check that a function can return what a tail call of the callee returns */
 static bool
 check_tail_call_results(const WASMModule *module, const WASMFuncType *callee,
-                        const WASMFuncType *caller, char *error_buf,
-                        uint32 error_buf_size)
+                        const WASMFuncType *caller, WASMError *error)
 {
 #if WASM_ENABLE_GC == 0
     uint32 i;
 
     if (callee->result_count != caller->result_count) {
-        set_error_buf_v(error_buf, error_buf_size, "%s%u%s",
-                        "type mismatch: expect ", caller->result_count,
-                        " return values but got other");
+        set_error_v(error, "%s%u%s", "type mismatch: expect ",
+                    caller->result_count, " return values but got other");
         return false;
     }
     for (i = 0; i < callee->result_count; i++) {
         uint8 type = caller->types[caller->param_count + i];
 
         if (callee->types[callee->param_count + i] != type) {
-            set_error_buf_v(error_buf, error_buf_size, "%s%s%s",
-                            "type mismatch: expect ",
-                            wasm_loader_type_name(type), " but got other");
+            set_error_v(error, "%s%s%s", "type mismatch: expect ",
+                        wasm_loader_type_name(type), " but got other");
             return false;
         }
     }
 #else
     if (!wasm_func_type_result_is_subtype_of(callee, caller, module->types,
                                              module->type_count)) {
-        set_error_buf(error_buf, error_buf_size,
-                      "type mismatch: invalid func result types");
+        set_error(error, "type mismatch: invalid func result types");
         return false;
     }
 #endif
@@ -13265,12 +12917,11 @@ check_tail_call_results(const WASMModule *module, const WASMFuncType *callee,
 /* Check that a branch to the block hands over a value; that the last one is a
    reference is left to the check of the stack */
 static bool
-check_label_takes_ref(BranchBlock *block, char *error_buf,
-                      uint32 error_buf_size)
+check_label_takes_ref(BranchBlock *block, WASMError *error)
 {
     if (block_type_get_arity(&block->block_type, block->label_type) == 0) {
-        set_error_buf(error_buf, error_buf_size,
-                      "type mismatch: expect a label that takes a reference");
+        set_error(error,
+                  "type mismatch: expect a label that takes a reference");
         return false;
     }
     return true;
@@ -13302,8 +12953,7 @@ use_local_fast_ref(uint8 *p_org, uint8 *p, uint8 fast_opcode, uint8 local_type,
 static bool
 check_catch_label_types(const WASMModule *module, const WASMFuncType *tag_type,
                         bool with_exnref, BranchBlock *target_block,
-                        uint32 *p_cell_num, char *error_buf,
-                        uint32 error_buf_size)
+                        uint32 *p_cell_num, WASMError *error)
 {
     BlockType *block_type = &target_block->block_type;
     uint8 *types = NULL;
@@ -13332,9 +12982,8 @@ check_catch_label_types(const WASMModule *module, const WASMFuncType *tag_type,
 
     value_count = tag_type ? tag_type->param_count : 0;
     if (arity != value_count + (with_exnref ? 1 : 0)) {
-        set_error_buf(error_buf, error_buf_size,
-                      "type mismatch: catch clause label arity "
-                      "does not match the tag");
+        set_error(error, "type mismatch: catch clause label arity "
+                         "does not match the tag");
         return false;
     }
 
@@ -13371,9 +13020,8 @@ check_catch_label_types(const WASMModule *module, const WASMFuncType *tag_type,
                                         module->types, module->type_count))
 #endif
         {
-            set_error_buf(error_buf, error_buf_size,
-                          "type mismatch: catch clause label does not "
-                          "accept the exception's values");
+            set_error(error, "type mismatch: catch clause label does not "
+                             "accept the exception's values");
             return false;
         }
     }
@@ -13389,11 +13037,10 @@ check_catch_label_types(const WASMModule *module, const WASMFuncType *tag_type,
 static bool
 emit_catch_clause(WASMLoaderContext *ctx, BranchBlock *target_block,
                   uint32 tag_index, uint32 cell_num, bool with_exnref,
-                  char *error_buf, uint32 error_buf_size)
+                  WASMError *error)
 {
     if (ctx->p_code_compiled) {
-        WASMFastEHClause *clause =
-            add_eh_clause(ctx, error_buf, error_buf_size);
+        WASMFastEHClause *clause = add_eh_clause(ctx, error);
 
         if (!clause)
             return false;
@@ -13411,7 +13058,7 @@ emit_catch_clause(WASMLoaderContext *ctx, BranchBlock *target_block,
     }
     return cell_num == 0 || ctx->validate_only
            || reserve_dynamic_cells(ctx, label_offset(target_block) + cell_num,
-                                    error_buf, error_buf_size);
+                                    error);
 }
 #endif
 
@@ -13427,8 +13074,7 @@ emit_catch_clause(WASMLoaderContext *ctx, BranchBlock *target_block,
  */
 static bool
 check_try_table_catch_clauses(WASMModule *module, WASMLoaderContext *loader_ctx,
-                              uint8 **p_buf, uint8 *buf_end, char *error_buf,
-                              uint32 error_buf_size)
+                              uint8 **p_buf, uint8 *buf_end, WASMError *error)
 {
     uint8 *p = *p_buf, *p_end = buf_end;
     uint32 clause_count, i;
@@ -13447,16 +13093,15 @@ check_try_table_catch_clauses(WASMModule *module, WASMLoaderContext *loader_ctx,
         clause_kind = read_uint8(p);
 
         if (clause_kind > CATCH_KIND_CATCH_ALL_REF) {
-            set_error_buf(error_buf, error_buf_size, "invalid catch clause");
+            set_error(error, "invalid catch clause");
             goto fail;
         }
         with_exnref = CATCH_KIND_HAS_EXNREF(clause_kind);
 #if WASM_ENABLE_GC == 0
         if (with_exnref) {
             /* an exnref refers to an object of the GC heap */
-            set_error_buf(error_buf, error_buf_size,
-                          "unsupported catch clause: "
-                          "catch_ref and catch_all_ref need GC");
+            set_error(error, "unsupported catch clause: "
+                             "catch_ref and catch_all_ref need GC");
             goto fail;
         }
 #endif
@@ -13464,8 +13109,7 @@ check_try_table_catch_clauses(WASMModule *module, WASMLoaderContext *loader_ctx,
         if (CATCH_KIND_HAS_TAG(clause_kind)) {
             read_leb_uint32(p, p_end, tag_index);
             if (tag_index >= module->import_tag_count + module->tag_count) {
-                set_error_buf_v(error_buf, error_buf_size, "unknown tag %u",
-                                tag_index);
+                set_error_v(error, "unknown tag %u", tag_index);
                 goto fail;
             }
             if (tag_index < module->import_tag_count)
@@ -13475,30 +13119,26 @@ check_try_table_catch_clauses(WASMModule *module, WASMLoaderContext *loader_ctx,
                                ->tag_type;
 
             if (tag_type->result_count != 0) {
-                set_error_buf(error_buf, error_buf_size,
-                              "tag type signature does not return void");
+                set_error(error, "tag type signature does not return void");
                 goto fail;
             }
         }
 
         read_leb_uint32(p, p_end, label_depth);
         if (label_depth >= loader_ctx->csp_num) {
-            set_error_buf(error_buf, error_buf_size,
-                          "unknown label, "
-                          "unexpected end of section or function");
+            set_error(error, "unknown label, "
+                             "unexpected end of section or function");
             goto fail;
         }
         target_block = loader_ctx->frame_csp - (label_depth + 1);
 
         if (!check_catch_label_types(module, tag_type, with_exnref,
-                                     target_block, &cell_num, error_buf,
-                                     error_buf_size))
+                                     target_block, &cell_num, error))
             goto fail;
 #if WASM_ENABLE_FAST_INTERP != 0
         if (!emit_catch_clause(loader_ctx, target_block,
                                tag_type ? tag_index : FAST_EH_CATCH_ALL,
-                               cell_num, with_exnref, error_buf,
-                               error_buf_size))
+                               cell_num, with_exnref, error))
             goto fail;
 #endif
     }
@@ -13511,8 +13151,7 @@ fail:
 
 static BranchBlock *
 check_branch_block_for_delegate(WASMLoaderContext *loader_ctx, uint8 **p_buf,
-                                uint8 *buf_end, char *error_buf,
-                                uint32 error_buf_size)
+                                uint8 *buf_end, WASMError *error)
 {
     uint8 *p = *p_buf, *p_end = buf_end;
     BranchBlock *frame_csp_tmp;
@@ -13528,9 +13167,9 @@ check_branch_block_for_delegate(WASMLoaderContext *loader_ctx, uint8 **p_buf,
     bh_assert(loader_ctx->csp_num > 0);
     if (loader_ctx->csp_num - 1 <= depth) {
 #if WASM_ENABLE_SPEC_TEST == 0
-        set_error_buf(error_buf, error_buf_size, "unknown delegate label");
+        set_error(error, "unknown delegate label");
 #else
-        set_error_buf(error_buf, error_buf_size, "unknown label");
+        set_error(error, "unknown label");
 #endif
         goto fail;
     }
@@ -13548,7 +13187,7 @@ fail:
 
 static bool
 check_block_stack(WASMLoaderContext *loader_ctx, BranchBlock *block,
-                  char *error_buf, uint32 error_buf_size)
+                  WASMError *error)
 {
     BlockType *block_type = &block->block_type;
     uint8 *return_types = NULL;
@@ -13598,9 +13237,8 @@ check_block_stack(WASMLoaderContext *loader_ctx, BranchBlock *block,
 
         /* Check stack is empty */
         if (loader_ctx->stack_cell_num != block->stack_cell_num) {
-            set_error_buf(
-                error_buf, error_buf_size,
-                "type mismatch: stack size does not match block type");
+            set_error(error,
+                      "type mismatch: stack size does not match block type");
             goto fail;
         }
 
@@ -13628,8 +13266,9 @@ check_block_stack(WASMLoaderContext *loader_ctx, BranchBlock *block,
     if (available_stack_cell != return_cell_num) {
 #if WASM_ENABLE_EXCE_HANDLING != 0
         /* testspec: this error message format is expected by try_catch.wast */
-        snprintf(
-            error_buf, error_buf_size, "type mismatch: %s requires [%s]%s[%s]",
+        wasm_set_error(
+            error, WASM_ERROR_INVALID, "",
+            "type mismatch: %s requires [%s]%s[%s]",
             block->label_type == LABEL_TYPE_TRY
                     || (block->label_type == LABEL_TYPE_CATCH
                         && return_cell_num > 0)
@@ -13642,8 +13281,7 @@ check_block_stack(WASMLoaderContext *loader_ctx, BranchBlock *block,
                 : "");
         goto fail;
 #else
-        set_error_buf(error_buf, error_buf_size,
-                      "type mismatch: stack size does not match block type");
+        set_error(error, "type mismatch: stack size does not match block type");
         goto fail;
 #endif
     }
@@ -13656,7 +13294,7 @@ check_block_stack(WASMLoaderContext *loader_ctx, BranchBlock *block,
                                     return_reftype_maps,
                                     return_reftype_map_count, true,
 #endif
-                                    error_buf, error_buf_size);
+                                    error);
 
 fail:
     return false;
@@ -13674,8 +13312,7 @@ fail:
  *   Part e: each param's dst offset
  */
 static bool
-copy_params_to_dynamic_space(WASMLoaderContext *loader_ctx, char *error_buf,
-                             uint32 error_buf_size)
+copy_params_to_dynamic_space(WASMLoaderContext *loader_ctx, WASMError *error)
 {
     bool ret = false;
     int16 *frame_offset = NULL;
@@ -13700,7 +13337,7 @@ copy_params_to_dynamic_space(WASMLoaderContext *loader_ctx, char *error_buf,
         size += sizeof(*cells) + sizeof(*src_offsets);
 
     /* Allocate memory for the emit data */
-    if (!(emit_data = loader_malloc(size, error_buf, error_buf_size)))
+    if (!(emit_data = loader_malloc(size, error)))
         return false;
 
     /* the offsets come first, as they need an even address */
@@ -13815,12 +13452,12 @@ fail:
     } while (0)
 
 #if WASM_ENABLE_GC != 0
-#define RESET_LOCAL_USE_MASKS()                                              \
-    do {                                                                     \
-        if (mask_count > 0                                                   \
-            && !wasm_loader_init_local_use_masks(loader_ctx, mask_count,     \
-                                                 error_buf, error_buf_size)) \
-            goto fail;                                                       \
+#define RESET_LOCAL_USE_MASKS()                                          \
+    do {                                                                 \
+        if (mask_count > 0                                               \
+            && !wasm_loader_init_local_use_masks(loader_ctx, mask_count, \
+                                                 error))                 \
+            goto fail;                                                   \
     } while (0)
 #else
 #define RESET_LOCAL_USE_MASKS() (void)0
@@ -13829,38 +13466,36 @@ fail:
 #if WASM_ENABLE_EXCE_HANDLING != 0
 /* End the body of a try, or of the catch before, and start a catch: none of
    its values, of the locals it set or of its dead code goes over */
-#define START_CATCH(_label_type)                                 \
-    do {                                                         \
-        if (!check_block_stack(loader_ctx, cur_block, error_buf, \
-                               error_buf_size))                  \
-            goto fail;                                           \
-        cur_block->label_type = _label_type;                     \
-        RESET_LOCAL_USE_MASKS();                                 \
-        RESET_STACK();                                           \
-        SET_CUR_BLOCK_STACK_POLYMORPHIC_STATE(false);            \
+#define START_CATCH(_label_type)                              \
+    do {                                                      \
+        if (!check_block_stack(loader_ctx, cur_block, error)) \
+            goto fail;                                        \
+        cur_block->label_type = _label_type;                  \
+        RESET_LOCAL_USE_MASKS();                              \
+        RESET_STACK();                                        \
+        SET_CUR_BLOCK_STACK_POLYMORPHIC_STATE(false);         \
     } while (0)
 #endif /* end of WASM_ENABLE_EXCE_HANDLING != 0 */
 
 #define BLOCK_HAS_PARAM(block_type) \
     (!block_type.is_value_type && block_type.u.type->param_count > 0)
 
-#define PRESERVE_LOCAL_FOR_BLOCK(skip_top)                               \
-    do {                                                                 \
-        /* the validation has no offsets */                              \
-        if (!VALIDATE_ONLY(loader_ctx)                                   \
-            && !(preserve_local_for_block(loader_ctx, opcode, skip_top,  \
-                                          error_buf, error_buf_size))) { \
-            goto fail;                                                   \
-        }                                                                \
+#define PRESERVE_LOCAL_FOR_BLOCK(skip_top)                              \
+    do {                                                                \
+        /* the validation has no offsets */                             \
+        if (!VALIDATE_ONLY(loader_ctx)                                  \
+            && !(preserve_local_for_block(loader_ctx, opcode, skip_top, \
+                                          error))) {                    \
+            goto fail;                                                  \
+        }                                                               \
     } while (0)
 
 #if WASM_ENABLE_REF_TYPES != 0 || WASM_ENABLE_GC != 0
 static bool
 get_table_elem_type(const WASMModule *module, uint32 table_idx,
-                    uint8 *p_elem_type, void **p_ref_type, char *error_buf,
-                    uint32 error_buf_size)
+                    uint8 *p_elem_type, void **p_ref_type, WASMError *error)
 {
-    if (!check_table_index(module, table_idx, error_buf, error_buf_size)) {
+    if (!check_table_index(module, table_idx, error)) {
         return false;
     }
 
@@ -13893,11 +13528,10 @@ get_table_elem_type(const WASMModule *module, uint32 table_idx,
 static bool
 get_table_seg_elem_type(const WASMModule *module, uint32 table_seg_idx,
                         uint8 *p_elem_type, void **p_elem_ref_type,
-                        char *error_buf, uint32 error_buf_size)
+                        WASMError *error)
 {
     if (table_seg_idx >= module->table_seg_count) {
-        set_error_buf_v(error_buf, error_buf_size, "unknown elem segment %u",
-                        table_seg_idx);
+        set_error_v(error, "unknown elem segment %u", table_seg_idx);
         return false;
     }
 
@@ -14173,14 +13807,12 @@ is_null_check_redundant(const WASMLoaderContext *ctx, const uint8 *p,
 static LOADER_ALWAYS_INLINE bool
 prepare_bytecode(WASMModule *module, WASMFunction *func, uint32 cur_func_idx,
                  PrepareMode mode, WASMLoaderContext *reused_ctx,
-                 char *error_buf, uint32 error_buf_size,
-                 const bool validate_only)
+                 WASMError *error, const bool validate_only)
 #else
 static bool
 wasm_loader_prepare_bytecode(WASMModule *module, WASMFunction *func,
                              uint32 cur_func_idx, PrepareMode mode,
-                             WASMLoaderContext *reused_ctx, char *error_buf,
-                             uint32 error_buf_size)
+                             WASMLoaderContext *reused_ctx, WASMError *error)
 #endif
 {
     uint8 *p = func->code, *p_end = func->code + func->code_size, *p_org;
@@ -14255,16 +13887,14 @@ wasm_loader_prepare_bytecode(WASMModule *module, WASMFunction *func,
 
     if ((loader_ctx = reused_ctx))
         wasm_loader_ctx_reset(loader_ctx);
-    else if (!(loader_ctx = wasm_loader_ctx_create(error_buf, error_buf_size)))
+    else if (!(loader_ctx = wasm_loader_ctx_create(error)))
         goto fail;
-    if (!wasm_loader_ctx_init(loader_ctx, func, mode, error_buf,
-                              error_buf_size))
+    if (!wasm_loader_ctx_init(loader_ctx, func, mode, error))
         goto fail;
 #if WASM_ENABLE_GC != 0
     loader_ctx->module = module;
     loader_ctx->ref_type_tmp = &wasm_ref_type;
-    if (!init_local_ref_types(loader_ctx, func, &mask_count, error_buf,
-                              error_buf_size))
+    if (!init_local_ref_types(loader_ctx, func, &mask_count, error))
         goto fail;
 #endif
 
@@ -14277,8 +13907,7 @@ wasm_loader_prepare_bytecode(WASMModule *module, WASMFunction *func,
     loader_ctx->preserved_local_offset = loader_ctx->preserved_end = INT16_MAX;
 
 #if WASM_ENABLE_MULTI_MEMORY != 0
-    if (!init_memory_access_counts(loader_ctx, module, error_buf,
-                                   error_buf_size))
+    if (!init_memory_access_counts(loader_ctx, module, error))
         goto fail;
 #endif
     if (mode == PREPARE_TRANSLATE || mode == PREPARE_VALIDATE_AND_TRANSLATE)
@@ -14287,7 +13916,7 @@ wasm_loader_prepare_bytecode(WASMModule *module, WASMFunction *func,
 re_scan:
     if (loader_ctx->code_compiled_size > 0 || loader_ctx->redo_traverse) {
         if (!wasm_loader_ctx_reinit(loader_ctx)) {
-            set_error_buf(error_buf, error_buf_size, "allocate memory failed");
+            set_error_no_memory(error, "allocate memory failed");
             goto fail;
         }
         p = func->code;
@@ -14310,8 +13939,7 @@ re_scan:
                 /* code past a branch never runs */
                 if (!(loader_ctx->frame_csp - 1)->is_stack_polymorphic
                     && is_gc_safepoint(opcode, p, p_end)
-                    && !gc_stack_map_begin(loader_ctx, code_offset, error_buf,
-                                           error_buf_size))
+                    && !gc_stack_map_begin(loader_ctx, code_offset, error))
                     goto fail;
             }
 #endif
@@ -14346,7 +13974,7 @@ re_scan:
         if (is_gc_safepoint(opcode, p, p_end)
             && !(loader_ctx->frame_csp - 1)->is_stack_polymorphic) {
             if (!gc_stack_map_begin(loader_ctx, (uint32)(p - 1 - func->code),
-                                    error_buf, error_buf_size))
+                                    error))
                 goto fail;
             gc_stack_map_open = true;
         }
@@ -14392,9 +14020,8 @@ re_scan:
 #if WASM_ENABLE_FAST_INTERP != 0
                     /* catch, catch_all, delegate and rethrow only come
                        inside a try, so refusing it refuses them all */
-                    set_error_buf(error_buf, error_buf_size,
-                                  "legacy exception handling (try) is not "
-                                  "supported in fast-interp, use try_table");
+                    set_error(error, "legacy exception handling (try) is not "
+                                     "supported in fast-interp, use try_table");
                     goto fail;
 #else
                     /*
@@ -14448,16 +14075,14 @@ re_scan:
                         if (!resolve_value_type((const uint8 **)&p, p_end,
                                                 module, module->type_count,
                                                 &need_ref_type_map,
-                                                &wasm_ref_type, false,
-                                                error_buf, error_buf_size)) {
+                                                &wasm_ref_type, false, error)) {
                             goto fail;
                         }
                         if (need_ref_type_map) {
                             block_type.u.value_type.ref_type_map.index = 0;
                             if (!(block_type.u.value_type.ref_type_map
                                       .ref_type = reftype_set_insert(
-                                      module, &wasm_ref_type, error_buf,
-                                      error_buf_size))) {
+                                      module, &wasm_ref_type, error))) {
                                 goto fail;
                             }
                         }
@@ -14485,8 +14110,7 @@ re_scan:
                     p_org = p - 1;
                     pb_read_leb_int32(p, p_end, type_index);
 
-                    if (!check_function_type(module, type_index, error_buf,
-                                             error_buf_size)) {
+                    if (!check_function_type(module, type_index, error)) {
                         goto fail;
                     }
 
@@ -14509,8 +14133,7 @@ re_scan:
                     eh_first_clause = loader_ctx->eh_clause_count;
 #endif
                     if (!check_try_table_catch_clauses(module, loader_ctx, &p,
-                                                       p_end, error_buf,
-                                                       error_buf_size)) {
+                                                       p_end, error)) {
                         goto fail;
                     }
 #if WASM_ENABLE_FAST_INTERP == 0
@@ -14626,7 +14249,7 @@ re_scan:
                         start = p_block_type + 1;
 
                     if (!add_block_end(loader_ctx, (uint32)(start - func->code),
-                                       error_buf, error_buf_size))
+                                       error))
                         goto fail;
                 }
 #endif
@@ -14646,8 +14269,7 @@ re_scan:
                     if (!VALIDATE_ONLY(loader_ctx)
                         && loader_ctx->frame_offset + needed_cells
                                > loader_ctx->frame_offset_boundary
-                        && !grow_frame_offset(loader_ctx, needed_cells,
-                                              error_buf, error_buf_size))
+                        && !grow_frame_offset(loader_ctx, needed_cells, error))
                         goto fail;
 #endif
                     for (i = 0; i < func_type->param_count; i++) {
@@ -14684,8 +14306,7 @@ re_scan:
                     if (BLOCK_HAS_PARAM(block_type)
                         && !VALIDATE_ONLY(loader_ctx)) {
                         /* Make sure params are in dynamic space */
-                        if (!copy_params_to_dynamic_space(loader_ctx, error_buf,
-                                                          error_buf_size))
+                        if (!copy_params_to_dynamic_space(loader_ctx, error))
                             goto fail;
                     }
 
@@ -14735,8 +14356,7 @@ re_scan:
                         /* skip the if label */
                         skip_label();
                         /* Emit a copy instruction */
-                        if (!copy_params_to_dynamic_space(loader_ctx, error_buf,
-                                                          error_buf_size))
+                        if (!copy_params_to_dynamic_space(loader_ctx, error))
                             goto fail;
 
                         /* Emit the if instruction */
@@ -14749,8 +14369,8 @@ re_scan:
                          */
                         size = sizeof(int16)
                                * (uint64)block_type.u.type->param_cell_num;
-                        if (!(block->param_frame_offsets = loader_malloc(
-                                  size, error_buf, error_buf_size)))
+                        if (!(block->param_frame_offsets =
+                                  loader_malloc(size, error)))
                             goto fail;
                         bh_memcpy_s(block->param_frame_offsets, (uint32)size,
                                     loader_ctx->frame_offset
@@ -14780,8 +14400,7 @@ re_scan:
                 /* check validity of tag_index against module->tag_count */
                 /* check tag index is within the tag index space */
                 if (tag_index >= module->import_tag_count + module->tag_count) {
-                    set_error_buf_v(error_buf, error_buf_size, "unknown tag %u",
-                                    tag_index);
+                    set_error_v(error, "unknown tag %u", tag_index);
                     goto fail;
                 }
 
@@ -14798,8 +14417,7 @@ re_scan:
                 }
 
                 if (tag_type->result_count != 0) {
-                    set_error_buf(error_buf, error_buf_size,
-                                  "tag type signature does not return void");
+                    set_error(error, "tag type signature does not return void");
                     goto fail;
                 }
 
@@ -14826,21 +14444,21 @@ re_scan:
 #if WASM_ENABLE_FAST_INTERP != 0
                     POP_OFFSET_TYPE(tag_type->types[tti]);
 #endif
-                    if (!wasm_loader_pop_frame_ref(loader_ctx,
-                                                   tag_type->types[tti],
-                                                   error_buf, error_buf_size)) {
+                    if (!wasm_loader_pop_frame_ref(
+                            loader_ctx, tag_type->types[tti], error)) {
                         /* the message the tests of the exception handling
                            proposal expect */
                         BranchBlock *cur_block = loader_ctx->frame_csp - 1;
                         bool stack_empty = loader_ctx->stack_cell_num
                                            <= cur_block->stack_cell_num;
-                        snprintf(error_buf, error_buf_size,
-                                 "type mismatch: instruction requires [%s] "
-                                 "but stack has [%s]",
-                                 wasm_loader_type_name(tag_type->types[tti]),
-                                 stack_empty ? ""
-                                             : wasm_loader_type_name(*(
-                                                   loader_ctx->frame_ref - 1)));
+                        wasm_set_error(
+                            error, WASM_ERROR_INVALID, "",
+                            "type mismatch: instruction requires [%s] "
+                            "but stack has [%s]",
+                            wasm_loader_type_name(tag_type->types[tti]),
+                            stack_empty ? ""
+                                        : wasm_loader_type_name(
+                                              *(loader_ctx->frame_ref - 1)));
                         goto fail;
                     }
                 }
@@ -14862,8 +14480,7 @@ re_scan:
                 break;
 #else
                 /* an exnref refers to an object of the GC heap */
-                set_error_buf(error_buf, error_buf_size,
-                              "unsupported opcode: throw_ref needs GC");
+                set_error(error, "unsupported opcode: throw_ref needs GC");
                 goto fail;
 #endif
             }
@@ -14874,9 +14491,8 @@ re_scan:
                 /* check the target catching block:  LABEL_TYPE_CATCH */
                 pb_read_leb_uint32(p, p_end, depth);
                 if (loader_ctx->csp_num - 1 < depth) {
-                    set_error_buf(error_buf, error_buf_size,
-                                  "unknown label, "
-                                  "unexpected end of section or function");
+                    set_error(error, "unknown label, "
+                                     "unexpected end of section or function");
                     goto fail;
                 }
                 frame_csp_tmp = loader_ctx->frame_csp - depth - 1;
@@ -14884,8 +14500,7 @@ re_scan:
                 if (frame_csp_tmp->label_type != LABEL_TYPE_CATCH
                     && frame_csp_tmp->label_type != LABEL_TYPE_CATCH_ALL) {
                     /* trap according to spectest (rethrow.wast) */
-                    set_error_buf(error_buf, error_buf_size,
-                                  "invalid rethrow label");
+                    set_error(error, "invalid rethrow label");
                     goto fail;
                 }
 
@@ -14898,17 +14513,16 @@ re_scan:
             {
                 /* DELEGATE ends a try, and no other block */
                 if ((loader_ctx->frame_csp - 1)->label_type != LABEL_TYPE_TRY) {
-                    set_error_buf(error_buf, error_buf_size,
-                                  "Unexpected block sequence encountered.");
+                    set_error(error, "Unexpected block sequence encountered.");
                     goto fail;
                 }
 
                 /* check  target block is valid */
                 if (!(frame_csp_tmp = check_branch_block_for_delegate(
-                          loader_ctx, &p, p_end, error_buf, error_buf_size))
+                          loader_ctx, &p, p_end, error))
                     /* and that the stack matches the results of the try */
                     || !check_block_stack(loader_ctx, loader_ctx->frame_csp - 1,
-                                          error_buf, error_buf_size))
+                                          error))
                     goto fail;
 
                 POP_CSP();
@@ -14927,7 +14541,7 @@ re_scan:
                 if (tag_index >= module->import_tag_count + module->tag_count) {
                     LOG_VERBOSE("In %s, unknown tag at WASM_OP_CATCH\n",
                                 __FUNCTION__);
-                    set_error_buf(error_buf, error_buf_size, "unknown tag");
+                    set_error(error, "unknown tag");
                     goto fail;
                 }
 
@@ -14944,8 +14558,7 @@ re_scan:
                 }
 
                 if (func_type->result_count != 0) {
-                    set_error_buf(error_buf, error_buf_size,
-                                  "tag type signature does not return void");
+                    set_error(error, "tag type signature does not return void");
                     goto fail;
                 }
 
@@ -14953,8 +14566,7 @@ re_scan:
                  * LABEL_TYPE_CATCH) */
                 if ((LABEL_TYPE_CATCH != label_type)
                     && (LABEL_TYPE_TRY != label_type)) {
-                    set_error_buf(error_buf, error_buf_size,
-                                  "Unexpected block sequence encountered.");
+                    set_error(error, "Unexpected block sequence encountered.");
                     goto fail;
                 }
 
@@ -14978,8 +14590,7 @@ re_scan:
                  * error */
                 if ((LABEL_TYPE_CATCH != cur_block->label_type)
                     && (LABEL_TYPE_TRY != cur_block->label_type)) {
-                    set_error_buf(error_buf, error_buf_size,
-                                  "Unexpected block sequence encountered.");
+                    set_error(error, "Unexpected block sequence encountered.");
                     goto fail;
                 }
 
@@ -15010,16 +14621,14 @@ re_scan:
                     || (loader_ctx->frame_csp - 1)->label_type != LABEL_TYPE_IF
                     /* duplicated else is found */
                     || (loader_ctx->frame_csp - 1)->else_addr) {
-                    set_error_buf(
-                        error_buf, error_buf_size,
-                        "opcode else found without matched opcode if");
+                    set_error(error,
+                              "opcode else found without matched opcode if");
                     goto fail;
                 }
                 block = loader_ctx->frame_csp - 1;
 
                 /* check whether if branch's stack matches its result type */
-                if (!check_block_stack(loader_ctx, block, error_buf,
-                                       error_buf_size))
+                if (!check_block_stack(loader_ctx, block, error))
                     goto fail;
 
                 block->else_addr = p - 1;
@@ -15032,13 +14641,12 @@ re_scan:
                  * if branch is in local or const area */
                 if (!VALIDATE_ONLY(loader_ctx)
                     && !reserve_block_ret(loader_ctx, opcode, disable_emit,
-                                          error_buf, error_buf_size)) {
+                                          error)) {
                     goto fail;
                 }
 
                 if (loader_ctx->p_code_compiled
-                    && !apply_label_patch(loader_ctx, 1, PATCH_ELSE, error_buf,
-                                          error_buf_size))
+                    && !apply_label_patch(loader_ctx, 1, PATCH_ELSE, error))
                     goto fail;
 #endif
                 RESET_STACK();
@@ -15076,8 +14684,7 @@ re_scan:
                 BranchBlock *cur_block = loader_ctx->frame_csp - 1;
 
                 /* check whether block stack matches its result type */
-                if (!check_block_stack(loader_ctx, cur_block, error_buf,
-                                       error_buf_size))
+                if (!check_block_stack(loader_ctx, cur_block, error))
                     goto fail;
 
                 /* if there is no else branch, make a virtual else opcode for
@@ -15104,16 +14711,14 @@ re_scan:
                 /* copy the result to the block return address */
                 if (
 #if WASM_ENABLE_EXCE_HANDLING != 0
-                    !end_try_table(loader_ctx, loader_ctx->frame_csp, error_buf,
-                                   error_buf_size)
-                    ||
+                    !end_try_table(loader_ctx, loader_ctx->frame_csp, error) ||
 #endif
                     (!VALIDATE_ONLY(loader_ctx)
                      && !reserve_block_ret(loader_ctx, opcode, disable_emit,
-                                           error_buf, error_buf_size))
+                                           error))
                     || (loader_ctx->p_code_compiled
                         && !apply_label_patch(loader_ctx, 0, PATCH_END,
-                                              error_buf, error_buf_size))) {
+                                              error))) {
                     /* it could be tmp frame_csp allocated from opcode like
                      * OP_BR and not counted in loader_ctx->csp_num, it won't
                      * be freed in wasm_loader_ctx_destroy(loader_ctx) so need
@@ -15152,16 +14757,15 @@ re_scan:
                 else {
                     /* end of function block, function will return */
                     if (p < p_end) {
-                        set_error_buf(error_buf, error_buf_size,
-                                      "section size mismatch");
+                        set_error(error, "section size mismatch");
                         goto fail;
                     }
                 }
 
 #if WASM_ENABLE_FAST_INTERP != 0
                 if (pending_exception) {
-                    set_error_buf(
-                        error_buf, error_buf_size,
+                    set_error(
+                        error,
                         "There is a pending exception needs to be handled");
                     goto fail;
                 }
@@ -15172,9 +14776,8 @@ re_scan:
 
             case WASM_OP_BR:
             {
-                if (!(frame_csp_tmp =
-                          check_branch_block(loader_ctx, &p, p_end, opcode,
-                                             error_buf, error_buf_size)))
+                if (!(frame_csp_tmp = check_branch_block(loader_ctx, &p, p_end,
+                                                         opcode, error)))
                     goto fail;
 
                 RESET_STACK();
@@ -15185,9 +14788,8 @@ re_scan:
             case WASM_OP_BR_IF:
             {
                 POP_I32();
-                if (!(frame_csp_tmp =
-                          check_branch_block(loader_ctx, &p, p_end, opcode,
-                                             error_buf, error_buf_size)))
+                if (!(frame_csp_tmp = check_branch_block(loader_ctx, &p, p_end,
+                                                         opcode, error)))
                     goto fail;
 
                 break;
@@ -15216,9 +14818,9 @@ re_scan:
                     pb_read_leb_uint32(p, p_end, depth);
                     bh_assert(loader_ctx->csp_num > 0);
                     if (loader_ctx->csp_num - 1 < depth) {
-                        set_error_buf(error_buf, error_buf_size,
-                                      "unknown label, "
-                                      "unexpected end of section or function");
+                        set_error(error,
+                                  "unknown label, "
+                                  "unexpected end of section or function");
                         goto fail;
                     }
                 }
@@ -15244,15 +14846,13 @@ re_scan:
                     arity = block_type_get_arity(target_block_type,
                                                  target_block->label_type);
                     if (arity != default_arity) {
-                        set_error_buf(error_buf, error_buf_size,
-                                      "type mismatch: br_table targets must "
-                                      "all use same result type");
+                        set_error(error, "type mismatch: br_table targets must "
+                                         "all use same result type");
                         goto fail;
                     }
 
-                    if (!(frame_csp_tmp =
-                              check_branch_block(loader_ctx, &p, p_end, opcode,
-                                                 error_buf, error_buf_size))) {
+                    if (!(frame_csp_tmp = check_branch_block(
+                              loader_ctx, &p, p_end, opcode, error))) {
                         goto fail;
                     }
 
@@ -15268,7 +14868,7 @@ re_scan:
                                       offsetof(BrTableCache, br_depths)
                                           + sizeof(uint32)
                                                 * (uint64)(count + 1),
-                                      error_buf, error_buf_size))) {
+                                      error))) {
                                 goto fail;
                             }
                             *p_opcode = EXT_OP_BR_TABLE_CACHE;
@@ -15377,8 +14977,7 @@ re_scan:
                 if (opcode == WASM_OP_CALL_REF
                     || opcode == WASM_OP_RETURN_CALL_REF) {
                     pb_read_leb_uint32(p, p_end, type_idx);
-                    if (!check_function_type(module, type_idx, error_buf,
-                                             error_buf_size)) {
+                    if (!check_function_type(module, type_idx, error)) {
                         goto fail;
                     }
                     /* pop a (ref null $type_idx) or a subtype */
@@ -15396,8 +14995,7 @@ re_scan:
                 {
                     pb_read_leb_uint32(p, p_end, func_idx);
 
-                    if (!check_function_index(module, func_idx, error_buf,
-                                              error_buf_size)) {
+                    if (!check_function_index(module, func_idx, error)) {
                         goto fail;
                     }
 
@@ -15502,8 +15100,7 @@ re_scan:
                 }
                 else {
                     if (!check_tail_call_results(module, func_type,
-                                                 func->func_type, error_buf,
-                                                 error_buf_size)) {
+                                                 func->func_type, error)) {
                         goto fail;
                     }
                     RESET_STACK();
@@ -15538,8 +15135,7 @@ re_scan:
                 CHECK_BUF(p, p_end, 1);
                 table_idx = read_uint8(p);
 #endif
-                if (!check_table_index(module, table_idx, error_buf,
-                                       error_buf_size)) {
+                if (!check_table_index(module, table_idx, error)) {
                     goto fail;
                 }
                 tbl_elem_type =
@@ -15551,10 +15147,10 @@ re_scan:
 
 #if WASM_ENABLE_GC == 0 && WASM_ENABLE_REF_TYPES != 0
                 if (tbl_elem_type != VALUE_TYPE_FUNCREF) {
-                    set_error_buf_v(error_buf, error_buf_size,
-                                    "type mismatch: instruction requires table "
-                                    "of functions but table %u has externref",
-                                    table_idx);
+                    set_error_v(error,
+                                "type mismatch: instruction requires table "
+                                "of functions but table %u has externref",
+                                table_idx);
                     goto fail;
                 }
 #elif WASM_ENABLE_GC != 0
@@ -15569,19 +15165,18 @@ re_scan:
                 if (!wasm_reftype_is_subtype_of(
                         tbl_elem_type, elem_ref_type, REF_TYPE_FUNCREF, NULL,
                         module->types, module->type_count)) {
-                    set_error_buf_v(error_buf, error_buf_size,
-                                    "type mismatch: instruction requires "
-                                    "reference type t match type ref null func"
-                                    "in table %u",
-                                    table_idx);
+                    set_error_v(error,
+                                "type mismatch: instruction requires "
+                                "reference type t match type ref null func"
+                                "in table %u",
+                                table_idx);
                     goto fail;
                 }
 #else
                 (void)tbl_elem_type;
 #endif
 
-                if (!check_function_type(module, type_idx, error_buf,
-                                         error_buf_size)) {
+                if (!check_function_type(module, type_idx, error)) {
                     goto fail;
                 }
 
@@ -15655,8 +15250,7 @@ re_scan:
                 }
                 else {
                     if (!check_tail_call_results(module, func_type,
-                                                 func->func_type, error_buf,
-                                                 error_buf_size)) {
+                                                 func->func_type, error)) {
                         goto fail;
                     }
                     RESET_STACK();
@@ -15675,9 +15269,8 @@ re_scan:
 
                 if (available_stack_cell <= 0
                     && !cur_block->is_stack_polymorphic) {
-                    set_error_buf(error_buf, error_buf_size,
-                                  "type mismatch, opcode drop was found "
-                                  "but stack was empty");
+                    set_error(error, "type mismatch, opcode drop was found "
+                                     "but stack was empty");
                     goto fail;
                 }
 
@@ -15724,8 +15317,7 @@ re_scan:
 #endif
 #endif
                     else {
-                        set_error_buf(error_buf, error_buf_size,
-                                      "type mismatch");
+                        set_error(error, "type mismatch");
                         goto fail;
                     }
                 }
@@ -15750,10 +15342,9 @@ re_scan:
 
                 if (available_stack_cell <= 0
                     && !cur_block->is_stack_polymorphic) {
-                    set_error_buf(error_buf, error_buf_size,
-                                  "type mismatch or invalid result arity, "
-                                  "opcode select was found "
-                                  "but stack was empty");
+                    set_error(error, "type mismatch or invalid result arity, "
+                                     "opcode select was found "
+                                     "but stack was empty");
                     goto fail;
                 }
 
@@ -15786,8 +15377,7 @@ re_scan:
 #endif /* WASM_ENABLE_SIMD != 0 */
                         default:
                         {
-                            set_error_buf(error_buf, error_buf_size,
-                                          "type mismatch");
+                            set_error(error, "type mismatch");
                             goto fail;
                         }
                     }
@@ -15825,8 +15415,7 @@ re_scan:
                 pb_read_leb_uint32(p, p_end, vec_len);
                 if (vec_len != 1) {
                     /* typed select must have exactly one result */
-                    set_error_buf(error_buf, error_buf_size,
-                                  "invalid result arity");
+                    set_error(error, "invalid result arity");
                     goto fail;
                 }
 
@@ -15834,23 +15423,20 @@ re_scan:
                 CHECK_BUF(p, p_end, 1);
                 type = read_uint8(p);
                 if (!is_valid_value_type_for_interpreter(type)) {
-                    set_error_buf(error_buf, error_buf_size,
-                                  "unknown value type");
+                    set_error(error, "unknown value type");
                     goto fail;
                 }
 #else
                 p_org = p + 1;
                 if (!resolve_value_type((const uint8 **)&p, p_end, module,
                                         module->type_count, &need_ref_type_map,
-                                        &wasm_ref_type, false, error_buf,
-                                        error_buf_size)) {
+                                        &wasm_ref_type, false, error)) {
                     goto fail;
                 }
                 type = wasm_ref_type.ref_type;
                 if (need_ref_type_map) {
-                    if (!(ref_type =
-                              reftype_set_insert(module, &wasm_ref_type,
-                                                 error_buf, error_buf_size))) {
+                    if (!(ref_type = reftype_set_insert(module, &wasm_ref_type,
+                                                        error))) {
                         goto fail;
                     }
                 }
@@ -15868,8 +15454,7 @@ re_scan:
 #if WASM_ENABLE_SIMDE != 0
                     emit_label(WASM_OP_SELECT_128);
 #else
-                    set_error_buf(error_buf, error_buf_size,
-                                  "v128 value type requires simd feature");
+                    set_error(error, "v128 value type requires simd feature");
                     goto fail;
 #endif
                 }
@@ -15925,7 +15510,7 @@ re_scan:
 #else
                                          NULL,
 #endif
-                                         error_buf, error_buf_size))
+                                         error))
                     goto fail;
 
 #if WASM_ENABLE_GC != 0
@@ -15971,14 +15556,14 @@ re_scan:
 
                 if (ref_type != VALUE_TYPE_FUNCREF
                     && ref_type != VALUE_TYPE_EXTERNREF) {
-                    set_error_buf(error_buf, error_buf_size, "type mismatch");
+                    set_error(error, "type mismatch");
                     goto fail;
                 }
 #else
                 pb_read_leb_int32(p, p_end, heap_type);
                 if (heap_type >= 0) {
                     if (!check_type_index(module, module->type_count, heap_type,
-                                          error_buf, error_buf_size)) {
+                                          error)) {
                         goto fail;
                     }
                     wasm_set_refheaptype_typeidx(&wasm_ref_type.ref_ht_typeidx,
@@ -15987,8 +15572,7 @@ re_scan:
                 }
                 else {
                     if (!wasm_is_valid_heap_type(heap_type)) {
-                        set_error_buf(error_buf, error_buf_size,
-                                      "unknown type");
+                        set_error(error, "unknown type");
                         goto fail;
                     }
                     ref_type = (uint8)((int32)0x80 + heap_type);
@@ -16012,8 +15596,8 @@ re_scan:
                             - cur_block->stack_cell_num);
                 if (block_stack_cell_num <= 0) {
                     if (!cur_block->is_stack_polymorphic) {
-                        set_error_buf(
-                            error_buf, error_buf_size,
+                        set_error(
+                            error,
                             "type mismatch: expect data but stack was empty");
                         goto fail;
                     }
@@ -16024,29 +15608,27 @@ re_scan:
                         || *(loader_ctx->frame_ref - 1) == VALUE_TYPE_ANY) {
                         if (!wasm_loader_pop_frame_ref_offset(
                                 loader_ctx, *(loader_ctx->frame_ref - 1),
-                                error_buf, error_buf_size)) {
+                                error)) {
                             goto fail;
                         }
                     }
                     else {
-                        set_error_buf(error_buf, error_buf_size,
-                                      "type mismatch");
+                        set_error(error, "type mismatch");
                         goto fail;
                     }
                 }
 #else
                 if (!wasm_loader_pop_frame_ref(loader_ctx, VALUE_TYPE_FUNCREF,
-                                               error_buf, error_buf_size)
-                    && !wasm_loader_pop_frame_ref(loader_ctx,
-                                                  VALUE_TYPE_EXTERNREF,
-                                                  error_buf, error_buf_size)) {
+                                               error)
+                    && !wasm_loader_pop_frame_ref(
+                        loader_ctx, VALUE_TYPE_EXTERNREF, error)) {
                     goto fail;
                 }
 #endif
 #else /* else of WASM_ENABLE_GC == 0 */
                 uint8 type;
                 if (!wasm_loader_pop_heap_obj(loader_ctx, &type, &wasm_ref_type,
-                                              error_buf, error_buf_size)) {
+                                              error)) {
                     goto fail;
                 }
 #endif
@@ -16058,16 +15640,14 @@ re_scan:
             {
                 pb_read_leb_uint32(p, p_end, func_idx);
 
-                if (!check_function_index(module, func_idx, error_buf,
-                                          error_buf_size)) {
+                if (!check_function_index(module, func_idx, error)) {
                     goto fail;
                 }
 
                 /* A body can refer only to a function that something outside
                    the bodies refers to, an import too */
                 if (!*declared_ref_of(module, func_idx)) {
-                    set_error_buf(error_buf, error_buf_size,
-                                  "undeclared function reference");
+                    set_error(error, "undeclared function reference");
                     goto fail;
                 }
 
@@ -16110,7 +15690,7 @@ re_scan:
 
                 /* POP (ref null ht) and get the converted (ref ht) */
                 if (!wasm_loader_pop_nullable_ht(loader_ctx, &type, &ref_type,
-                                                 error_buf, error_buf_size)) {
+                                                 error)) {
                     goto fail;
                 }
 
@@ -16127,9 +15707,8 @@ re_scan:
 #endif
 
                 if (opcode == WASM_OP_BR_ON_NULL) {
-                    if (!(frame_csp_tmp =
-                              check_branch_block(loader_ctx, &p, p_end, opcode,
-                                                 error_buf, error_buf_size))) {
+                    if (!(frame_csp_tmp = check_branch_block(
+                              loader_ctx, &p, p_end, opcode, error))) {
                         goto fail;
                     }
                 }
@@ -16154,7 +15733,7 @@ re_scan:
 
                 /* POP (ref null ht) and get the converted (ref ht) */
                 if (!wasm_loader_pop_nullable_ht(loader_ctx, &type, &ref_type,
-                                                 error_buf, error_buf_size)) {
+                                                 error)) {
                     goto fail;
                 }
 
@@ -16167,16 +15746,13 @@ re_scan:
                                 sizeof(WASMRefType));
                 }
                 PUSH_REF(type);
-                if (!(frame_csp_tmp =
-                          check_branch_block(loader_ctx, &p, p_end, opcode,
-                                             error_buf, error_buf_size))
-                    || !check_label_takes_ref(frame_csp_tmp, error_buf,
-                                              error_buf_size)) {
+                if (!(frame_csp_tmp = check_branch_block(loader_ctx, &p, p_end,
+                                                         opcode, error))
+                    || !check_label_takes_ref(frame_csp_tmp, error)) {
                     goto fail;
                 }
                 /* In dead code the check leaves the type of the label */
-                if (!wasm_loader_pop_heap_obj(loader_ctx, NULL, NULL, error_buf,
-                                              error_buf_size)) {
+                if (!wasm_loader_pop_heap_obj(loader_ctx, NULL, NULL, error)) {
                     goto fail;
                 }
 #if WASM_ENABLE_FAST_INTERP != 0
@@ -16210,8 +15786,7 @@ re_scan:
                     && wasm_is_reftype_htref_non_nullable(local_type)
                     && !wasm_loader_get_local_status(loader_ctx,
                                                      local_idx - param_count)) {
-                    set_error_buf(error_buf, error_buf_size,
-                                  "uninitialized local");
+                    set_error(error, "uninitialized local");
                     goto fail;
                 }
 #endif
@@ -16263,9 +15838,9 @@ re_scan:
 
 #if WASM_ENABLE_FAST_INTERP != 0
                 if (!VALIDATE_ONLY(loader_ctx)
-                    && !(preserve_referenced_local(
-                        loader_ctx, opcode, local_offset, local_type,
-                        &preserve_local, error_buf, error_buf_size)))
+                    && !(preserve_referenced_local(loader_ctx, opcode,
+                                                   local_offset, local_type,
+                                                   &preserve_local, error)))
                     goto fail;
 
                 if (CAN_RETARGET_LAST_RESULT()) {
@@ -16337,9 +15912,9 @@ re_scan:
 
 #if WASM_ENABLE_FAST_INTERP != 0
                 if (!VALIDATE_ONLY(loader_ctx)
-                    && !(preserve_referenced_local(
-                        loader_ctx, opcode, local_offset, local_type,
-                        &preserve_local, error_buf, error_buf_size)))
+                    && !(preserve_referenced_local(loader_ctx, opcode,
+                                                   local_offset, local_type,
+                                                   &preserve_local, error)))
                     goto fail;
 
                 if (!loader_ctx->copy_local_gets
@@ -16403,7 +15978,7 @@ re_scan:
                 p_org = p - 1;
                 pb_read_leb_uint32(p, p_end, global_idx);
                 if (global_idx >= global_count) {
-                    set_error_buf(error_buf, error_buf_size, "unknown global");
+                    set_error(error, "unknown global");
                     goto fail;
                 }
 
@@ -16460,7 +16035,7 @@ re_scan:
                 p_org = p - 1;
                 pb_read_leb_uint32(p, p_end, global_idx);
                 if (global_idx >= global_count) {
-                    set_error_buf(error_buf, error_buf_size, "unknown global");
+                    set_error(error, "unknown global");
                     goto fail;
                 }
 
@@ -16473,11 +16048,9 @@ re_scan:
                                        .type.is_mutable;
                 if (!is_mutable) {
 #if WASM_ENABLE_GC == 0
-                    set_error_buf(error_buf, error_buf_size,
-                                  "global is immutable");
+                    set_error(error, "global is immutable");
 #else
-                    set_error_buf(error_buf, error_buf_size,
-                                  "immutable global");
+                    set_error(error, "immutable global");
 #endif
                     goto fail;
                 }
@@ -16566,8 +16139,7 @@ re_scan:
                 CHECK_MEMORY();
                 pb_read_leb_memarg(p, p_end, align);          /* align */
                 pb_read_leb_mem_offset(p, p_end, mem_offset); /* offset */
-                if (!check_memory_access_align(opcode, align, error_buf,
-                                               error_buf_size)) {
+                if (!check_memory_access_align(opcode, align, error)) {
                     goto fail;
                 }
 #if WASM_ENABLE_FAST_INTERP != 0
@@ -17032,20 +16604,18 @@ re_scan:
                     {
                         pb_read_leb_uint32(p, p_end, type_idx);
                         if (!check_type_index(module, module->type_count,
-                                              type_idx, error_buf,
-                                              error_buf_size)) {
+                                              type_idx, error)) {
                             goto fail;
                         }
                         if (module->types[type_idx]->type_flag
                             != WASM_TYPE_STRUCT) {
-                            set_error_buf(error_buf, error_buf_size,
-                                          "unknown struct type");
+                            set_error(error, "unknown struct type");
                             goto fail;
                         }
                         if (opcode1 == WASM_OP_STRUCT_NEW_DEFAULT
                             && !check_struct_defaultable(
                                 (WASMStructType *)module->types[type_idx],
-                                error_buf, error_buf_size)) {
+                                error)) {
                             goto fail;
                         }
 #if WASM_HAS_WIDE_OPCODES != 0
@@ -17057,8 +16627,7 @@ re_scan:
                                          module->types[type_idx], type_idx,
                                          module->rtt_types, module->type_count,
                                          &module->rtt_type_lock))) {
-                                set_error_buf(error_buf, error_buf_size,
-                                              "create rtt type failed");
+                                set_error(error, "create rtt type failed");
                                 goto fail;
                             }
                             replace_gc_prefix(loader_ctx, EXT_OP_STRUCT_NEW);
@@ -17114,9 +16683,7 @@ re_scan:
                                             break;
 #endif
                                         default:
-                                            set_error_buf(error_buf,
-                                                          error_buf_size,
-                                                          "unknown type");
+                                            set_error(error, "unknown type");
                                             goto fail;
                                     }
                                 }
@@ -17142,30 +16709,26 @@ re_scan:
 
                         pb_read_leb_uint32(p, p_end, type_idx);
                         if (!check_type_index(module, module->type_count,
-                                              type_idx, error_buf,
-                                              error_buf_size)) {
+                                              type_idx, error)) {
                             goto fail;
                         }
                         if (module->types[type_idx]->type_flag
                             != WASM_TYPE_STRUCT) {
-                            set_error_buf(error_buf, error_buf_size,
-                                          "unknown struct type");
+                            set_error(error, "unknown struct type");
                             goto fail;
                         }
                         struct_type = (WASMStructType *)module->types[type_idx];
 
                         pb_read_leb_uint32(p, p_end, field_idx);
                         if (field_idx >= struct_type->field_count) {
-                            set_error_buf(error_buf, error_buf_size,
-                                          "unknown struct field");
+                            set_error(error, "unknown struct field");
                             goto fail;
                         }
 
                         if (opcode1 == WASM_OP_STRUCT_SET
                             && !(struct_type->fields[field_idx].field_flags
                                  & 1)) {
-                            set_error_buf(error_buf, error_buf_size,
-                                          "field is immutable");
+                            set_error(error, "field is immutable");
                             goto fail;
                         }
 
@@ -17176,8 +16739,7 @@ re_scan:
                                 ? opcode1 == WASM_OP_STRUCT_GET
                                 : opcode1 == WASM_OP_STRUCT_GET_S
                                       || opcode1 == WASM_OP_STRUCT_GET_U) {
-                            set_error_buf(error_buf, error_buf_size,
-                                          "type mismatch");
+                            set_error(error, "type mismatch");
                             goto fail;
                         }
 #if WASM_ENABLE_FAST_INTERP != 0
@@ -17243,8 +16805,7 @@ re_scan:
 #endif
                         }
 
-                        if (!check_array_type(module, type_idx, error_buf,
-                                              error_buf_size)) {
+                        if (!check_array_type(module, type_idx, error)) {
                             goto fail;
                         }
 
@@ -17289,8 +16850,7 @@ re_scan:
                                 POP_REF(elem_type);
                         }
                         else if (opcode1 == WASM_OP_ARRAY_NEW_DEFAULT) {
-                            if (!check_array_defaultable(array_type, error_buf,
-                                                         error_buf_size)) {
+                            if (!check_array_defaultable(array_type, error)) {
                                 goto fail;
                             }
                         }
@@ -17299,8 +16859,7 @@ re_scan:
                             POP_I32();
 
                             if (u32 >= module->data_seg_count) {
-                                set_error_buf(error_buf, error_buf_size,
-                                              "unknown data segment");
+                                set_error(error, "unknown data segment");
                                 goto fail;
                             }
 #if WASM_ENABLE_BULK_MEMORY != 0
@@ -17309,8 +16868,7 @@ re_scan:
 #endif
 
                             if (wasm_is_type_reftype(elem_type)) {
-                                set_error_buf(error_buf, error_buf_size,
-                                              "array elem type mismatch");
+                                set_error(error, "array elem type mismatch");
                                 goto fail;
                             }
                         }
@@ -17321,8 +16879,7 @@ re_scan:
                             POP_I32();
 
                             if (u32 >= module->table_seg_count) {
-                                set_error_buf(error_buf, error_buf_size,
-                                              "unknown element segment");
+                                set_error(error, "unknown element segment");
                                 goto fail;
                             }
                             table_seg = module->table_segments + u32;
@@ -17331,8 +16888,7 @@ re_scan:
                                     table_seg->elem_ref_type, elem_type,
                                     array_type->elem_ref_type, module->types,
                                     module->type_count)) {
-                                set_error_buf(error_buf, error_buf_size,
-                                              "array elem type mismatch");
+                                set_error(error, "array elem type mismatch");
                                 goto fail;
                             }
                         }
@@ -17356,8 +16912,7 @@ re_scan:
                         /* the interpreter reads the element's size from the
                            array, so the type index is not emitted */
                         pb_read_leb_uint32(p, p_end, type_idx);
-                        if (!check_array_type(module, type_idx, error_buf,
-                                              error_buf_size)) {
+                        if (!check_array_type(module, type_idx, error)) {
                             goto fail;
                         }
                         array_type = (WASMArrayType *)module->types[type_idx];
@@ -17369,8 +16924,7 @@ re_scan:
 
                         if (opcode1 == WASM_OP_ARRAY_SET
                             && !(array_type->elem_flags & 1)) {
-                            set_error_buf(error_buf, error_buf_size,
-                                          "array is immutable");
+                            set_error(error, "array is immutable");
                             goto fail;
                         }
 
@@ -17379,8 +16933,7 @@ re_scan:
                                 ? opcode1 == WASM_OP_ARRAY_GET
                                 : opcode1 == WASM_OP_ARRAY_GET_S
                                       || opcode1 == WASM_OP_ARRAY_GET_U) {
-                            set_error_buf(error_buf, error_buf_size,
-                                          "type mismatch");
+                            set_error(error, "type mismatch");
                             goto fail;
                         }
                         if (is_packed_type(elem_type))
@@ -17428,15 +16981,13 @@ re_scan:
 #if WASM_ENABLE_FAST_INTERP != 0
                         emit_uint32(loader_ctx, type_idx);
 #endif
-                        if (!check_array_type(module, type_idx, error_buf,
-                                              error_buf_size)) {
+                        if (!check_array_type(module, type_idx, error)) {
                             goto fail;
                         }
 
                         array_type = (WASMArrayType *)module->types[type_idx];
                         if (!(array_type->elem_flags & 1)) {
-                            set_error_buf(error_buf, error_buf_size,
-                                          "array is immutable");
+                            set_error(error, "array is immutable");
                             goto fail;
                         }
 
@@ -17482,13 +17033,11 @@ re_scan:
 #if WASM_ENABLE_FAST_INTERP != 0
                         emit_uint32(loader_ctx, src_type_idx);
 #endif
-                        if (!check_array_type(module, type_idx, error_buf,
-                                              error_buf_size)) {
+                        if (!check_array_type(module, type_idx, error)) {
                             goto fail;
                         }
 
-                        if (!check_array_type(module, src_type_idx, error_buf,
-                                              error_buf_size)) {
+                        if (!check_array_type(module, src_type_idx, error)) {
                             goto fail;
                         }
 
@@ -17512,8 +17061,7 @@ re_scan:
 
                         array_type = (WASMArrayType *)module->types[type_idx];
                         if (!(array_type->elem_flags & 1)) {
-                            set_error_buf(error_buf, error_buf_size,
-                                          "destination array is immutable");
+                            set_error(error, "destination array is immutable");
                             goto fail;
                         }
 
@@ -17533,8 +17081,7 @@ re_scan:
                                 src_elem_type, src_elem_ref_type, dst_elem_type,
                                 dst_elem_ref_type, module->types,
                                 module->type_count)) {
-                            set_error_buf(error_buf, error_buf_size,
-                                          "array types do not match");
+                            set_error(error, "array types do not match");
                             goto fail;
                         }
 
@@ -17558,23 +17105,20 @@ re_scan:
 #if WASM_ENABLE_FAST_INTERP != 0
                         emit_uint32(loader_ctx, seg_idx);
 #endif
-                        if (!check_array_type(module, type_idx, error_buf,
-                                              error_buf_size)) {
+                        if (!check_array_type(module, type_idx, error)) {
                             goto fail;
                         }
 
                         array_type = (WASMArrayType *)module->types[type_idx];
                         if (!(array_type->elem_flags & 1)) {
-                            set_error_buf(error_buf, error_buf_size,
-                                          "array is immutable");
+                            set_error(error, "array is immutable");
                             goto fail;
                         }
                         elem_type = array_type->elem_type;
 
                         if (opcode1 == WASM_OP_ARRAY_INIT_DATA) {
                             if (seg_idx >= module->data_seg_count) {
-                                set_error_buf(error_buf, error_buf_size,
-                                              "unknown data segment");
+                                set_error(error, "unknown data segment");
                                 goto fail;
                             }
 #if WASM_ENABLE_BULK_MEMORY != 0
@@ -17584,8 +17128,8 @@ re_scan:
                             /* a data segment is bytes, and only a numeric or
                                vector element can be read back out of them */
                             if (wasm_is_type_reftype(elem_type)) {
-                                set_error_buf(
-                                    error_buf, error_buf_size,
+                                set_error(
+                                    error,
                                     "array type is not numeric or vector");
                                 goto fail;
                             }
@@ -17594,8 +17138,7 @@ re_scan:
                             WASMTableSeg *table_seg;
 
                             if (seg_idx >= module->table_seg_count) {
-                                set_error_buf(error_buf, error_buf_size,
-                                              "unknown element segment");
+                                set_error(error, "unknown element segment");
                                 goto fail;
                             }
                             table_seg = module->table_segments + seg_idx;
@@ -17604,8 +17147,7 @@ re_scan:
                                     table_seg->elem_ref_type, elem_type,
                                     array_type->elem_ref_type, module->types,
                                     module->type_count)) {
-                                set_error_buf(error_buf, error_buf_size,
-                                              "type mismatch");
+                                set_error(error, "type mismatch");
                                 goto fail;
                             }
                         }
@@ -17659,15 +17201,13 @@ re_scan:
                         pb_read_leb_int32(p, p_end, heap_type);
                         if (heap_type >= 0) {
                             if (!check_type_index(module, module->type_count,
-                                                  heap_type, error_buf,
-                                                  error_buf_size)) {
+                                                  heap_type, error)) {
                                 goto fail;
                             }
                         }
                         else {
                             if (!wasm_is_valid_heap_type(heap_type)) {
-                                set_error_buf(error_buf, error_buf_size,
-                                              "unknown type");
+                                set_error(error, "unknown type");
                                 goto fail;
                             }
                         }
@@ -17684,8 +17224,7 @@ re_scan:
                             emit_uint32(loader_ctx, (uint32)heap_type);
 #endif
                         if (!wasm_loader_pop_heap_obj(loader_ctx, &type,
-                                                      &wasm_ref_type, error_buf,
-                                                      error_buf_size)) {
+                                                      &wasm_ref_type, error)) {
                             goto fail;
                         }
                         /* a reference is only tested against the types of
@@ -17696,8 +17235,7 @@ re_scan:
                                 (uint8)(0x80
                                         + get_top_heap_type(module, heap_type)),
                                 NULL, module->types, module->type_count)) {
-                            set_error_buf(error_buf, error_buf_size,
-                                          "type mismatch");
+                            set_error(error, "type mismatch");
                             goto fail;
                         }
                         if (opcode1 == WASM_OP_REF_TEST
@@ -17753,8 +17291,7 @@ re_scan:
                          *  3: (null, null)
                          */
                         if (castflags > 3) {
-                            set_error_buf(error_buf, error_buf_size,
-                                          "invalid castflags");
+                            set_error(error, "invalid castflags");
                             goto fail;
                         }
                         src_nullable =
@@ -17764,15 +17301,13 @@ re_scan:
 
                         /* The reference type rt1 must be valid */
                         if (!init_ref_type(module, &ref_type1, src_nullable,
-                                           heap_type, error_buf,
-                                           error_buf_size)) {
+                                           heap_type, error)) {
                             goto fail;
                         }
 
                         /* The reference type rt2 must be valid. */
                         if (!init_ref_type(module, &ref_type2, dst_nullable,
-                                           heap_type_dst, error_buf,
-                                           error_buf_size)) {
+                                           heap_type_dst, error)) {
                             goto fail;
                         }
 
@@ -17799,8 +17334,7 @@ re_scan:
                                 ref_type2.ref_type, &ref_type2,
                                 ref_type1.ref_type, &ref_type1, module->types,
                                 module->type_count)) {
-                            set_error_buf(error_buf, error_buf_size,
-                                          "type mismatch");
+                            set_error(error, "type mismatch");
                             goto fail;
                         }
 
@@ -17813,10 +17347,8 @@ re_scan:
                         wasm_ref_type = *taken;
                         PUSH_REF(taken->ref_type);
                         if (!(frame_csp_tmp = check_branch_block(
-                                  loader_ctx, &p, p_end, opcode, error_buf,
-                                  error_buf_size))
-                            || !check_label_takes_ref(frame_csp_tmp, error_buf,
-                                                      error_buf_size)) {
+                                  loader_ctx, &p, p_end, opcode, error))
+                            || !check_label_takes_ref(frame_csp_tmp, error)) {
                             goto fail;
                         }
                         /* Ignore heap_types */
@@ -17828,8 +17360,7 @@ re_scan:
                            copies it to, so no offset is popped or pushed.
                            In dead code the top has the type of the label. */
                         if (!wasm_loader_get_frame_ref_top(
-                                loader_ctx, &type_tmp, &ref_type_top, error_buf,
-                                error_buf_size)) {
+                                loader_ctx, &type_tmp, &ref_type_top, error)) {
                             goto fail;
                         }
                         if (wasm_is_type_multi_byte_type(type_tmp))
@@ -17847,8 +17378,7 @@ re_scan:
                         uint8 type;
 
                         if (!wasm_loader_pop_heap_obj(loader_ctx, &type,
-                                                      &wasm_ref_type, error_buf,
-                                                      error_buf_size)) {
+                                                      &wasm_ref_type, error)) {
                             goto fail;
                         }
                         if (type != VALUE_TYPE_ANY_REF
@@ -17856,8 +17386,7 @@ re_scan:
                                 type, &wasm_ref_type,
                                 to_any ? REF_TYPE_EXTERNREF : REF_TYPE_ANYREF,
                                 NULL, module->types, module->type_count)) {
-                            set_error_buf(error_buf, error_buf_size,
-                                          "type mismatch");
+                            set_error(error, "type mismatch");
                             goto fail;
                         }
 
@@ -17901,8 +17430,7 @@ re_scan:
 
                         pb_read_leb_uint32(p, p_end, contents);
                         if (contents >= module->string_literal_count) {
-                            set_error_buf(error_buf, error_buf_size,
-                                          "unknown string literal");
+                            set_error(error, "unknown string literal");
                             goto fail;
                         }
 #if WASM_ENABLE_FAST_INTERP != 0
@@ -18088,9 +17616,8 @@ re_scan:
                     }
 #endif /* end of WASM_ENABLE_STRINGREF != 0 */
                     default:
-                        set_error_buf_v(error_buf, error_buf_size,
-                                        "%s %02x %02x", "unsupported opcode",
-                                        0xfb, opcode1);
+                        set_error_v(error, "%s %02x %02x", "unsupported opcode",
+                                    0xfb, opcode1);
                         goto fail;
                 }
                 break;
@@ -18128,8 +17655,7 @@ re_scan:
                         pb_read_leb_uint32(p, p_end, data_seg_idx);
                         if (module->import_memory_count == 0
                             && module->memory_count == 0) {
-                            set_error_buf(error_buf, error_buf_size,
-                                          "unknown memory 0");
+                            set_error(error, "unknown memory 0");
                             goto fail;
                         }
 
@@ -18140,9 +17666,8 @@ re_scan:
 #endif
 
                         if (data_seg_idx >= module->data_seg_count) {
-                            set_error_buf_v(error_buf, error_buf_size,
-                                            "unknown data segment %d",
-                                            data_seg_idx);
+                            set_error_v(error, "unknown data segment %d",
+                                        data_seg_idx);
                             goto fail;
                         }
 
@@ -18162,8 +17687,7 @@ re_scan:
                         emit_uint32(loader_ctx, data_seg_idx);
 #endif
                         if (data_seg_idx >= module->data_seg_count) {
-                            set_error_buf(error_buf, error_buf_size,
-                                          "unknown data segment");
+                            set_error(error, "unknown data segment");
                             goto fail;
                         }
 
@@ -18173,8 +17697,7 @@ re_scan:
                         break;
                     }
                     fail_data_cnt_sec_require:
-                        set_error_buf(error_buf, error_buf_size,
-                                      "data count section required");
+                        set_error(error, "data count section required");
                         goto fail;
 #endif /* WASM_ENABLE_BULK_MEMORY */
 #if WASM_ENABLE_BULK_MEMORY_OPT != 0
@@ -18189,8 +17712,7 @@ re_scan:
 
                         if (module->import_memory_count == 0
                             && module->memory_count == 0) {
-                            set_error_buf(error_buf, error_buf_size,
-                                          "unknown memory 0");
+                            set_error(error, "unknown memory 0");
                             goto fail;
                         }
 
@@ -18204,8 +17726,7 @@ re_scan:
                         read_leb_memidx(p, p_end, memidx);
                         if (module->import_memory_count == 0
                             && module->memory_count == 0) {
-                            set_error_buf(error_buf, error_buf_size,
-                                          "unknown memory 0");
+                            set_error(error, "unknown memory 0");
                             goto fail;
                         }
                         SET_MEMORY_BEFORE_PREFIXED(memidx, opcode, opcode1);
@@ -18233,7 +17754,7 @@ re_scan:
 #else
                                                  NULL,
 #endif
-                                                 error_buf, error_buf_size))
+                                                 error))
                             goto fail;
 
                         if (!get_table_seg_elem_type(module, table_seg_idx,
@@ -18243,21 +17764,19 @@ re_scan:
 #else
                                                      NULL,
 #endif
-                                                     error_buf, error_buf_size))
+                                                     error))
                             goto fail;
 
 #if WASM_ENABLE_GC == 0
                         if (seg_type != tbl_type) {
-                            set_error_buf(error_buf, error_buf_size,
-                                          "type mismatch");
+                            set_error(error, "type mismatch");
                             goto fail;
                         }
 #else
                         if (!wasm_reftype_is_subtype_of(
                                 seg_type, seg_ref_type, tbl_type, tbl_ref_type,
                                 module->types, module->type_count)) {
-                            set_error_buf(error_buf, error_buf_size,
-                                          "type mismatch");
+                            set_error(error, "type mismatch");
                             goto fail;
                         }
 #endif
@@ -18281,8 +17800,7 @@ re_scan:
                     {
                         pb_read_leb_uint32(p, p_end, table_seg_idx);
                         if (!get_table_seg_elem_type(module, table_seg_idx,
-                                                     NULL, NULL, error_buf,
-                                                     error_buf_size))
+                                                     NULL, NULL, error))
                             goto fail;
 #if WASM_ENABLE_FAST_INTERP != 0
                         emit_uint32(loader_ctx, table_seg_idx);
@@ -18306,7 +17824,7 @@ re_scan:
 #else
                                                  NULL,
 #endif
-                                                 error_buf, error_buf_size))
+                                                 error))
                             goto fail;
 
                         pb_read_leb_uint32(p, p_end, src_tbl_idx);
@@ -18316,21 +17834,19 @@ re_scan:
 #else
                                                  NULL,
 #endif
-                                                 error_buf, error_buf_size))
+                                                 error))
                             goto fail;
 
 #if WASM_ENABLE_GC == 0
                         if (src_type != dst_type) {
-                            set_error_buf(error_buf, error_buf_size,
-                                          "type mismatch");
+                            set_error(error, "type mismatch");
                             goto fail;
                         }
 #else
                         if (!wasm_reftype_is_subtype_of(
                                 src_type, src_ref_type, dst_type, dst_ref_type,
                                 module->types, module->type_count)) {
-                            set_error_buf(error_buf, error_buf_size,
-                                          "type mismatch");
+                            set_error(error, "type mismatch");
                             goto fail;
                         }
 #endif
@@ -18373,7 +17889,7 @@ re_scan:
                         /* TODO: shall we create a new function to check
                                  table idx instead of using below function? */
                         if (!get_table_elem_type(module, table_idx, NULL, NULL,
-                                                 error_buf, error_buf_size))
+                                                 error))
                             goto fail;
 
 #if WASM_ENABLE_FAST_INTERP != 0
@@ -18404,7 +17920,7 @@ re_scan:
 #else
                                                  NULL,
 #endif
-                                                 error_buf, error_buf_size))
+                                                 error))
                             goto fail;
 #if WASM_ENABLE_GC != 0
                         if (wasm_is_type_multi_byte_type(decl_type)) {
@@ -18448,9 +17964,8 @@ re_scan:
                     }
 #endif /* end of WASM_ENABLE_REF_TYPES != 0 || WASM_ENABLE_GC != 0 */
                     default:
-                        set_error_buf_v(error_buf, error_buf_size,
-                                        "%s %02x %02x", "unsupported opcode",
-                                        0xfc, opcode1);
+                        set_error_v(error, "%s %02x %02x", "unsupported opcode",
+                                    0xfc, opcode1);
                         goto fail;
                 }
                 break;
@@ -18487,8 +18002,8 @@ re_scan:
                         CHECK_MEMORY();
 
                         pb_read_leb_uint32(p, p_end, align); /* align */
-                        if (!check_simd_memory_access_align(
-                                opcode1, align, error_buf, error_buf_size)) {
+                        if (!check_simd_memory_access_align(opcode1, align,
+                                                            error)) {
                             goto fail;
                         }
 
@@ -18509,8 +18024,8 @@ re_scan:
                         CHECK_MEMORY();
 
                         pb_read_leb_uint32(p, p_end, align); /* align */
-                        if (!check_simd_memory_access_align(
-                                opcode1, align, error_buf, error_buf_size)) {
+                        if (!check_simd_memory_access_align(opcode1, align,
+                                                            error)) {
                             goto fail;
                         }
 
@@ -18549,9 +18064,8 @@ re_scan:
                         V128 mask;
 
                         CHECK_BUF1(p, p_end, 16);
-                        mask = read_i8x16(p, error_buf, error_buf_size);
-                        if (!check_simd_shuffle_mask(mask, error_buf,
-                                                     error_buf_size)) {
+                        mask = read_i8x16(p, error);
+                        if (!check_simd_shuffle_mask(mask, error)) {
                             goto fail;
                         }
 #if WASM_ENABLE_FAST_INTERP != 0
@@ -18627,8 +18141,7 @@ re_scan:
 
                         CHECK_BUF(p, p_end, 1);
                         lane = read_uint8(p);
-                        if (!check_simd_access_lane(opcode1, lane, error_buf,
-                                                    error_buf_size)) {
+                        if (!check_simd_access_lane(opcode1, lane, error)) {
                             goto fail;
                         }
 #if WASM_ENABLE_FAST_INTERP != 0
@@ -18640,14 +18153,14 @@ re_scan:
                                     loader_ctx,
                                     replace[opcode1
                                             - SIMD_i8x16_extract_lane_s],
-                                    error_buf, error_buf_size)))
+                                    error)))
                                 goto fail;
 #else
                             if (!(wasm_loader_pop_frame_ref(
                                     loader_ctx,
                                     replace[opcode1
                                             - SIMD_i8x16_extract_lane_s],
-                                    error_buf, error_buf_size)))
+                                    error)))
                                 goto fail;
 #endif /* end of WASM_ENABLE_FAST_INTERP != 0 */
                         }
@@ -18754,8 +18267,8 @@ re_scan:
                         CHECK_MEMORY();
 
                         pb_read_leb_uint32(p, p_end, align); /* align */
-                        if (!check_simd_memory_access_align(
-                                opcode1, align, error_buf, error_buf_size)) {
+                        if (!check_simd_memory_access_align(opcode1, align,
+                                                            error)) {
                             goto fail;
                         }
 
@@ -18764,8 +18277,7 @@ re_scan:
 
                         CHECK_BUF(p, p_end, 1);
                         lane = read_uint8(p);
-                        if (!check_simd_access_lane(opcode1, lane, error_buf,
-                                                    error_buf_size)) {
+                        if (!check_simd_access_lane(opcode1, lane, error)) {
                             goto fail;
                         }
 #if WASM_ENABLE_FAST_INTERP != 0
@@ -18789,8 +18301,8 @@ re_scan:
                         CHECK_MEMORY();
 
                         pb_read_leb_uint32(p, p_end, align); /* align */
-                        if (!check_simd_memory_access_align(
-                                opcode1, align, error_buf, error_buf_size)) {
+                        if (!check_simd_memory_access_align(opcode1, align,
+                                                            error)) {
                             goto fail;
                         }
 
@@ -19134,12 +18646,8 @@ re_scan:
 
                     default:
                     {
-                        if (error_buf != NULL) {
-                            snprintf(error_buf, error_buf_size,
-                                     "WASM module load failed: "
-                                     "invalid opcode 0xfd %02x.",
-                                     opcode1);
-                        }
+                        set_error_v(error, "invalid opcode 0xfd %02x.",
+                                    opcode1);
                         goto fail;
                     }
                 }
@@ -19165,8 +18673,7 @@ re_scan:
                     CHECK_MEMORY();
                     pb_read_leb_uint32(p, p_end, align);          /* align */
                     pb_read_leb_mem_offset(p, p_end, mem_offset); /* offset */
-                    if (!check_memory_align_equal(opcode1, align, error_buf,
-                                                  error_buf_size)) {
+                    if (!check_memory_align_equal(opcode1, align, error)) {
                         goto fail;
                     }
 #if WASM_ENABLE_FAST_INTERP != 0
@@ -19196,8 +18703,7 @@ re_scan:
                     case WASM_OP_ATOMIC_FENCE:
                         /* reserved byte 0x00 */
                         if (*p++ != 0x00) {
-                            set_error_buf(error_buf, error_buf_size,
-                                          "zero byte expected");
+                            set_error(error, "zero byte expected");
                             goto fail;
                         }
                         break;
@@ -19293,9 +18799,8 @@ re_scan:
                         PUSH_I64();
                         break;
                     default:
-                        set_error_buf_v(error_buf, error_buf_size,
-                                        "%s %02x %02x", "unsupported opcode",
-                                        0xfe, opcode1);
+                        set_error_v(error, "%s %02x %02x", "unsupported opcode",
+                                    0xfe, opcode1);
                         goto fail;
                 }
                 SET_MEMORY_AFTER();
@@ -19304,8 +18809,7 @@ re_scan:
 #endif /* end of WASM_ENABLE_SHARED_MEMORY */
 
             default:
-                set_error_buf_v(error_buf, error_buf_size, "%s %02x",
-                                "unsupported opcode", opcode);
+                set_error_v(error, "%s %02x", "unsupported opcode", opcode);
                 goto fail;
         }
     }
@@ -19314,8 +18818,8 @@ re_scan:
         /* unmatched end opcodes result from unbalanced control flow structures,
          * for example, br_table with inconsistent target count (1 declared, 2
          * given), or simply superfluous end opcodes */
-        set_error_buf(
-            error_buf, error_buf_size,
+        set_error(
+            error,
             "unexpected end opcodes from unbalanced control flow structures");
         goto fail;
     }
@@ -19333,7 +18837,7 @@ re_scan:
             wasm_loader_ctx_destroy(loader_ctx);
         return wasm_loader_prepare_bytecode(module, func, cur_func_idx,
                                             PREPARE_VALIDATE_AND_TRANSLATE,
-                                            NULL, error_buf, error_buf_size);
+                                            NULL, error);
     }
 
 #if WASM_ENABLE_MULTI_MEMORY != 0
@@ -19360,7 +18864,7 @@ re_scan:
         goto re_scan;
     }
 
-    if (!finish_translation(loader_ctx, func, error_buf, error_buf_size))
+    if (!finish_translation(loader_ctx, func, error))
         goto fail;
 #else
     func->max_stack_cell_num = loader_ctx->max_stack_cell_num;
@@ -19375,14 +18879,12 @@ re_scan:
         uint32 cells_size =
             (uint32)sizeof(uint16) * loader_ctx->gc_stack_map_cell_count;
 
-        if (!(func->gc_stack_maps =
-                  loader_malloc(size, error_buf, error_buf_size)))
+        if (!(func->gc_stack_maps = loader_malloc(size, error)))
             goto fail;
         bh_memcpy_s(func->gc_stack_maps, size, loader_ctx->gc_stack_maps, size);
         func->gc_stack_map_count = loader_ctx->gc_stack_map_count;
         if (cells_size > 0) {
-            if (!(func->gc_stack_map_cells =
-                      loader_malloc(cells_size, error_buf, error_buf_size)))
+            if (!(func->gc_stack_map_cells = loader_malloc(cells_size, error)))
                 goto fail;
             bh_memcpy_s(func->gc_stack_map_cells, cells_size,
                         loader_ctx->gc_stack_map_cells, cells_size);
@@ -19394,8 +18896,7 @@ re_scan:
         uint32 size =
             (uint32)sizeof(WASMBlockEnd) * loader_ctx->block_end_count;
 
-        if (!(func->block_ends =
-                  loader_malloc(size, error_buf, error_buf_size)))
+        if (!(func->block_ends = loader_malloc(size, error)))
             goto fail;
         bh_memcpy_s(func->block_ends, size, loader_ctx->block_ends, size);
         func->block_end_count = loader_ctx->block_end_count;
@@ -19419,7 +18920,7 @@ fail:
         wasm_loader_ctx_destroy(loader_ctx);
         return wasm_loader_prepare_bytecode(module, func, cur_func_idx,
                                             PREPARE_TRANSLATE_MEASURED, NULL,
-                                            error_buf, error_buf_size);
+                                            error);
     }
 #endif
     if (!reused_ctx)
@@ -19461,40 +18962,38 @@ fail:
 static WASM_NOINLINE bool
 prepare_bytecode_validate(WASMModule *module, WASMFunction *func,
                           uint32 cur_func_idx, WASMLoaderContext *reused_ctx,
-                          char *error_buf, uint32 error_buf_size)
+                          WASMError *error)
 {
     return prepare_bytecode(module, func, cur_func_idx, PREPARE_VALIDATE,
-                            reused_ctx, error_buf, error_buf_size, true);
+                            reused_ctx, error, true);
 }
 
 static WASM_NOINLINE bool
 prepare_bytecode_translate(WASMModule *module, WASMFunction *func,
                            uint32 cur_func_idx, PrepareMode mode,
-                           WASMLoaderContext *reused_ctx, char *error_buf,
-                           uint32 error_buf_size)
+                           WASMLoaderContext *reused_ctx, WASMError *error)
 {
-    return prepare_bytecode(module, func, cur_func_idx, mode, reused_ctx,
-                            error_buf, error_buf_size, false);
+    return prepare_bytecode(module, func, cur_func_idx, mode, reused_ctx, error,
+                            false);
 }
 
 static bool
 wasm_loader_prepare_bytecode(WASMModule *module, WASMFunction *func,
                              uint32 cur_func_idx, PrepareMode mode,
-                             WASMLoaderContext *reused_ctx, char *error_buf,
-                             uint32 error_buf_size)
+                             WASMLoaderContext *reused_ctx, WASMError *error)
 {
     if (mode == PREPARE_VALIDATE)
         return prepare_bytecode_validate(module, func, cur_func_idx, reused_ctx,
-                                         error_buf, error_buf_size);
+                                         error);
     return prepare_bytecode_translate(module, func, cur_func_idx, mode,
-                                      reused_ctx, error_buf, error_buf_size);
+                                      reused_ctx, error);
 }
 #endif
 
 #if WASM_ENABLE_LAZY_TRANSLATION != 0
 bool
 wasm_loader_translate_function(WASMModule *module, uint32 func_idx,
-                               char *error_buf, uint32 error_buf_size)
+                               WASMError *error)
 {
     WASMFunction *func = module->functions[func_idx];
     bool ret = true;
@@ -19505,8 +19004,7 @@ wasm_loader_translate_function(WASMModule *module, uint32 func_idx,
        the first validation of a function inserts its types there. */
     if (!func->code_compiled)
         ret = wasm_loader_prepare_bytecode(module, func, func_idx,
-                                           PREPARE_TRANSLATE, NULL, error_buf,
-                                           error_buf_size);
+                                           PREPARE_TRANSLATE, NULL, error);
     os_mutex_unlock(&module->translate_lock);
     return ret;
 }
