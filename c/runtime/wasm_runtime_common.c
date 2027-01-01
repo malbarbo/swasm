@@ -1387,17 +1387,13 @@ wasm_runtime_instantiation_args_set_wasi_env(struct InstantiationArgs2 *p,
 
 void
 wasm_runtime_instantiation_args_set_wasi_dir(struct InstantiationArgs2 *p,
-                                             const char *dir_list[],
-                                             uint32 dir_count,
-                                             const char *map_dir_list[],
-                                             uint32 map_dir_count)
+                                             const WASIDir *dirs,
+                                             uint32 dir_count)
 {
     WASIArguments *wasi_args = &p->wasi;
 
-    wasi_args->dir_list = dir_list;
+    wasi_args->dirs = dirs;
     wasi_args->dir_count = dir_count;
-    wasi_args->map_dir_list = map_dir_list;
-    wasi_args->map_dir_count = map_dir_count;
     wasi_args->set_by_user = true;
 }
 
@@ -3045,9 +3041,8 @@ get_wasi_args_from_module(wasm_module_t module)
 }
 
 void
-wasm_runtime_set_wasi_args_ex(WASMModuleCommon *module, const char *dir_list[],
-                              uint32 dir_count, const char *map_dir_list[],
-                              uint32 map_dir_count, const char *env_list[],
+wasm_runtime_set_wasi_args_ex(WASMModuleCommon *module, const WASIDir *dirs,
+                              uint32 dir_count, const char *env_list[],
                               uint32 env_count, char *argv[], int argc,
                               int64 stdinfd, int64 stdoutfd, int64 stderrfd)
 {
@@ -3055,10 +3050,8 @@ wasm_runtime_set_wasi_args_ex(WASMModuleCommon *module, const char *dir_list[],
 
     bh_assert(wasi_args);
 
-    wasi_args->dir_list = dir_list;
+    wasi_args->dirs = dirs;
     wasi_args->dir_count = dir_count;
-    wasi_args->map_dir_list = map_dir_list;
-    wasi_args->map_dir_count = map_dir_count;
     wasi_args->env = env_list;
     wasi_args->env_count = env_count;
     wasi_args->argv = argv;
@@ -3076,14 +3069,12 @@ wasm_runtime_set_wasi_args_ex(WASMModuleCommon *module, const char *dir_list[],
 }
 
 void
-wasm_runtime_set_wasi_args(WASMModuleCommon *module, const char *dir_list[],
-                           uint32 dir_count, const char *map_dir_list[],
-                           uint32 map_dir_count, const char *env_list[],
+wasm_runtime_set_wasi_args(WASMModuleCommon *module, const WASIDir *dirs,
+                           uint32 dir_count, const char *env_list[],
                            uint32 env_count, char *argv[], int argc)
 {
-    wasm_runtime_set_wasi_args_ex(module, dir_list, dir_count, map_dir_list,
-                                  map_dir_count, env_list, env_count, argv,
-                                  argc, -1, -1, -1);
+    wasm_runtime_set_wasi_args_ex(module, dirs, dir_count, env_list, env_count,
+                                  argv, argc, -1, -1, -1);
 }
 
 void
@@ -3156,14 +3147,13 @@ copy_string_array(const char *array[], uint32 array_size, char **buf_ptr,
 
 bool
 wasm_runtime_init_wasi(WASMModuleInstanceCommon *module_inst,
-                       const char *dir_list[], uint32 dir_count,
-                       const char *map_dir_list[], uint32 map_dir_count,
-                       const char *env[], uint32 env_count,
-                       const char *addr_pool[], uint32 addr_pool_size,
-                       const char *ns_lookup_pool[], uint32 ns_lookup_pool_size,
-                       char *argv[], uint32 argc, os_raw_file_handle stdinfd,
-                       os_raw_file_handle stdoutfd, os_raw_file_handle stderrfd,
-                       char *error_buf, uint32 error_buf_size)
+                       const WASIDir *dirs, uint32 dir_count, const char *env[],
+                       uint32 env_count, const char *addr_pool[],
+                       uint32 addr_pool_size, const char *ns_lookup_pool[],
+                       uint32 ns_lookup_pool_size, char *argv[], uint32 argc,
+                       os_raw_file_handle stdinfd, os_raw_file_handle stdoutfd,
+                       os_raw_file_handle stderrfd, char *error_buf,
+                       uint32 error_buf_size)
 {
     WASIContext *wasi_ctx;
     char *argv_buf = NULL;
@@ -3271,12 +3261,12 @@ wasm_runtime_init_wasi(WASMModuleInstanceCommon *module_inst,
 
     wasm_fd = 3;
     for (i = 0; i < dir_count; i++, wasm_fd++) {
-        path = os_realpath(dir_list[i], resolved_path);
+        path = os_realpath(dirs[i].host, resolved_path);
         if (!path) {
             if (error_buf)
                 snprintf(error_buf, error_buf_size,
                          "error while pre-opening directory %s: %d\n",
-                         dir_list[i], errno);
+                         dirs[i].host, errno);
             goto fail;
         }
 
@@ -3286,7 +3276,7 @@ wasm_runtime_init_wasi(WASMModuleInstanceCommon *module_inst,
             if (error_buf)
                 snprintf(error_buf, error_buf_size,
                          "error while pre-opening directory %s: %d\n",
-                         dir_list[i], error);
+                         dirs[i].host, error);
             goto fail;
         }
 
@@ -3295,93 +3285,18 @@ wasm_runtime_init_wasi(WASMModuleInstanceCommon *module_inst,
                 snprintf(error_buf, error_buf_size,
                          "error inserting preopen fd %u (directory %s) into fd "
                          "table",
-                         (unsigned int)wasm_fd, dir_list[i]);
+                         (unsigned int)wasm_fd, dirs[i].host);
             goto fail;
         }
 
-        if (!fd_prestats_insert(prestats, dir_list[i], wasm_fd)) {
+        if (!fd_prestats_insert(prestats, dirs[i].guest, wasm_fd)) {
             if (error_buf)
                 snprintf(error_buf, error_buf_size,
                          "error inserting preopen fd %u (directory %s) into "
                          "prestats table",
-                         (unsigned int)wasm_fd, dir_list[i]);
+                         (unsigned int)wasm_fd, dirs[i].host);
             goto fail;
         }
-    }
-
-    for (i = 0; i < map_dir_count; i++, wasm_fd++) {
-        char mapping_copy_buf[256];
-        char *mapping_copy = mapping_copy_buf;
-        char *map_mapped = NULL, *map_host = NULL;
-        const unsigned long max_len =
-            (unsigned long)strlen(map_dir_list[i]) * 2 + 3;
-
-        /* Allocation limit for runtime environments with reduced stack size */
-        if (max_len > 256) {
-            if (!(mapping_copy = wasm_runtime_malloc(max_len))) {
-                snprintf(error_buf, error_buf_size,
-                         "error while allocating for directory mapping\n");
-                goto fail;
-            }
-        }
-
-        bh_memcpy_s(mapping_copy, max_len, map_dir_list[i],
-                    (uint32)(strlen(map_dir_list[i]) + 1));
-
-        const char *delim = "::";
-        char *delim_pos = strstr(mapping_copy, delim);
-        if (delim_pos) {
-            *delim_pos = '\0';
-            map_mapped = mapping_copy;
-            map_host = delim_pos + strlen(delim);
-        }
-
-        if (!map_mapped || !map_host) {
-            if (error_buf)
-                snprintf(error_buf, error_buf_size,
-                         "error while pre-opening mapped directory: "
-                         "invalid map\n");
-            if (mapping_copy != mapping_copy_buf)
-                wasm_runtime_free(mapping_copy);
-            goto fail;
-        }
-
-        path = os_realpath(map_host, resolved_path);
-        if (!path) {
-            if (error_buf)
-                snprintf(error_buf, error_buf_size,
-                         "error while pre-opening mapped directory %s: %d\n",
-                         map_host, errno);
-            if (mapping_copy != mapping_copy_buf)
-                wasm_runtime_free(mapping_copy);
-            goto fail;
-        }
-
-        __wasi_errno_t error = os_open_preopendir(path, &file_handle);
-        if (error != __WASI_ESUCCESS) {
-            if (error_buf)
-                snprintf(error_buf, error_buf_size,
-                         "error while pre-opening mapped directory %s: %d\n",
-                         map_host, errno);
-            if (mapping_copy != mapping_copy_buf)
-                wasm_runtime_free(mapping_copy);
-            goto fail;
-        }
-
-        if (!fd_table_insert_existing(curfds, wasm_fd, file_handle, false)
-            || !fd_prestats_insert(prestats, map_mapped, wasm_fd)) {
-            if (error_buf)
-                snprintf(error_buf, error_buf_size,
-                         "error while pre-opening mapped directory %s: "
-                         "insertion failed\n",
-                         map_host);
-            if (mapping_copy != mapping_copy_buf)
-                wasm_runtime_free(mapping_copy);
-            goto fail;
-        }
-
-        if (mapping_copy != mapping_copy_buf)
-            wasm_runtime_free(mapping_copy);
     }
 
     /* addr_pool(textual) -> apool */

@@ -57,13 +57,16 @@ static const uint64_t DIR_RIGHTS =
     | __WASI_RIGHT_PATH_CREATE_FILE | __WASI_RIGHT_PATH_FILESTAT_GET
     | __WASI_RIGHT_FD_FILESTAT_GET;
 
+struct Directory {
+    std::string host;
+    std::string guest;
+};
+
 /* The options of an instance, each as the embedding API takes it */
 struct InstanceOptions {
     std::vector<std::string> args;
     std::vector<std::string> env;
-    std::vector<std::string> dirs;
-    /* GUEST::HOST */
-    std::vector<std::string> map_dirs;
+    std::vector<Directory> dirs;
     /* -1 for the one of the host */
     int stdio[3] = { -1, -1, -1 };
 };
@@ -123,9 +126,10 @@ class WasiTest : public ::testing::Test
     void try_instantiate(const InstanceOptions &options)
     {
         std::vector<const char *> args = pointers(options.args),
-                                  env = pointers(options.env),
-                                  dirs = pointers(options.dirs),
-                                  map_dirs = pointers(options.map_dirs);
+                                  env = pointers(options.env);
+        std::vector<WASIDir> dirs;
+        for (const Directory &dir : options.dirs)
+            dirs.push_back({ dir.host.c_str(), dir.guest.c_str() });
         struct InstantiationArgs2 *inst_args = nullptr;
 
         ASSERT_TRUE(wasm_runtime_instantiation_args_create(&inst_args));
@@ -135,9 +139,8 @@ class WasiTest : public ::testing::Test
             inst_args, (char **)args.data(), (int)args.size());
         wasm_runtime_instantiation_args_set_wasi_env(inst_args, env.data(),
                                                      (uint32_t)env.size());
-        wasm_runtime_instantiation_args_set_wasi_dir(
-            inst_args, dirs.data(), (uint32_t)dirs.size(), map_dirs.data(),
-            (uint32_t)map_dirs.size());
+        wasm_runtime_instantiation_args_set_wasi_dir(inst_args, dirs.data(),
+                                                     (uint32_t)dirs.size());
         wasm_runtime_instantiation_args_set_wasi_stdio(
             inst_args, options.stdio[0], options.stdio[1], options.stdio[2]);
         inst = wasm_runtime_instantiate_ex2(module, inst_args, error,
@@ -158,7 +161,7 @@ class WasiTest : public ::testing::Test
     void start_in_box()
     {
         InstanceOptions options;
-        options.dirs = { box };
+        options.dirs = { { box, box } };
         ASSERT_NO_FATAL_FAILURE(start(options));
     }
 

@@ -683,6 +683,14 @@ wasm_runtime_load_from_sections(wasm_section_list_t section_list, bool is_aot,
 WASM_RUNTIME_API_EXTERN void
 wasm_runtime_unload(wasm_module_t module);
 
+/* A directory of the host that a module can open through WASI */
+typedef struct WASIDir {
+    /* its path */
+    const char *host;
+    /* the path that the module sees */
+    const char *guest;
+} WASIDir;
+
 /**
  * Set WASI parameters.
  *
@@ -691,14 +699,9 @@ wasm_runtime_unload(wasm_module_t module);
  * as extra parameters for wasm_runtime_instantiate().
  *
  * @param module        The module to set WASI parameters.
- * @param dir_list      The list of directories to preopen. (real path)
- * @param dir_count     The number of elements in dir_list.
- * @param map_dir_list  The list of directories to preopen. (mapped path)
- *                      Format for each map entry: <guest-path>::<host-path>
- * @param map_dir_count The number of elements in map_dir_list.
- *                      If map_dir_count is smaller than dir_count,
- *                      mapped path is assumed to be same as the
- *                      corresponding real path for the rest of entries.
+ * @param dirs          The list of directories to preopen, from the
+ *                      descriptor 3 on.
+ * @param dir_count     The number of elements in dirs.
  * @param env           The list of environment variables.
  * @param env_count     The number of elements in env.
  * @param argv          The list of command line arguments.
@@ -717,9 +720,8 @@ wasm_runtime_unload(wasm_module_t module);
  *                      for STDERR is used.
  */
 WASM_RUNTIME_API_EXTERN void
-wasm_runtime_set_wasi_args_ex(wasm_module_t module, const char *dir_list[],
-                              uint32_t dir_count, const char *map_dir_list[],
-                              uint32_t map_dir_count, const char *env[],
+wasm_runtime_set_wasi_args_ex(wasm_module_t module, const WASIDir *dirs,
+                              uint32_t dir_count, const char *env[],
                               uint32_t env_count, char *argv[], int argc,
                               int64_t stdinfd, int64_t stdoutfd,
                               int64_t stderrfd);
@@ -730,9 +732,8 @@ wasm_runtime_set_wasi_args_ex(wasm_module_t module, const char *dir_list[],
  * Same as wasm_runtime_set_wasi_args_ex but with default stdio handles
  */
 WASM_RUNTIME_API_EXTERN void
-wasm_runtime_set_wasi_args(wasm_module_t module, const char *dir_list[],
-                           uint32_t dir_count, const char *map_dir_list[],
-                           uint32_t map_dir_count, const char *env[],
+wasm_runtime_set_wasi_args(wasm_module_t module, const WASIDir *dirs,
+                           uint32_t dir_count, const char *env[],
                            uint32_t env_count, char *argv[], int argc);
 
 WASM_RUNTIME_API_EXTERN void
@@ -855,10 +856,8 @@ wasm_runtime_instantiation_args_set_wasi_env(struct InstantiationArgs2 *p,
 
 WASM_RUNTIME_API_EXTERN void
 wasm_runtime_instantiation_args_set_wasi_dir(struct InstantiationArgs2 *p,
-                                             const char *dir_list[],
-                                             uint32_t dir_count,
-                                             const char *map_dir_list[],
-                                             uint32_t map_dir_count);
+                                             const WASIDir *dirs,
+                                             uint32_t dir_count);
 
 WASM_RUNTIME_API_EXTERN void
 wasm_runtime_instantiation_args_set_wasi_stdio(struct InstantiationArgs2 *p,

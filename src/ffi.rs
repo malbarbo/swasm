@@ -20,6 +20,14 @@ macro_rules! opaque {
 }
 opaque!(Module Instance ExecEnv Function Memory FuncType InstantiationArgs);
 
+/// `WASIDir` of `wasm_export.h`: the path of a directory of the host, and the one
+/// that a module sees.
+#[repr(C)]
+pub(crate) struct WasiDir {
+    pub host: *const c_char,
+    pub guest: *const c_char,
+}
+
 /// `WASMName` of `wasm_name.h`: the bytes of a name, which no 0 has to end.
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -179,10 +187,8 @@ unsafe extern "C" {
     );
     pub(crate) fn wasm_runtime_instantiation_args_set_wasi_dir(
         args: *mut InstantiationArgs,
-        dirs: *mut *const c_char,
+        dirs: *const WasiDir,
         count: u32,
-        mapped: *mut *const c_char,
-        mapped_count: u32,
     );
     pub(crate) fn wasm_runtime_instantiation_args_set_wasi_stdio(
         args: *mut InstantiationArgs,

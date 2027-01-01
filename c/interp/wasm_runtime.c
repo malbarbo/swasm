@@ -3290,10 +3290,9 @@ instantiate_wasi(WASMModuleInstance *module_inst, const WASMModule *module,
         wasi_args = &module->wasi_args;
     }
     return wasm_runtime_init_wasi(
-        (WASMModuleInstanceCommon *)module_inst, wasi_args->dir_list,
-        wasi_args->dir_count, wasi_args->map_dir_list, wasi_args->map_dir_count,
-        wasi_args->env, wasi_args->env_count, wasi_args->addr_pool,
-        wasi_args->addr_count, wasi_args->ns_lookup_pool,
+        (WASMModuleInstanceCommon *)module_inst, wasi_args->dirs,
+        wasi_args->dir_count, wasi_args->env, wasi_args->env_count,
+        wasi_args->addr_pool, wasi_args->addr_count, wasi_args->ns_lookup_pool,
         wasi_args->ns_lookup_count, wasi_args->argv, wasi_args->argc,
         wasi_args->stdio[0], wasi_args->stdio[1], wasi_args->stdio[2],
         error_buf, error_buf_size);

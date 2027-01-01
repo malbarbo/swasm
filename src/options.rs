@@ -4,7 +4,9 @@
 use std::ffi::CString;
 use std::fs::File;
 use std::io;
-use std::path::PathBuf;
+#[cfg(unix)]
+use std::os::unix::ffi::OsStrExt;
+use std::path::{Path, PathBuf};
 
 use crate::error::StartError;
 use crate::stdio::duplicate;
@@ -92,7 +94,13 @@ impl Wasi {
 pub(crate) struct WasiTexts {
     pub args: Vec<CString>,
     pub env: Vec<CString>,
-    pub dirs: Vec<CString>,
+    pub dirs: Vec<DirTexts>,
+}
+
+/// The two paths of a [`Dir`].
+pub(crate) struct DirTexts {
+    pub host: CString,
+    pub guest: CString,
 }
 
 impl WasiTexts {
@@ -103,21 +111,38 @@ impl WasiTexts {
         Ok(WasiTexts {
             args: args.collect::<Result<_, _>>()?,
             env: env.collect::<Result<_, _>>()?,
-            dirs: wasi.dirs.iter().map(dir_text).collect::<Result<_, _>>()?,
+            dirs: wasi
+                .dirs
+                .iter()
+                .map(DirTexts::new)
+                .collect::<Result<_, _>>()?,
         })
     }
 }
 
-fn text(text: String) -> Result<CString, StartError> {
+impl DirTexts {
+    fn new(dir: &Dir) -> Result<DirTexts, StartError> {
+        Ok(DirTexts {
+            host: text(path_bytes(&dir.host)?)?,
+            guest: text(dir.guest.as_str())?,
+        })
+    }
+}
+
+fn text(text: impl Into<Vec<u8>>) -> Result<CString, StartError> {
     CString::new(text).map_err(|error| StartError(error.to_string()))
 }
 
-/// The two paths of `dir` in one text, which the C cuts at the first `::`.
-fn dir_text(dir: &Dir) -> Result<CString, StartError> {
-    dir.host
-        .to_str()
-        .map(|host| format!("{}::{host}", dir.guest))
-        .filter(|dirs| dirs.find("::") == Some(dir.guest.len()))
-        .ok_or_else(|| StartError(format!("the paths of {dir:?} can not be given")))
-        .and_then(text)
+/// The bytes that the C takes for `path`: any, as the system does.
+#[cfg(unix)]
+fn path_bytes(path: &Path) -> Result<&[u8], StartError> {
+    Ok(path.as_os_str().as_bytes())
+}
+
+/// The bytes that the C takes for `path`: UTF-8, which it changes to UTF-16.
+#[cfg(windows)]
+fn path_bytes(path: &Path) -> Result<&[u8], StartError> {
+    path.to_str()
+        .map(str::as_bytes)
+        .ok_or_else(|| StartError(format!("the path {path:?} is not Unicode")))
 }

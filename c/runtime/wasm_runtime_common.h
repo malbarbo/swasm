@@ -803,10 +803,8 @@ wasm_runtime_instantiation_args_set_wasi_env(struct InstantiationArgs2 *p,
 /* See wasm_export.h for description */
 WASM_RUNTIME_API_EXTERN void
 wasm_runtime_instantiation_args_set_wasi_dir(struct InstantiationArgs2 *p,
-                                             const char *dir_list[],
-                                             uint32 dir_count,
-                                             const char *map_dir_list[],
-                                             uint32 map_dir_count);
+                                             const WASIDir *dirs,
+                                             uint32 dir_count);
 
 /* See wasm_export.h for description */
 WASM_RUNTIME_API_EXTERN void
@@ -1207,17 +1205,15 @@ wasm_exec_env_set_aux_stack(WASMExecEnv *exec_env, uint64 start_offset,
 
 #if WASM_ENABLE_LIBC_WASI != 0
 WASM_RUNTIME_API_EXTERN void
-wasm_runtime_set_wasi_args_ex(WASMModuleCommon *module, const char *dir_list[],
-                              uint32 dir_count, const char *map_dir_list[],
-                              uint32 map_dir_count, const char *env_list[],
+wasm_runtime_set_wasi_args_ex(WASMModuleCommon *module, const WASIDir *dirs,
+                              uint32 dir_count, const char *env_list[],
                               uint32 env_count, char *argv[], int argc,
                               int64 stdinfd, int64 stdoutfd, int64 stderrfd);
 
 /* See wasm_export.h for description */
 WASM_RUNTIME_API_EXTERN void
-wasm_runtime_set_wasi_args(WASMModuleCommon *module, const char *dir_list[],
-                           uint32 dir_count, const char *map_dir_list[],
-                           uint32 map_dir_count, const char *env_list[],
+wasm_runtime_set_wasi_args(WASMModuleCommon *module, const WASIDir *dirs,
+                           uint32 dir_count, const char *env_list[],
                            uint32 env_count, char *argv[], int argc);
 
 /* See wasm_export.h for description */
@@ -1237,14 +1233,13 @@ wasi_args_set_defaults(WASIArguments *args);
 
 bool
 wasm_runtime_init_wasi(WASMModuleInstanceCommon *module_inst,
-                       const char *dir_list[], uint32 dir_count,
-                       const char *map_dir_list[], uint32 map_dir_count,
-                       const char *env[], uint32 env_count,
-                       const char *addr_pool[], uint32 addr_pool_size,
-                       const char *ns_lookup_pool[], uint32 ns_lookup_pool_size,
-                       char *argv[], uint32 argc, os_raw_file_handle stdinfd,
-                       os_raw_file_handle stdoutfd, os_raw_file_handle stderrfd,
-                       char *error_buf, uint32 error_buf_size);
+                       const WASIDir *dirs, uint32 dir_count, const char *env[],
+                       uint32 env_count, const char *addr_pool[],
+                       uint32 addr_pool_size, const char *ns_lookup_pool[],
+                       uint32 ns_lookup_pool_size, char *argv[], uint32 argc,
+                       os_raw_file_handle stdinfd, os_raw_file_handle stdoutfd,
+                       os_raw_file_handle stderrfd, char *error_buf,
+                       uint32 error_buf_size);
 
 void
 wasm_runtime_destroy_wasi(WASMModuleInstanceCommon *module_inst);

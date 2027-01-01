@@ -43,6 +43,8 @@ const FUNCTIONS: &[(&str, &str)] = &[
     ("fd_filestat_set_size", "iI"),
     ("fd_filestat_set_times", "iIIi"),
     ("fd_pread", "iiiIi"),
+    ("fd_prestat_dir_name", "iii"),
+    ("fd_prestat_get", "ii"),
     ("fd_pwrite", "iiiIi"),
     ("fd_read", "iiii"),
     ("fd_readdir", "iiiIi"),
@@ -227,6 +229,15 @@ impl Guest {
 
     fn u64(&mut self, at: usize) -> u64 {
         u64::from_le_bytes(self.get(at, 8).try_into().unwrap())
+    }
+
+    /// The path that the module sees for the directory `fd`, which it was given.
+    pub fn directory_name(&mut self, fd: i32) -> Result<String, Errno> {
+        self.call("fd_prestat_get", &[fd.into(), OUT as i64])?;
+        let size = self.u32(OUT + 4) as usize;
+        let args = [fd.into(), PATH as i64, size as i64];
+        self.call("fd_prestat_dir_name", &args)?;
+        Ok(String::from_utf8(self.get(PATH, size)).unwrap())
     }
 
     /// A call whose arguments are a directory, a path and `more`.

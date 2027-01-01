@@ -30,7 +30,7 @@ class WasiPollTest : public WasiTest
         ASSERT_NO_FATAL_FAILURE(WasiTest::SetUp());
         ASSERT_EQ(0, pipe(pipe_fds));
         InstanceOptions options;
-        options.dirs = { box };
+        options.dirs = { { box, box } };
         options.stdio[0] = pipe_fds[0];
         options.stdio[1] = pipe_fds[1];
         ASSERT_NO_FATAL_FAILURE(start(options));

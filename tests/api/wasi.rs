@@ -4,6 +4,7 @@ use std::path::PathBuf;
 
 use swasm::{Dir, Error, Options, Session, Wasi};
 
+use crate::guest::{DIR, EBADF, Guest, Temporary};
 use crate::{exports, run, run_with, session, with, with_wasi};
 
 /// Says how many texts `list` of WASI has and the bytes that they take, by a
@@ -75,10 +76,42 @@ fn a_directory_that_is_not_there_is_refused() {
     };
     let message = start("/there/is/no/such", "/");
     assert!(message.contains("/there/is/no/such"), "{message}");
-    let message = start("/", "a::b");
-    assert!(message.contains("a::b"), "{message}");
-    let message = start("/", "c:");
-    assert!(message.contains("c:\""), "{message}");
+    let message = start("/", "a\0b");
+    assert!(message.contains("nul byte"), "{message}");
+}
+
+#[test]
+fn a_module_may_see_a_directory_by_any_path() {
+    let dir = Temporary::new();
+    std::fs::write(dir.path().join("a"), "abc").unwrap();
+    let names = ["a::b", "c:", "::", "", "/", "/ção"];
+    let dirs = names.map(|name| Dir {
+        host: dir.path().to_path_buf(),
+        guest: name.to_string(),
+    });
+    let mut guest = Guest::new(with_wasi(|wasi| wasi.dirs = dirs.to_vec()));
+    for (fd, name) in (DIR..).zip(names) {
+        assert_eq!(guest.directory_name(fd), Ok(name.to_string()));
+    }
+    let after = DIR + names.len() as i32;
+    assert_eq!(guest.directory_name(after), Err(EBADF));
+    let fd = guest.open("a", 0, 0).unwrap();
+    assert_eq!(guest.read(fd, &[9]), Ok("abc".to_string()));
+}
+
+/// The other systems have no such name.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_directory_of_the_host_may_have_a_name_that_is_not_utf_8() {
+    use std::os::unix::ffi::OsStrExt;
+
+    let dir = Temporary::new();
+    let host = dir.path().join(std::ffi::OsStr::from_bytes(b"a\xe7::b"));
+    std::fs::create_dir(&host).unwrap();
+    std::fs::write(host.join("a"), "abc").unwrap();
+    let mut guest = Guest::in_dir(&host);
+    let fd = guest.open("a", 0, 0).unwrap();
+    assert_eq!(guest.read(fd, &[9]), Ok("abc".to_string()));
 }
 
 #[test]

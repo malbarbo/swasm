@@ -9,10 +9,8 @@
 #include "wasm_export.h"
 
 typedef struct {
-    const char *dir_list[8];
-    uint32 dir_list_size;
-    const char *map_dir_list[8];
-    uint32 map_dir_list_size;
+    WASIDir dirs[8];
+    uint32 dir_count;
     const char *env_list[8];
     uint32 env_list_size;
     const char *addr_pool[8];
@@ -79,29 +77,33 @@ validate_env_str(char *env)
     return true;
 }
 
+static libc_wasi_parse_result_t
+add_dir(libc_wasi_parse_context_t *ctx, const char *host, const char *guest)
+{
+    if (ctx->dir_count >= sizeof(ctx->dirs) / sizeof(ctx->dirs[0])) {
+        printf("Only allow max dir number %d\n",
+               (int)(sizeof(ctx->dirs) / sizeof(ctx->dirs[0])));
+        return LIBC_WASI_PARSE_RESULT_BAD_PARAM;
+    }
+    ctx->dirs[ctx->dir_count++] = (WASIDir){ .host = host, .guest = guest };
+    return LIBC_WASI_PARSE_RESULT_OK;
+}
+
 libc_wasi_parse_result_t
 libc_wasi_parse(char *arg, libc_wasi_parse_context_t *ctx)
 {
     if (!strncmp(arg, "--dir=", 6)) {
         if (arg[6] == '\0')
             return LIBC_WASI_PARSE_RESULT_NEED_HELP;
-        if (ctx->dir_list_size >= sizeof(ctx->dir_list) / sizeof(char *)) {
-            printf("Only allow max dir number %d\n",
-                   (int)(sizeof(ctx->dir_list) / sizeof(char *)));
-            return LIBC_WASI_PARSE_RESULT_BAD_PARAM;
-        }
-        ctx->dir_list[ctx->dir_list_size++] = arg + 6;
+        return add_dir(ctx, arg + 6, arg + 6);
     }
     else if (!strncmp(arg, "--map-dir=", 10)) {
-        if (arg[10] == '\0')
+        char *guest = arg + 10, *separator = strstr(guest, "::");
+
+        if (!separator)
             return LIBC_WASI_PARSE_RESULT_NEED_HELP;
-        if (ctx->map_dir_list_size
-            >= sizeof(ctx->map_dir_list) / sizeof(char *)) {
-            printf("Only allow max map dir number %d\n",
-                   (int)(sizeof(ctx->map_dir_list) / sizeof(char *)));
-            return 1;
-        }
-        ctx->map_dir_list[ctx->map_dir_list_size++] = arg + 10;
+        *separator = '\0';
+        return add_dir(ctx, separator + 2, guest);
     }
     else if (!strncmp(arg, "--env=", 6)) {
         char *tmp_env;
@@ -169,9 +171,8 @@ libc_wasi_set_init_args(struct InstantiationArgs2 *args, int argc, char **argv,
     wasm_runtime_instantiation_args_set_wasi_arg(args, argv, argc);
     wasm_runtime_instantiation_args_set_wasi_env(args, ctx->env_list,
                                                  ctx->env_list_size);
-    wasm_runtime_instantiation_args_set_wasi_dir(
-        args, ctx->dir_list, ctx->dir_list_size, ctx->map_dir_list,
-        ctx->map_dir_list_size);
+    wasm_runtime_instantiation_args_set_wasi_dir(args, ctx->dirs,
+                                                 ctx->dir_count);
     wasm_runtime_instantiation_args_set_wasi_addr_pool(args, ctx->addr_pool,
                                                        ctx->addr_pool_size);
     wasm_runtime_instantiation_args_set_wasi_ns_lookup_pool(

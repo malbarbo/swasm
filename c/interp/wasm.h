@@ -1011,10 +1011,8 @@ typedef struct BlockAddr {
 
 #if WASM_ENABLE_LIBC_WASI != 0
 typedef struct WASIArguments {
-    const char **dir_list;
+    const struct WASIDir *dirs;
     uint32 dir_count;
-    const char **map_dir_list;
-    uint32 map_dir_count;
     const char **env;
     uint32 env_count;
     /* in CIDR notation */

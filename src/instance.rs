@@ -7,7 +7,7 @@ use std::fs::File;
 use std::ptr::null_mut;
 
 use crate::error::{Error, TrapKind};
-use crate::ffi::{self, ExecEnv, Instance, InstantiationArgs};
+use crate::ffi::{self, ExecEnv, Instance, InstantiationArgs, WasiDir};
 use crate::options::WasiTexts;
 use crate::process::{ErrorText, LoadedModule};
 use crate::stdio;
@@ -55,8 +55,12 @@ impl InstanceArgs {
         let pointers = |texts: &[CString]| -> Vec<*const c_char> {
             texts.iter().map(|t| t.as_ptr()).collect()
         };
-        let [mut args, mut env, mut dirs] =
-            [&texts.args, &texts.env, &texts.dirs].map(|texts| pointers(texts));
+        let [mut args, mut env] = [&texts.args, &texts.env].map(|texts| pointers(texts));
+        let dirs = texts.dirs.iter().map(|dir| WasiDir {
+            host: dir.host.as_ptr(),
+            guest: dir.guest.as_ptr(),
+        });
+        let dirs: Vec<WasiDir> = dirs.collect();
         let [stdin, stdout, stderr] = stdio.each_ref().map(stdio::raw);
         // SAFETY: the arguments are alive, and each list has the length given.
         // The C only reads the texts, and only in the instantiation.
@@ -72,13 +76,7 @@ impl InstanceArgs {
                 env.as_mut_ptr(),
                 env.len() as u32,
             );
-            ffi::wasm_runtime_instantiation_args_set_wasi_dir(
-                p,
-                null_mut(),
-                0,
-                dirs.as_mut_ptr(),
-                dirs.len() as u32,
-            );
+            ffi::wasm_runtime_instantiation_args_set_wasi_dir(p, dirs.as_ptr(), dirs.len() as u32);
             ffi::wasm_runtime_instantiation_args_set_wasi_stdio(p, stdin, stdout, stderr);
         }
         self.instantiate(module)

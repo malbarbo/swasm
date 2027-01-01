@@ -259,8 +259,7 @@ class Guest
         else {
             /* NOT_A_SOCKET is /dev/null, and not what the test was given */
             wasm_runtime_set_wasi_args_ex(module_, NULL, 0, NULL, 0, NULL, 0,
-                                          NULL, 0, open("/dev/null", O_RDWR),
-                                          -1, -1);
+                                          open("/dev/null", O_RDWR), -1, -1);
             wasm_runtime_set_wasi_addr_pool(module_, pool_.data(),
                                             pool_.size());
             wasm_runtime_set_wasi_ns_lookup_pool(module_, lookup_.data(),

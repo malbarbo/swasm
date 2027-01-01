@@ -93,8 +93,7 @@ class LibcWasiTest : public ::testing::Test
             wasm_runtime_load(file_buf, buf_size, error_buf, sizeof(error_buf));
         ASSERT_NE(module, nullptr) << "Load failed: " << error_buf;
 
-        wasm_runtime_set_wasi_args(module, nullptr, 0, nullptr, 0, nullptr, 0,
-                                   nullptr, 0);
+        wasm_runtime_set_wasi_args(module, nullptr, 0, nullptr, 0, nullptr, 0);
         if (addr_pool != nullptr)
             wasm_runtime_set_wasi_addr_pool(module, (const char **)addr_pool,
                                             addr_pool_size);

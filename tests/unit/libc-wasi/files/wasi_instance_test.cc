@@ -303,18 +303,18 @@ TEST_F(WasiInstanceTest, FilestatOfSocketsHasTheTypeOfTheSocket)
         EXPECT_EQ(0, close(fd));
 }
 
-TEST_F(WasiInstanceTest, APreopenedDirectoryHasTheNameOfTheHost)
+TEST_F(WasiInstanceTest, APreopenedDirectoryHasTheNameGiven)
 {
     std::string name;
     host_mkdir("other");
     InstanceOptions options;
-    options.dirs = { box, host("other") };
+    options.dirs = { { box, box }, { host("other"), "a::b" } };
     ASSERT_NO_FATAL_FAILURE(start(options));
 
     EXPECT_EQ(__WASI_ESUCCESS, preopen_name(BOX, &name));
     EXPECT_EQ(box, name);
     EXPECT_EQ(__WASI_ESUCCESS, preopen_name(BOX + 1, &name));
-    EXPECT_EQ(host("other"), name);
+    EXPECT_EQ("a::b", name);
     for (uint32_t fd : { 0u, BOX + 2, UINT32_MAX })
         EXPECT_EQ(__WASI_EBADF, preopen_name(fd, &name)) << fd;
     EXPECT_EQ(__WASI_EBADF, call("fd_prestat_dir_name", BOX + 2, DATA, 64u));
@@ -325,7 +325,7 @@ TEST_F(WasiInstanceTest, APreopenedDirectoryHasTheNameOfTheHost)
     EXPECT_EQ("____", get_bytes(DATA, 4));
 }
 
-TEST_F(WasiInstanceTest, AMappedDirectoryHasTheNameOfTheMap)
+TEST_F(WasiInstanceTest, EachPreopenIsTheDirectoryOfItsName)
 {
     std::string name, bytes;
     /* a name may be long */
@@ -334,8 +334,9 @@ TEST_F(WasiInstanceTest, AMappedDirectoryHasTheNameOfTheMap)
     host_write("box/file", "in the box");
     host_write("other/file", "in the other");
     InstanceOptions options;
-    options.dirs = { box };
-    options.map_dirs = { "/data::" + host("other"), long_name + "::" + box };
+    options.dirs = { { box, box },
+                     { host("other"), "/data" },
+                     { box, long_name } };
     ASSERT_NO_FATAL_FAILURE(start(options));
 
     EXPECT_EQ(__WASI_ESUCCESS, preopen_name(BOX + 1, &name));
@@ -361,8 +362,7 @@ TEST_F(WasiInstanceTest, APreopenMovesOverAnother)
     host_mkdir("other");
     host_write("other/file", "data");
     InstanceOptions options;
-    options.dirs = { box };
-    options.map_dirs = { "/data::" + host("other") };
+    options.dirs = { { box, box }, { host("other"), "/data" } };
     ASSERT_NO_FATAL_FAILURE(start(options));
 
     EXPECT_EQ(__WASI_ESUCCESS, fd_renumber(BOX + 1, BOX));
@@ -381,25 +381,11 @@ TEST_F(WasiInstanceTest, ADirectoryThatCannotBeOpenedStopsTheInstance)
 {
     ASSERT_NO_FATAL_FAILURE(load("api.wasm"));
     host_write("file", "");
-    const std::string long_name(300, 'n');
     InstanceOptions options;
 
     for (const char *name : { "missing", "file" }) {
-        options.dirs = { box, host(name) };
-        options.map_dirs = {};
+        options.dirs = { { box, "/box" }, { host(name), "/data" } };
         expect_no_instance(options, "pre-opening directory " + host(name));
-
-        for (const std::string &guest : { std::string("/data"), long_name }) {
-            options.dirs = {};
-            options.map_dirs = { "/box::" + box, guest + "::" + host(name) };
-            expect_no_instance(options,
-                               "pre-opening mapped directory " + host(name));
-        }
-    }
-
-    for (const std::string &map : { box, long_name }) {
-        options.map_dirs = { map };
-        expect_no_instance(options, "invalid map");
     }
 }
 

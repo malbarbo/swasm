@@ -101,7 +101,6 @@ closes an item deletes its line; the commit that opens an item adds it.
   exception in the `ExecEnv` would do.
 - **A call that fails prints its frames if nothing took the callback**, and the C
   API keeps its own copy of them: both could go through the callback.
-- **The directories of WASI are given as `guest::host`**, so some paths are refused.
 
 - **`a_call_with_no_buffer_checks_its_other_arguments` fails in the shell `.#aarch64`**:
   qemu takes a negative offset (`bugs/qemu-empty-vector-offset`). Report it.
