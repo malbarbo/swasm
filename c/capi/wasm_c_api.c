@@ -5204,22 +5204,25 @@ wasm_extern_type(const wasm_extern_t *external)
     return NULL;
 }
 
-#define BASIC_FOUR_LIST(V) \
-    V(func)                \
-    V(global)              \
-    V(memory)              \
-    V(table)
+#define BASIC_FOUR_LIST(V)        \
+    V(func, WASM_EXTERN_FUNC)     \
+    V(global, WASM_EXTERN_GLOBAL) \
+    V(memory, WASM_EXTERN_MEMORY) \
+    V(table, WASM_EXTERN_TABLE)
 
-#define WASM_EXTERN_AS_OTHER(name)                                  \
+/* NULL for an extern of another kind */
+#define WASM_EXTERN_AS_OTHER(name, its_kind)                        \
     wasm_##name##_t *wasm_extern_as_##name(wasm_extern_t *external) \
     {                                                               \
-        return (wasm_##name##_t *)external;                         \
+        return external && external->kind == its_kind               \
+                   ? (wasm_##name##_t *)external                    \
+                   : NULL;                                          \
     }
 
 BASIC_FOUR_LIST(WASM_EXTERN_AS_OTHER)
 #undef WASM_EXTERN_AS_OTHER
 
-#define WASM_OTHER_AS_EXTERN(name)                                 \
+#define WASM_OTHER_AS_EXTERN(name, its_kind)                       \
     wasm_extern_t *wasm_##name##_as_extern(wasm_##name##_t *other) \
     {                                                              \
         return (wasm_extern_t *)other;                             \
@@ -5228,17 +5231,19 @@ BASIC_FOUR_LIST(WASM_EXTERN_AS_OTHER)
 BASIC_FOUR_LIST(WASM_OTHER_AS_EXTERN)
 #undef WASM_OTHER_AS_EXTERN
 
-#define WASM_EXTERN_AS_OTHER_CONST(name)                  \
+#define WASM_EXTERN_AS_OTHER_CONST(name, its_kind)        \
     const wasm_##name##_t *wasm_extern_as_##name##_const( \
         const wasm_extern_t *external)                    \
     {                                                     \
-        return (const wasm_##name##_t *)external;         \
+        return external && external->kind == its_kind     \
+                   ? (const wasm_##name##_t *)external    \
+                   : NULL;                                \
     }
 
 BASIC_FOUR_LIST(WASM_EXTERN_AS_OTHER_CONST)
 #undef WASM_EXTERN_AS_OTHER_CONST
 
-#define WASM_OTHER_AS_EXTERN_CONST(name)                \
+#define WASM_OTHER_AS_EXTERN_CONST(name, its_kind)      \
     const wasm_extern_t *wasm_##name##_as_extern_const( \
         const wasm_##name##_t *other)                   \
     {                                                   \

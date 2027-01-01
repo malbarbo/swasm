@@ -201,6 +201,32 @@ TEST_F(WasmCApiExternTest, memory_reports_its_shape_and_exposes_its_bytes)
     EXPECT_EQ(nullptr, wasm_memory_data(nullptr));
 }
 
+TEST_F(WasmCApiExternTest, an_extern_is_only_of_its_kind)
+{
+    for (size_t i = 0; i < instance->export_count(); i++) {
+        wasm_extern_t *external = instance->export_at(i);
+        const wasm_extern_t *constant = external;
+        wasm_externkind_t kind = wasm_extern_kind(external);
+
+        EXPECT_EQ(kind == WASM_EXTERN_FUNC,
+                  wasm_extern_as_func(external) != nullptr);
+        EXPECT_EQ(kind == WASM_EXTERN_GLOBAL,
+                  wasm_extern_as_global(external) != nullptr);
+        EXPECT_EQ(kind == WASM_EXTERN_MEMORY,
+                  wasm_extern_as_memory(external) != nullptr);
+        EXPECT_EQ(kind == WASM_EXTERN_TABLE,
+                  wasm_extern_as_table(external) != nullptr);
+        EXPECT_EQ(kind == WASM_EXTERN_FUNC,
+                  wasm_extern_as_func_const(constant) != nullptr);
+        EXPECT_EQ(kind == WASM_EXTERN_GLOBAL,
+                  wasm_extern_as_global_const(constant) != nullptr);
+        EXPECT_EQ(kind == WASM_EXTERN_MEMORY,
+                  wasm_extern_as_memory_const(constant) != nullptr);
+        EXPECT_EQ(kind == WASM_EXTERN_TABLE,
+                  wasm_extern_as_table_const(constant) != nullptr);
+    }
+}
+
 TEST_F(WasmCApiExternTest, extern_accessors_accept_null)
 {
     EXPECT_EQ(WASM_EXTERNREF, wasm_extern_kind(nullptr));
