@@ -538,6 +538,21 @@ TEST_F(WasmGCTest, rec_group_beyond_section_count)
     module = NULL;
 }
 
+/* A global made from __heap_base is past the heap of the host too */
+TEST_F(WasmGCTest, a_copy_of_the_heap_base_has_its_new_value)
+{
+    int32_t heap_base = 0, copy = 0;
+
+    ASSERT_TRUE(load_wasm_file("heap_base_copy.wasm")) << error.text;
+    ASSERT_TRUE(instantiate()) << error.text;
+    ASSERT_TRUE(call_i32("heap_base", &heap_base));
+    ASSERT_TRUE(call_i32("copy", &copy));
+    EXPECT_GE(heap_base, 2048 + 16 * 1024);
+    EXPECT_EQ(heap_base, copy);
+    wasm_runtime_deinstantiate(module_inst);
+    wasm_runtime_unload(module);
+}
+
 typedef FailingAllocTest WasmGCAllocTest;
 
 /* A global whose expression is array.new_fixed of a concrete type: after the

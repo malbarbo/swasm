@@ -398,12 +398,11 @@ memory_instantiate(WASMModuleInstance *module_inst, WASMModuleInstance *parent,
                    WASMError *error)
 {
     WASMModule *module = module_inst->module;
-    uint32 inc_page_count, global_idx, default_max_page;
+    uint32 inc_page_count, default_max_page;
     uint32 bytes_of_last_page, bytes_to_page_end;
-    uint64 aux_heap_base,
-        heap_offset = (uint64)num_bytes_per_page * init_page_count;
+    uint64 aux_heap_base = module->aux_heap_base,
+           heap_offset = (uint64)num_bytes_per_page * init_page_count;
     uint64 memory_data_size, max_memory_data_size;
-    uint8 *global_addr;
 
     bool is_shared_memory = false;
 #if WASM_ENABLE_MULTI_MEMORY != 0
@@ -419,6 +418,8 @@ memory_instantiate(WASMModuleInstance *module_inst, WASMModuleInstance *parent,
         bh_assert(parent->memory_count > memory_idx);
         memory = parent->memories[memory_idx];
         shared_memory_inc_reference(memory);
+        if (has_heap)
+            module_inst->e->aux_heap_base = parent->e->aux_heap_base;
         return memory;
     }
 #else
@@ -477,7 +478,6 @@ memory_instantiate(WASMModuleInstance *module_inst, WASMModuleInstance *parent,
                      && module->aux_heap_base
                             < (uint64)num_bytes_per_page * init_page_count) {
                 /* Insert app heap before __heap_base */
-                aux_heap_base = module->aux_heap_base;
                 bytes_of_last_page = aux_heap_base % num_bytes_per_page;
                 if (bytes_of_last_page == 0)
                     bytes_of_last_page = num_bytes_per_page;
@@ -496,25 +496,6 @@ memory_instantiate(WASMModuleInstance *module_inst, WASMModuleInstance *parent,
                     aux_heap_base += 1 * BH_KB;
                     inc_page_count++;
                 }
-
-                /* Adjust __heap_base global value */
-                global_idx = module->aux_heap_base_global_index;
-                bh_assert(module_inst->e->globals
-                          && global_idx < module_inst->e->global_count);
-                global_addr = module_inst->e->globals[global_idx].data;
-#if WASM_ENABLE_MEMORY64 != 0
-                if (memory->is_memory64) {
-                    /* For memory64, the global value should be i64 */
-                    *(uint64 *)global_addr = aux_heap_base;
-                }
-                else
-#endif
-                {
-                    /* For memory32, the global value should be i32 */
-                    *(uint32 *)global_addr = (uint32)aux_heap_base;
-                }
-                LOG_VERBOSE("Reset __heap_base global to %" PRIu64,
-                            aux_heap_base);
             }
             else {
                 /* Insert app heap before new page */
@@ -536,6 +517,25 @@ memory_instantiate(WASMModuleInstance *module_inst, WASMModuleInstance *parent,
 
             if (max_page_count > default_max_page)
                 max_page_count = default_max_page;
+        }
+
+        if (heap_size > 0 && module->aux_heap_base_global_index != (uint32)-1) {
+            uint64 heap_end = heap_offset + heap_size;
+
+            /* The module may use all that is after __heap_base. A memory that
+               the loader shrank ends at it, aligned to 8 bytes. */
+            if (align_uint64(aux_heap_base, 8) >= heap_offset
+                && aux_heap_base < heap_end)
+                aux_heap_base = heap_end;
+            /* the global is an i32 */
+            if (aux_heap_base > UINT32_MAX) {
+                set_error(error,
+                          "failed to insert app heap into linear memory, "
+                          "try using `--heap-size=0` option");
+                return NULL;
+            }
+            module_inst->e->aux_heap_base = (uint32)aux_heap_base;
+            LOG_VERBOSE("Set __heap_base global to %" PRIu64, aux_heap_base);
         }
     }
 
@@ -2289,6 +2289,11 @@ globals_instantiate(WASMModule *module, WASMModuleInstance *module_inst,
             }
         }
 
+        /* before the next globals, whose expressions may read it */
+        if (module->import_global_count + i
+            == module->aux_heap_base_global_index)
+            global->initial_value.i32 = (int32)module_inst->e->aux_heap_base;
+
         global++;
     }
 
@@ -3295,7 +3300,18 @@ wasm_instantiate(WASMModule *module, WASMModuleInstance *parent,
 
     module_inst->global_data = (uint8 *)module_inst + module_inst_struct_size
                                + module_inst_mem_inst_size;
-    /* Instantiate global firstly to get the mutable data size */
+
+    /* before the globals: the heap of the host changes __heap_base */
+    module_inst->e->aux_heap_base = (uint32)module->aux_heap_base;
+    module_inst->memory_count =
+        module->import_memory_count + module->memory_count;
+    if (module_inst->memory_count > 0
+        && !(module_inst->memories =
+                 memories_instantiate(module, module_inst, parent, heap_size,
+                                      max_memory_pages, error))) {
+        goto fail;
+    }
+
     global_count = module->import_global_count + module->global_count;
     if (global_count
         && !(globals =
@@ -3309,8 +3325,6 @@ wasm_instantiate(WASMModule *module, WASMModuleInstance *parent,
     first_table = (WASMTableInstance *)(module_inst->global_data
                                         + module->global_data_size);
 
-    module_inst->memory_count =
-        module->import_memory_count + module->memory_count;
     module_inst->table_count = module->import_table_count + module->table_count;
     module_inst->e->function_count =
         module->import_function_count + module->function_count;
@@ -3325,14 +3339,10 @@ wasm_instantiate(WASMModule *module, WASMModuleInstance *parent,
         get_export_count(module, EXPORT_KIND_MEMORY);
 #endif
 
-    /* Instantiate memories/tables/functions/tags */
-    if ((module_inst->memory_count > 0
-         && !(module_inst->memories =
-                  memories_instantiate(module, module_inst, parent, heap_size,
-                                       max_memory_pages, error)))
-        || (module_inst->table_count > 0
-            && !(module_inst->tables = tables_instantiate(module, module_inst,
-                                                          first_table, error)))
+    /* Instantiate tables/functions/tags */
+    if ((module_inst->table_count > 0
+         && !(module_inst->tables =
+                  tables_instantiate(module, module_inst, first_table, error)))
         || (module_inst->e->function_count > 0
             && !(module_inst->e->functions =
                      functions_instantiate(module, module_inst, error)))

@@ -197,3 +197,14 @@ TEST_F(PthreadRunningTest, ACancelledThreadStops)
     exec_env = NULL;
     EXPECT_EQ(Word(28), 0u);
 }
+
+/* A thread has globals of its own, and the memory with the heap of the host */
+TEST_F(PthreadRunningTest, AThreadHasTheHeapBaseOfTheFirstOne)
+{
+    ASSERT_TRUE(Instantiate("heap_base"));
+
+    /* the one of the module and the heap of Instantiate */
+    EXPECT_GE(CallI32("heap_base", {}), 64 * 1024 + 16 * 1024);
+    ASSERT_EQ(CallI32("spawn", {}), 0);
+    EXPECT_EQ(CallI32("join", {}), CallI32("heap_base", {}));
+}

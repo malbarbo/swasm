@@ -20,9 +20,6 @@ closes an item deletes its line; the commit that opens an item adds it.
 - **A start function that deletes an import of the C API leaves `wasm_instance_new` with
   freed memory**, when the import is a function or a placeholder: decision 3 of
   `plans/done/009-globals-of-the-host.md`.
-- **The heap of the host and the module may use the same memory**: `memory_instantiate` moves
-  `__heap_base` past the heap of the host, and then the loop of `wasm_instantiate` that sets
-  the globals writes the old value again. Not in the crate, which gives no such heap.
 - **To end a blocked thread stalls the others**: `set_thread_end_flags` waits, with the
   locks of the clusters, until the thread leaves its blocking operation, and one that no
   signal ends, such as `getaddrinfo` of glibc, keeps every user of the thread manager

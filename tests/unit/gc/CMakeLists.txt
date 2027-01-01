@@ -39,6 +39,7 @@ unit_test_copy_wasm_files(gc_test
     ${CMAKE_CURRENT_SOURCE_DIR}/wasm-apps/func2.wasm
     ${CMAKE_CURRENT_SOURCE_DIR}/wasm-apps/func_finalizers.wasm
     ${CMAKE_CURRENT_SOURCE_DIR}/wasm-apps/global1.wasm
+    ${CMAKE_CURRENT_SOURCE_DIR}/wasm-apps/heap_base_copy.wasm
     ${CMAKE_CURRENT_SOURCE_DIR}/wasm-apps/nested_array_elem_any.wasm
     ${CMAKE_CURRENT_SOURCE_DIR}/wasm-apps/nested_struct_field_any.wasm
     ${CMAKE_CURRENT_SOURCE_DIR}/wasm-apps/object_api.wasm

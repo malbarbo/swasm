@@ -32,5 +32,20 @@ unit_test_compile_wat_to_wasm(
   SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/wasm-apps/grow_after_host.wat
   OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/grow_after_host.wasm
 )
+unit_test_compile_wat_to_wasm(
+  TARGET wasm_memory_test
+  SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/wasm-apps/heap_base.wat
+  OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/heap_base.wasm
+)
+unit_test_compile_wat_to_wasm(
+  TARGET wasm_memory_test
+  SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/wasm-apps/heap_base_at_end.wat
+  OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/heap_base_at_end.wasm
+)
+unit_test_compile_wat_to_wasm(
+  TARGET wasm_memory_test
+  SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/wasm-apps/heap_base_no_growth.wat
+  OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/heap_base_no_growth.wasm
+)
 
 gtest_discover_tests(wasm_memory_test)

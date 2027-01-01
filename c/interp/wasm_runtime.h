@@ -387,6 +387,10 @@ typedef struct WASMModuleInstanceExtra {
     uint32 global_count;
     uint32 function_count;
 
+    /* The value of __heap_base, which is past the heap of the host when that
+       one is in the memory of the module. For a module with this global. */
+    uint32 aux_heap_base;
+
 #if WASM_ENABLE_MULTI_MODULE != 0 && WASM_ENABLE_GC == 0
     /* A function reference is an index in the functions of all the linked
        instances, and those of the first one come first. This is the index of
