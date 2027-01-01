@@ -18,7 +18,7 @@ closes an item deletes its line; the commit that opens an item adds it.
 - **With `lazy_validation`, a table does not grow**: the loader does not look for a
   `table.grow` in the code, so the instance keeps no room and the instruction gives -1.
 - **A start function that deletes an import of the C API leaves `wasm_instance_new` with
-  freed memory**, when it is a function of the host that deletes it: decision 3 of
+  freed memory**, when the import is a function or a placeholder: decision 3 of
   `plans/009-globals-of-the-host.md`.
 - **The heap of the host and the module may use the same memory**: `memory_instantiate` moves
   `__heap_base` past the heap of the host, and then the loop of `wasm_instantiate` that sets

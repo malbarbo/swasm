@@ -4753,6 +4753,86 @@ keep_import_globals(wasm_instance_t *inst, const wasm_extern_vec_t *imports)
     return true;
 }
 
+/* An import that becomes the one of the instance, and its index there */
+struct import_to_fill {
+    wasm_extern_t *import;
+    uint32 index;
+};
+
+/* Those of the imports, which are not empty. It is made before the start
+   function, which may delete a global: one with a value is left out. */
+static struct import_to_fill *
+imports_to_fill(const wasm_extern_vec_t *imports, uint32 *count)
+{
+    uint32 func_i = 0, global_i = 0, memory_i = 0, table_i = 0, i;
+    struct import_to_fill *to_fill =
+        malloc_internal(sizeof(*to_fill) * (uint64)imports->num_elems);
+
+    *count = 0;
+    if (!to_fill)
+        return NULL;
+
+    for (i = 0; i < imports->num_elems; i++) {
+        wasm_extern_t *import = imports->data[i];
+        uint32 index = 0;
+
+        switch (wasm_extern_kind(import)) {
+            case WASM_EXTERN_FUNC:
+                index = func_i++;
+                break;
+            case WASM_EXTERN_GLOBAL:
+                index = global_i++;
+                if (wasm_extern_as_global(import)->type)
+                    continue;
+                break;
+            case WASM_EXTERN_MEMORY:
+                index = memory_i++;
+                break;
+            case WASM_EXTERN_TABLE:
+                index = table_i++;
+                break;
+            default:
+                UNREACHABLE();
+                break;
+        }
+        to_fill[*count].import = import;
+        to_fill[(*count)++].index = index;
+    }
+    return to_fill;
+}
+
+static void
+fill_import(const struct import_to_fill *to_fill,
+            WASMModuleInstanceCommon *inst_comm_rt)
+{
+    wasm_extern_t *import = to_fill->import;
+    uint32 index = to_fill->index;
+
+    switch (wasm_extern_kind(import)) {
+        case WASM_EXTERN_FUNC:
+            wasm_extern_as_func(import)->func_idx_rt = index;
+            wasm_extern_as_func(import)->inst_comm_rt = inst_comm_rt;
+            break;
+        case WASM_EXTERN_GLOBAL:
+            wasm_extern_as_global(import)->global_idx_rt = index;
+            wasm_extern_as_global(import)->inst_comm_rt = inst_comm_rt;
+            wasm_extern_as_global(import)->data =
+                ((WASMModuleInstance *)inst_comm_rt)->e->globals[index].data;
+            break;
+        case WASM_EXTERN_MEMORY:
+            wasm_extern_as_memory(import)->memory_idx_rt = index;
+            wasm_extern_as_memory(import)->inst_comm_rt = inst_comm_rt;
+            break;
+        case WASM_EXTERN_TABLE:
+            wasm_extern_as_table(import)->table_idx_rt = index;
+            wasm_extern_as_table(import)->inst_comm_rt = inst_comm_rt;
+            break;
+        default:
+            UNREACHABLE();
+            break;
+    }
+}
+
 wasm_instance_t *
 wasm_instance_new(wasm_store_t *store, const wasm_module_t *module,
                   const wasm_extern_vec_t *imports, own wasm_trap_t **trap)
@@ -4785,10 +4865,9 @@ wasm_instance_new_with_args_ex(wasm_store_t *store, const wasm_module_t *module,
     wasm_instance_t *instance = NULL;
     CApiFuncImport *func_import = NULL, *func_imports = NULL;
     CApiGlobalImport *global_imports = NULL;
+    struct import_to_fill *to_fill = NULL;
     struct InstantiationArgs2 inst_args2;
-    uint32 i = 0, import_func_count = 0;
-    uint32 import_func_i = 0, import_global_i = 0;
-    uint32 import_memory_i = 0, import_table_i = 0;
+    uint32 i = 0, import_func_count = 0, to_fill_count = 0;
     uint64 total_size;
     bool build_exported = false;
 
@@ -4880,6 +4959,13 @@ wasm_instance_new_with_args_ex(wasm_store_t *store, const wasm_module_t *module,
         func_import++;
     }
 
+    if (imports && imports->num_elems > 0
+        && !(to_fill = imports_to_fill(imports, &to_fill_count))) {
+        wasm_set_error(&error, WASM_ERROR_NO_MEMORY, "",
+                       "Failed to keep the imports");
+        goto failed;
+    }
+
     wasm_runtime_instantiation_args_set_defaults(&inst_args2);
     inst_args2.v1 = *inst_args;
     inst_args2.c_api_func_imports = &func_imports;
@@ -4936,56 +5022,20 @@ wasm_instance_new_with_args_ex(wasm_store_t *store, const wasm_module_t *module,
         goto failed;
     }
 
-    /* fill with inst and the index in it, now that nothing fails: an instance
-       that does is freed, and its imports may be of another one */
-    for (i = 0; imports && imports->data && i < imports->num_elems; ++i) {
-        wasm_extern_t *import = imports->data[i];
-        bh_assert(import);
-
-        switch (import->kind) {
-            case WASM_EXTERN_FUNC:
-                wasm_extern_as_func(import)->func_idx_rt = import_func_i++;
-                wasm_extern_as_func(import)->inst_comm_rt =
-                    instance->inst_comm_rt;
-                break;
-            case WASM_EXTERN_GLOBAL:
-            {
-                wasm_global_t *global = wasm_extern_as_global(import);
-
-                /* a placeholder becomes the one of the instance */
-                if (!global->type) {
-                    global->global_idx_rt = import_global_i;
-                    global->inst_comm_rt = instance->inst_comm_rt;
-                    global->data =
-                        ((WASMModuleInstance *)instance->inst_comm_rt)
-                            ->e->globals[import_global_i]
-                            .data;
-                }
-                import_global_i++;
-                break;
-            }
-            case WASM_EXTERN_MEMORY:
-                wasm_extern_as_memory(import)->memory_idx_rt =
-                    import_memory_i++;
-                wasm_extern_as_memory(import)->inst_comm_rt =
-                    instance->inst_comm_rt;
-                break;
-            case WASM_EXTERN_TABLE:
-                wasm_extern_as_table(import)->table_idx_rt = import_table_i++;
-                wasm_extern_as_table(import)->inst_comm_rt =
-                    instance->inst_comm_rt;
-                break;
-            default:
-                UNREACHABLE();
-                break;
-        }
-    }
+    /* now that nothing fails: an instance that does is freed, and its imports
+       may be of another one */
+    for (i = 0; i < to_fill_count; i++)
+        fill_import(&to_fill[i], instance->inst_comm_rt);
+    if (to_fill)
+        wasm_runtime_free(to_fill);
 
     WASM_C_DUMP_PROC_MEM();
 
     return instance;
 
 failed:
+    if (to_fill)
+        wasm_runtime_free(to_fill);
     if (func_imports)
         wasm_runtime_free(func_imports);
     if (global_imports)

@@ -386,6 +386,32 @@ TEST_F(WasmCApiGlobalTest, a_start_function_that_writes_and_fails)
     wasm_global_delete(global);
 }
 
+static wasm_trap_t *
+delete_global(void *env, const wasm_val_vec_t *, wasm_val_vec_t *)
+{
+    wasm_global_delete(static_cast<wasm_global_t *>(env));
+    return nullptr;
+}
+
+TEST_F(WasmCApiGlobalTest, a_start_function_that_deletes_the_global)
+{
+    FixtureModule module;
+    module.init(store, importer_bytes(0x7f, Start::calls_host));
+    ASSERT_NE(nullptr, module.get());
+    wasm_global_t *global = make(val_i32(1), WASM_VAR);
+    wasm_functype_t *type = wasm_functype_new_0_0();
+    wasm_func_t *func =
+        wasm_func_new_with_env(store, type, delete_global, global, nullptr);
+    FixtureInstance instance;
+
+    instantiate(instance, store, module,
+                { wasm_global_as_extern(global), wasm_func_as_extern(func) });
+    ASSERT_NE(nullptr, instance.get());
+    expect_value(read(instance), WASM_I32, 5);
+    wasm_functype_delete(type);
+    wasm_func_delete(func);
+}
+
 TEST_F(WasmCApiGlobalTest, a_placeholder_for_an_import_with_no_value_is_refused)
 {
     FixtureModule module;
