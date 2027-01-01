@@ -4802,7 +4802,7 @@ imports_to_fill(const wasm_extern_vec_t *imports, uint32 *count)
 }
 
 static void
-fill_import(const struct import_to_fill *to_fill,
+fill_import(const struct import_to_fill *to_fill, wasm_store_t *store,
             WASMModuleInstanceCommon *inst_comm_rt)
 {
     wasm_extern_t *import = to_fill->import;
@@ -4814,6 +4814,8 @@ fill_import(const struct import_to_fill *to_fill,
             wasm_extern_as_func(import)->inst_comm_rt = inst_comm_rt;
             break;
         case WASM_EXTERN_GLOBAL:
+            /* it may have been made in another one, and the value is here */
+            wasm_extern_as_global(import)->store = store;
             wasm_extern_as_global(import)->global_idx_rt = index;
             wasm_extern_as_global(import)->inst_comm_rt = inst_comm_rt;
             wasm_extern_as_global(import)->data =
@@ -5025,7 +5027,7 @@ wasm_instance_new_with_args_ex(wasm_store_t *store, const wasm_module_t *module,
     /* now that nothing fails: an instance that does is freed, and its imports
        may be of another one */
     for (i = 0; i < to_fill_count; i++)
-        fill_import(&to_fill[i], instance->inst_comm_rt);
+        fill_import(&to_fill[i], store, instance->inst_comm_rt);
     if (to_fill)
         wasm_runtime_free(to_fill);
 
