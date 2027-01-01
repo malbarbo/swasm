@@ -24,6 +24,8 @@ struct WASMCluster {
 
     korp_mutex lock;
     bh_list exec_env_list;
+    /* Told, with the lock, when an exec_env leaves the list */
+    korp_cond exec_env_left;
     /* The number of the last exec_env that came into the list */
     uint64 last_number;
 

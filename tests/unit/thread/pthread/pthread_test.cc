@@ -169,6 +169,23 @@ TEST_F(PthreadRunningTest, ADetachedThreadEndsByItself)
     EXPECT_TRUE(IsSet(28));
 }
 
+/* What the thread uses is there until it ends */
+TEST_F(PthreadRunningTest, TheEndOfAnExecEnvWaitsForADetachedThread)
+{
+    ASSERT_TRUE(Instantiate("running"));
+
+    ASSERT_EQ(CallI32("spawn", { 41 }), 0);
+    EXPECT_EQ(CallI32("detach", {}), 0);
+    std::thread release([this] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        Word(20) = 1;
+    });
+    wasm_runtime_destroy_exec_env(exec_env);
+    exec_env = NULL;
+    EXPECT_EQ(Word(28), 1u);
+    release.join();
+}
+
 TEST_F(PthreadRunningTest, ACancelledThreadStops)
 {
     ASSERT_TRUE(Instantiate("running"));

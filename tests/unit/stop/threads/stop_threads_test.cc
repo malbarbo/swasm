@@ -543,7 +543,19 @@ class ClusterThreadsTest : public FailingAllocTest
         return nullptr;
     }
 
-    void start(wasm_module_t module, wasm_exec_env_t exec_env)
+    /* The exec_env of the last thread that came into the cluster */
+    static WASMExecEnv *newest(wasm_exec_env_t exec_env)
+    {
+        WASMCluster *cluster = wasm_exec_env_get_cluster(exec_env);
+        WASMExecEnv *env =
+            (WASMExecEnv *)bh_list_first_elem(&cluster->exec_env_list);
+
+        while (env->cluster_number != cluster->last_number)
+            env = (WASMExecEnv *)bh_list_elem_next(env);
+        return env;
+    }
+
+    void start(wasm_module_t module, wasm_exec_env_t exec_env, bool detached)
     {
         ended = stopped = 0;
         for (int i = 0; i < THREADS; i++) {
@@ -555,6 +567,9 @@ class ClusterThreadsTest : public FailingAllocTest
             ASSERT_NE(nullptr, of_thread) << error.text;
             ASSERT_EQ(0, wasm_cluster_create_thread(exec_env, of_thread, false,
                                                     0, 0, run, this));
+            if (detached) {
+                ASSERT_EQ(0, wasm_cluster_detach_thread(newest(exec_env)));
+            }
         }
     }
 
@@ -562,6 +577,15 @@ class ClusterThreadsTest : public FailingAllocTest
        its allocations failing, in turn: at the end of each one, all the threads
        did. told says that they end with no stop. */
     void expect_all_end(bool told, std::function<void(wasm_exec_env_t &)> call)
+    {
+        for (bool detached : { false, true }) {
+            SCOPED_TRACE(detached ? "detached" : "joinable");
+            expect_all_end(told, detached, call);
+        }
+    }
+
+    void expect_all_end(bool told, bool detached,
+                        std::function<void(wasm_exec_env_t &)> call)
     {
         LoadedModule loaded({ 0x00, 'a', 's', 'm', 0x01, 0x00, 0x00, 0x00 });
         bool failed = true;
@@ -574,7 +598,7 @@ class ClusterThreadsTest : public FailingAllocTest
 
             ASSERT_NE(nullptr, exec_env);
             may_end = false;
-            ASSERT_NO_FATAL_FAILURE(start(loaded.module, exec_env));
+            ASSERT_NO_FATAL_FAILURE(start(loaded.module, exec_env, detached));
             may_end = told;
             failed = fails_allocation(n, [&] { call(exec_env); });
             EXPECT_EQ(THREADS, ended) << n;

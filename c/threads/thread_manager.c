@@ -103,6 +103,39 @@ safe_traverse_exec_env_list(WASMCluster *cluster, list_visitor visitor,
     }
 }
 
+/* Whether a thread of wasm_cluster_create_thread is in the cluster, besides the
+   one of exec_env and the one that calls. Assumes cluster->lock is locked */
+static bool
+has_other_thread(WASMCluster *cluster, const WASMExecEnv *exec_env)
+{
+    WASMExecEnv *node;
+
+    for (node = bh_list_first_elem(&cluster->exec_env_list); node;
+         node = bh_list_elem_next(node)) {
+        if (node != exec_env && node->thread_start_routine
+            && node->handle != os_self_thread())
+            return true;
+    }
+    return false;
+}
+
+/* Visits each exec_env with a visitor that joins its thread, and waits for the
+   threads that it can not join: the detached ones, and the ones that another
+   thread joins. Assumes cluster->lock is locked */
+static void
+join_threads(WASMCluster *cluster, list_visitor visitor, WASMExecEnv *exec_env)
+{
+    cluster->processing = true;
+
+    safe_traverse_exec_env_list(cluster, visitor, exec_env);
+    /* a thread has the lock from when it leaves the list until it freed what
+       it used */
+    while (has_other_thread(cluster, exec_env))
+        os_cond_wait(&cluster->exec_env_left, &cluster->lock);
+
+    cluster->processing = false;
+}
+
 /* The caller must not have any locks */
 bool
 wasm_cluster_allocate_aux_stack(WASMExecEnv *exec_env, uint64 *p_start,
@@ -209,6 +242,12 @@ wasm_cluster_create(WASMExecEnv *exec_env)
         LOG_ERROR("thread manager error: failed to init mutex");
         return NULL;
     }
+    if (os_cond_init(&cluster->exec_env_left) != 0) {
+        os_mutex_destroy(&cluster->lock);
+        wasm_runtime_free(cluster);
+        LOG_ERROR("thread manager error: failed to init condition");
+        return NULL;
+    }
 
     /* Prepare the aux stack top and size for every thread */
     if (!wasm_exec_env_get_aux_stack(exec_env, &aux_stack_start,
@@ -310,6 +349,7 @@ wasm_cluster_destroy(WASMCluster *cluster)
     bh_list_remove(cluster_list, cluster);
     os_mutex_unlock(&cluster_list_lock);
 
+    os_cond_destroy(&cluster->exec_env_left);
     os_mutex_destroy(&cluster->lock);
 
 #if WASM_ENABLE_HEAP_AUX_STACK_ALLOCATION == 0
@@ -375,6 +415,7 @@ wasm_cluster_del_exec_env_internal(WASMCluster *cluster, WASMExecEnv *exec_env,
 
     if (bh_list_remove(&cluster->exec_env_list, exec_env) != 0)
         ret = false;
+    os_cond_broadcast(&cluster->exec_env_left);
 
     if (can_destroy_cluster) {
         if (cluster->exec_env_list.len == 0) {
@@ -975,11 +1016,7 @@ void
 wasm_cluster_terminate_all(WASMCluster *cluster)
 {
     os_mutex_lock(&cluster->lock);
-    cluster->processing = true;
-
-    safe_traverse_exec_env_list(cluster, terminate_thread_visitor, NULL);
-
-    cluster->processing = false;
+    join_threads(cluster, terminate_thread_visitor, NULL);
     os_mutex_unlock(&cluster->lock);
 }
 
@@ -988,12 +1025,7 @@ wasm_cluster_terminate_all_except_self(WASMCluster *cluster,
                                        WASMExecEnv *exec_env)
 {
     os_mutex_lock(&cluster->lock);
-    cluster->processing = true;
-
-    safe_traverse_exec_env_list(cluster, terminate_thread_visitor,
-                                (void *)exec_env);
-
-    cluster->processing = false;
+    join_threads(cluster, terminate_thread_visitor, exec_env);
     os_mutex_unlock(&cluster->lock);
 }
 
@@ -1013,11 +1045,7 @@ void
 wasm_cluster_wait_for_all(WASMCluster *cluster)
 {
     os_mutex_lock(&cluster->lock);
-    cluster->processing = true;
-
-    safe_traverse_exec_env_list(cluster, wait_for_thread_visitor, NULL);
-
-    cluster->processing = false;
+    join_threads(cluster, wait_for_thread_visitor, NULL);
     os_mutex_unlock(&cluster->lock);
 }
 
@@ -1026,12 +1054,7 @@ wasm_cluster_wait_for_all_except_self(WASMCluster *cluster,
                                       WASMExecEnv *exec_env)
 {
     os_mutex_lock(&cluster->lock);
-    cluster->processing = true;
-
-    safe_traverse_exec_env_list(cluster, wait_for_thread_visitor,
-                                (void *)exec_env);
-
-    cluster->processing = false;
+    join_threads(cluster, wait_for_thread_visitor, exec_env);
     os_mutex_unlock(&cluster->lock);
 }
 
