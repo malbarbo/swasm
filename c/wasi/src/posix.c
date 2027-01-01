@@ -574,7 +574,7 @@ fd_object_release(wasm_exec_env_t env, struct fd_object *fo)
 }
 
 // Inserts an already existing file descriptor into the file descriptor
-// table.
+// table, which owns it from then on: a failure closes it.
 __wasi_errno_t
 fd_table_insert_existing(struct fd_table *ft, __wasi_fd_t in,
                          os_file_handle out, bool is_stdio)
@@ -586,13 +586,12 @@ fd_table_insert_existing(struct fd_table *ft, __wasi_fd_t in,
 
     error =
         fd_determine_type_rights(out, &type, &rights_base, &rights_inheriting);
+    if (error == 0)
+        error = fd_object_new(type, is_stdio, &fo);
     if (error != 0) {
+        os_close(out, is_stdio);
         return error;
     }
-
-    error = fd_object_new(type, is_stdio, &fo);
-    if (error != 0)
-        return error;
     fo->file_handle = out;
     if (type == __WASI_FILETYPE_DIRECTORY) {
         if (!mutex_init(&fo->directory.lock)) {

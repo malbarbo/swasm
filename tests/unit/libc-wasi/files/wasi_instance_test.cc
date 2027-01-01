@@ -8,6 +8,7 @@
 
 #include <time.h>
 
+#include <filesystem>
 #include <functional>
 
 #include "failing_allocator.h"
@@ -440,9 +441,18 @@ TEST_F(WasiInstanceTest, AStdioThatIsNotOpenStopsTheInstance)
     }
 }
 
+/* How many descriptors the process has open */
+static size_t
+open_descriptors()
+{
+    std::filesystem::directory_iterator all("/proc/self/fd");
+
+    return (size_t)std::distance(begin(all), end(all));
+}
+
 /* Whichever allocation of the instance and of its WASI fails, until its code
-   starts, the error says that there was no memory, and the one of a directory
-   does not */
+   starts, the error says that there was no memory, and no directory stays open.
+   The error of a directory does not say so. */
 TEST_F(WasiInstanceTest, AnInstanceOfWasiWithNoMemorySaysSo)
 {
     wasm_runtime_destroy();
@@ -454,6 +464,7 @@ TEST_F(WasiInstanceTest, AnInstanceOfWasiWithNoMemorySaysSo)
     options.dirs = { { box, "/box" } };
     bool failed = true;
     uint32_t refused = 0;
+    size_t descriptors = open_descriptors();
 
     /* the first allocation is of the arguments */
     for (int n = 1; failed && error.kind != WASM_ERROR_TRAP; n++) {
@@ -469,6 +480,7 @@ TEST_F(WasiInstanceTest, AnInstanceOfWasiWithNoMemorySaysSo)
             EXPECT_EQ(WASM_ERROR_NO_MEMORY, error.kind)
                 << n << ": " << error.text;
         }
+        EXPECT_EQ(descriptors, open_descriptors()) << n;
     }
     EXPECT_LT(0u, refused);
 

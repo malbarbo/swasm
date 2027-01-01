@@ -55,9 +55,6 @@ closes an item deletes its line; the commit that opens an item adds it.
   needs more.
 - **The runtime uses at most 8 MiB of the stack of a thread**
   (`APP_THREAD_STACK_SIZE_MAX`), so a larger one gives no more calls.
-- **A directory given to WASI stays open when there is no memory for its entry**:
-  `fd_table_insert_existing` returns before the entry has the handle, and
-  `wasm_runtime_init_wasi` does not close it.
 
 ## Speed
 
