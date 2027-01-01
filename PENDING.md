@@ -35,6 +35,9 @@ closes an item deletes its line; the commit that opens an item adds it.
 - **A function of the C API that returns a trap with no message is not checked**:
   `wasm_trap_new(store, NULL)` leaves `message` null, and `raise_trap` reads it. The API
   asks for a message.
+- **The callback of a failed growth gets 0 as the index of any memory**:
+  `wasm_enlarge_memory_internal` does not know the index, which matters with more than
+  one memory.
 - **A build with `TRACE_WASM_LOADER` does not compile**: `wasm_dump_value_type` gets an
   argument of another type.
 - **The crate refuses as invalid a function type with more than 1,000 parameters or
