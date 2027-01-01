@@ -179,3 +179,18 @@ fn a_large_constant_takes_the_start_stack_of_the_options() {
     assert_eq!(trap(start(64 << 10)).kind, TrapKind::StackOverflow);
     assert_eq!(start(1 << 20), Ok(()));
 }
+
+#[test]
+fn the_last_of_two_name_sections_counts() {
+    let mut wasm = wat::parse_str(r#"(module $one (func $f (export "run") unreachable))"#).unwrap();
+    // A custom section `name`, with the name of the module.
+    wasm.extend(b"\0\x0b\x04name\0\x04\x03two");
+    let mut session = session();
+    let instance = session.instantiate(&wasm, &[]).unwrap();
+    let run = session.export(instance, "run").unwrap();
+    let frame = &trap(session.call(&run)).frames[0];
+    assert_eq!(
+        (frame.module.as_deref(), frame.func.as_deref()),
+        (Some("two"), None)
+    );
+}

@@ -47,9 +47,6 @@ pub enum Error {
 /// A limit of the interpreter, which the specification does not have. A cell has 32
 /// bits: an `i64` takes two of them, and so does a reference where a pointer has 64
 /// bits.
-///
-/// A function type with more than 1,000 parameters or 1,000 results, and a struct
-/// with more than 10,000 fields, are [`Error::Invalid`] before they get to these.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Limit {
     /// The parameters of a function take more than 65,535 cells.

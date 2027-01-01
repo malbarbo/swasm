@@ -4,7 +4,7 @@ use std::thread;
 
 use swasm::{Error, Exit, HostFunction, Options, Session};
 
-use crate::{exports, instantiate, run};
+use crate::{exports, instantiate, invalid, run};
 
 /// What the functions of [`host`] wrote.
 #[derive(Default)]
@@ -172,4 +172,42 @@ fn a_function_reads_and_writes_the_memory() {
                 (then unreachable))
             (if (i32.ne (i32.load (i32.const 4)) (i32.const 0x01020304)) (then unreachable))))"#;
     assert_eq!(run(&mut session, wat), Ok(()));
+}
+
+#[test]
+fn a_function_imported_with_another_type_is_refused() {
+    let function = HostFunction::new("lang", "f", |_, (): &mut (), (_, _): (i32, f64)| Ok(0_i64));
+    let functions = vec![
+        function,
+        HostFunction::catch_overflow("lang", "try", |_, _| Ok(())),
+    ];
+    let mut session = Session::with_host((), Options::default(), functions).unwrap();
+    session.start();
+    for right in [
+        r#""lang" "f" (func (param i32 f64) (result i64))"#,
+        r#""lang" "try" (func (param funcref anyref) (result i32))"#,
+        r#""lang" "try" (func (param (ref null func) (ref null any)) (result i32))"#,
+    ] {
+        let wat = format!(r#"(module (import {right}) (func (export "run")))"#);
+        assert_eq!(run(&mut session, &wat), Ok(()), "{right}");
+    }
+    for (name, wrong) in [
+        ("f", "(func (param i32 f64))"),
+        ("f", "(func (param i32) (result i64))"),
+        ("f", "(func (param i32 i64) (result i64))"),
+        ("f", "(func (param i32 f64) (result i64 i64))"),
+        ("f", "(func (param f64 i32) (result i64))"),
+        ("f", "(global i32)"),
+        ("try", "(func (param (ref func) anyref) (result i32))"),
+        ("try", "(func (param funcref (ref any)) (result i32))"),
+        ("try", "(func (param funcref eqref) (result i32))"),
+        ("try", "(func (param externref anyref) (result i32))"),
+    ] {
+        let wat = format!(r#"(module (import "lang" "{name}" {wrong}))"#);
+        assert_eq!(
+            invalid(instantiate(&mut session, &wat)),
+            format!("the import `lang.{name}` has another type"),
+            "{wrong}"
+        );
+    }
 }

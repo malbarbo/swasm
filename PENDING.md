@@ -16,9 +16,12 @@ closes an item deletes its line; the commit that opens an item adds it.
   gives `NULL`, `wasm_table_set` fails with no message, and `wasm_table_grow` is refused.
 - **The loader cuts a memory that its module may still read** (`WASM_ENABLE_SHRUNK_MEMORY`):
   one that never grows, of a module that exports `__heap_base` and `__data_end`, ends at
-  `__heap_base`, so a valid load past it traps. Not in the crate, which changes the names
-  of the exports, nor in the C API, which keeps the pages, but for a module that
-  another one imports with multi-module.
+  `__heap_base`, so a valid load past it traps. Not in the crate, where no name of an export
+  has a meaning, nor in the C API, which keeps the pages, but for a module that another one
+  imports with multi-module.
+- **With no memory to compare two types, the C says that they differ** (`tables_init` in
+  `c/gc/gc_type.c`), so an import is refused as one of another type and not for lack of
+  memory.
 - **With `lazy_validation`, a table does not grow**: the loader does not look for a
   `table.grow` in the code, so the instance keeps no room and the instruction gives -1.
 - **Each instance has a copy of a global of the host** (`interp_link_global`): two that
@@ -40,10 +43,6 @@ closes an item deletes its line; the commit that opens an item adds it.
   one memory.
 - **A build with `TRACE_WASM_LOADER` does not compile**: `wasm_dump_value_type` gets an
   argument of another type.
-- **The crate refuses as invalid a function type with more than 1,000 parameters or
-  results, and a struct with more than 10,000 fields**: `read_types` of `relink.rs` uses
-  wasmparser, which has these limits. So `Limit::Parameters`, `Results`, `Fields` and
-  `TypeReferences` come only from the C, and no `Session` gives them.
 - **The fuzzer has only the features of `c/crate.txt`**: the branch hints, the
   custom name section, SIMD, threads, memory64, multi-memory and stringref are not
   fuzzed.
@@ -104,12 +103,6 @@ closes an item deletes its line; the commit that opens an item adds it.
   `WASM_EXCEPTIONS`, and in `TrapKind::of`. A class for each one in the list would do.
 - **`is_aot` of the functions of `wasm_loader_common.c` is always false.**
 
-- **The crate writes the imports and the exports of a module again**, as the C
-  links by names that are of the whole process and gives a meaning to some names
-  of exports. The caller of the load could give the value of each import instead,
-  which would also end the search through all the modules of the session.
-- **The crate checks again that a function is linked** (`check_functions`,
-  `wasi_has`), as the C only warns, and takes `f` for `_f`.
 - **The exception is of the instance and the flags that end the code are of the
   `ExecEnv`**: with the thread manager and two exec_envs that the host made for one
   instance, the trap of one fails the call of the other, and a function of the runtime

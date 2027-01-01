@@ -21,6 +21,8 @@ WASM_ENABLE_MODULE_INST_CONTEXT=1
 WASM_ENABLE_MULTI_MODULE=1
 # Only with it does a loop see a stop of another thread
 WASM_ENABLE_STOP=1
+# The names in the frames of a trap, which the crate reads
+WASM_ENABLE_LOAD_CUSTOM_SECTION=1
 # The frames of a trap
 WASM_ENABLE_DUMP_CALL_STACK=1
 WASM_ENABLE_COPY_CALL_STACK=1

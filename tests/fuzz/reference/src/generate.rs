@@ -64,7 +64,7 @@ fn write_leb(bytes: &mut Vec<u8>, mut value: u32) {
 
 /// The module with one more export, the last one, of the global `index`. `None` if it
 /// exports nothing, or a name that the C may give a meaning, as `__post_instantiate`,
-/// which it calls by itself: `src/relink.rs` never gives it one of those.
+/// which it calls by itself: a module of `wasm_runtime_load_linked` has none of those.
 fn export_global(module: &[u8], index: u32) -> Option<Vec<u8>> {
     let mut names = Vec::new();
     let mut section = None;

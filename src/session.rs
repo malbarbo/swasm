@@ -9,15 +9,12 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use crate::error::{Error, Exception, StartError, Trap};
-use crate::ffi::{self, ExceptionId, ExportType, ImportType, Instance, Module, Name};
-use crate::frames::NameSections;
+use crate::ffi::{self, ExceptionId, ExportType, Instance, Name};
 use crate::host::{Exit, HostFunction};
 use crate::instance::{Env, InstanceArgs, exception};
+use crate::link::{Linker, Origin, Origins, Provided};
 use crate::options::{Options, WasiTexts};
-use crate::process::{self, LoadedModule, Registered};
-use crate::relink::{
-    Kind, Linked, Origin, Origins, Provided, Source, another_type, exported, relink,
-};
+use crate::process::{self, Attachment, LoadedModule};
 use crate::run::{Running, State};
 
 /// Many modules, each linked to what the instances before it export. They share
@@ -28,13 +25,10 @@ pub struct Session<T: 'static = ()> {
     /// function in an earlier one. The first is empty, and its instance owns what
     /// the others share.
     modules: Vec<SessionModule>,
-    /// The name section of each module.
-    name_sections: Rc<NameSections>,
     state: Rc<RefCell<T>>,
-    /// The functions of the host, for the imports of the modules.
+    /// The functions of the host, for the imports of the modules. The C has pointers
+    /// to them, so none comes or goes before `modules`, which `drop` empties.
     provided: Vec<Provided>,
-    /// What the C has of them. It goes after `modules`, which `drop` empties.
-    _registered: Vec<Registered>,
     number: u64,
     max_wasm_stack: u32,
     start_stack: u32,
@@ -65,7 +59,6 @@ pub struct InstanceId {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Export {
     instance: InstanceId,
-    /// The one that the C knows it by.
     name: String,
 }
 
@@ -77,6 +70,14 @@ pub enum Import<'a> {
     Host,
     /// An export of an earlier instance.
     Export(&'a Export),
+}
+
+/// The imports of a module.
+pub(crate) enum Imports<'a> {
+    /// The host gives them all.
+    Host,
+    /// One for each import, in the order of the module.
+    Each(&'a [Import<'a>]),
 }
 
 /// The modules of WASI. The first is the name that preview 1 had before.
@@ -111,13 +112,11 @@ impl<T: 'static> Session<T> {
         }
         let number = SESSIONS.fetch_add(1, Ordering::Relaxed);
         let state = Rc::new(RefCell::new(state));
-        let (provided, registered) = process::register(number, functions, &state)?;
+        let provided = provide(functions, &state)?;
         let mut session = Session {
             modules: Vec::new(),
-            name_sections: Rc::default(),
             state,
             provided,
-            _registered: registered,
             number,
             max_wasm_stack: options.max_wasm_stack,
             start_stack: options.start_stack,
@@ -126,8 +125,8 @@ impl<T: 'static> Session<T> {
             stdio: None,
         };
         let empty = b"\0asm\x01\0\0\0".to_vec();
-        let loaded = LoadedModule::load(empty, &session.name(0))
-            .map_err(|failure| StartError(failure.into_text()))?;
+        let loaded = session.load(empty, &Imports::Each(&[]));
+        let loaded = loaded.map_err(|error| StartError(error.to_string()))?;
         let args = InstanceArgs::new(options.start_stack);
         let args = args.map_err(|error| StartError(error.to_string()))?;
         let instance = match options.wasi {
@@ -190,41 +189,22 @@ impl<T: 'static> Session<T> {
         wasm: &[u8],
         imports: &[Import<'_>],
     ) -> Result<InstanceId, Error> {
-        let origins = imports.iter().map(|import| match import {
-            Import::Host => None,
-            Import::Export(export) => {
-                self.module(export.instance);
-                Some(Origin {
-                    module: self.name(export.instance.index),
-                    export: export.name.clone(),
-                })
-            }
-        });
-        let origins = Origins::Each(origins.collect());
-        self.instantiate_from(wasm, origins)
+        self.instantiate_from(wasm.to_vec(), Imports::Each(imports))
     }
 
     pub(crate) fn instantiate_from(
         &mut self,
-        wasm: &[u8],
-        origins: Origins,
+        wasm: Vec<u8>,
+        imports: Imports<'_>,
     ) -> Result<InstanceId, Error> {
-        let relinked = relink(wasm, origins, &self.provided).map_err(Error::Invalid)?;
-        let imports = relinked.imports;
-        wasi_has(&imports, self.stdio.is_some())?;
         let index = self.modules.len();
-        let loaded = LoadedModule::load(relinked.wasm, &self.name(index))
-            .map_err(|failure| failure.into_error(|exception| Error::Invalid(exception.text)))?;
-        check_linked(&loaded, &imports)?;
+        let loaded = self.load(wasm, &imports)?;
         let args = InstanceArgs::new(self.start_stack)?;
         let first = self.modules[0].instance.expect("the session started");
         // SAFETY: the first instance lives as long as the session.
         unsafe { args.link_to(first)? };
         self.stopped_before()?;
         // From here on the module stays, also if it fails.
-        self.name_sections
-            .borrow_mut()
-            .insert(loaded.as_ptr(), relinked.names);
         self.modules.push(SessionModule {
             loaded,
             instance: None,
@@ -243,17 +223,19 @@ impl<T: 'static> Session<T> {
     /// What `instance` exports as `name`.
     pub fn export(&self, instance: InstanceId, name: &str) -> Option<Export> {
         let module = self.module(instance).loaded.as_ptr();
-        let name = exported(name);
         // SAFETY: the module is loaded, the indices are of its exports, and the
         // name of each is a text that lives as long as the module.
         let found = unsafe {
             (0..ffi::wasm_runtime_get_export_count(module)).any(|index| {
                 let mut export = ExportType::default();
                 ffi::wasm_runtime_get_export_type(module, index, &mut export);
-                export.name.is(name.as_bytes())
+                export.name.bytes() == name.as_bytes()
             })
         };
-        found.then_some(Export { instance, name })
+        found.then(|| Export {
+            instance,
+            name: name.to_string(),
+        })
     }
 
     /// Calls `func`, a function of type `[] -> []`.
@@ -309,10 +291,26 @@ impl<T: 'static> Session<T> {
         })))
     }
 
-    /// The name of the module `index` of this session, which no other of the
-    /// process has. The C finds a module by it.
-    fn name(&self, index: usize) -> String {
-        format!("swasm-{}-{index}", self.number)
+    /// Loads a module that gets `imports`.
+    fn load(&self, wasm: Vec<u8>, imports: &Imports<'_>) -> Result<LoadedModule, Error> {
+        let origins = match imports {
+            Imports::Host => Origins::Host,
+            Imports::Each(imports) => {
+                let origins = imports.iter().map(|import| match import {
+                    Import::Host => None,
+                    Import::Export(export) => Some(Origin {
+                        module: &self.module(export.instance).loaded,
+                        export: &export.name,
+                    }),
+                });
+                Origins::Each(origins.collect())
+            }
+        };
+        let mut linker = Linker::new(origins, &self.provided, self.stdio.is_some());
+        // SAFETY: the modules of the session go together, and its functions after
+        // them.
+        let loaded = unsafe { LoadedModule::load(wasm, &mut linker) };
+        linker.finish(loaded)
     }
 
     /// The module of an instance of this session.
@@ -323,7 +321,7 @@ impl<T: 'static> Session<T> {
 
     /// The state of code that is going to run.
     fn run_state(&self) -> State {
-        State::new(self.stop.clone(), self.name_sections.clone())
+        State::new(self.stop.clone())
     }
 
     /// A stop that came before the code starts.
@@ -348,53 +346,31 @@ impl<T> Drop for Session<T> {
     }
 }
 
-/// Refuses an import that the host was asked for and does not have. The C would
-/// run the module until it called it.
-fn wasi_has(imports: &[Linked], has_wasi: bool) -> Result<(), Error> {
-    for import in imports.iter().filter(|i| i.source == Source::Wasi) {
-        let has = has_wasi
-            && import.kind == Kind::Func
-            && WASI_MODULES.contains(&import.module.as_str())
-            // The C gives `f` for `_f` too.
-            && !import.name.starts_with('_')
-            && process::has_function(&import.module, &import.name);
-        if !has {
-            return Err(Error::NoImport {
-                module: import.module.clone(),
-                name: import.name.clone(),
-            });
+/// The functions of the host, over `state`.
+fn provide<T: 'static>(
+    functions: Vec<HostFunction<T>>,
+    state: &Rc<RefCell<T>>,
+) -> Result<Vec<Provided>, StartError> {
+    let mut provided: Vec<Provided> = Vec::new();
+    for function in functions {
+        let given = Provided {
+            module: function.module.clone(),
+            name: function.name.clone(),
+            params: function.params,
+            results: function.results,
+            attachment: Attachment {
+                slots: function.params.len().max(function.results.len()),
+                function: function.bind(state.clone()),
+            },
+        };
+        if provided
+            .iter()
+            .any(|other| (&other.module, &other.name) == (&given.module, &given.name))
+        {
+            let message = format!("two functions `{}.{}`", given.module, given.name);
+            return Err(StartError(message));
         }
+        provided.push(given);
     }
-    Ok(())
-}
-
-/// Refuses an import whose value has another type, which the C did not link. In the
-/// instantiation the C refuses it too, but of a function it says nothing.
-fn check_linked(module: &LoadedModule, imports: &[Linked]) -> Result<(), Error> {
-    let module: *mut Module = module.as_ptr();
-    // SAFETY: the module is loaded, and the indices are of its imports.
-    let count = unsafe { ffi::wasm_runtime_get_import_count(module) };
-    let types: Vec<_> = (0..count)
-        .map(|index| {
-            let mut import = ImportType::default();
-            // SAFETY: as above.
-            unsafe { ffi::wasm_runtime_get_import_type(module, index, &mut import) };
-            import
-        })
-        .collect();
-    // The C has the imports by kind, and those of a kind in the order of the module.
-    for kind in [
-        Kind::Func,
-        Kind::Table,
-        Kind::Memory,
-        Kind::Global,
-        Kind::Tag,
-    ] {
-        let types = types.iter().filter(|import| import.kind == kind as u32);
-        let imports = imports.iter().filter(|import| import.kind == kind);
-        if let Some((_, import)) = types.zip(imports).find(|(ty, _)| !ty.linked) {
-            return Err(Error::Invalid(another_type(import)));
-        }
-    }
-    Ok(())
+    Ok(provided)
 }

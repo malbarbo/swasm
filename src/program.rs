@@ -6,8 +6,7 @@ use std::sync::atomic::AtomicBool;
 use crate::error::{Error, StartError};
 use crate::host::HostFunction;
 use crate::options::Options;
-use crate::relink::Origins;
-use crate::session::Session;
+use crate::session::{Imports, Session};
 
 /// One module that runs to its end. The host gives all its imports. `T` is the
 /// state that the functions of the host see.
@@ -52,10 +51,8 @@ impl<T: 'static> Program<T> {
     }
 
     fn call_start(&mut self) -> Result<(), Error> {
-        // The session has its own copy, and the program can run for long.
         let wasm = std::mem::take(&mut self.wasm);
-        let instance = self.session.instantiate_from(&wasm, Origins::Host)?;
-        drop(wasm);
+        let instance = self.session.instantiate_from(wasm, Imports::Host)?;
         let start = self
             .session
             .export(instance, "_start")

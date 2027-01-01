@@ -4,13 +4,12 @@
 
 use std::cell::RefCell;
 use std::ffi::c_void;
-use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::error::{Error, Exception, Trap, TrapKind};
-use crate::ffi::{self, CError, CallFrame, ExecEnv, Name};
-use crate::frames::{Call, NameSections, frames};
+use crate::ffi::{self, CError, CallFrame, ExecEnv, Module, Name};
+use crate::frames::{Call, frames};
 use crate::host::{Bound, Exit};
 use crate::instance::{Env, exception};
 use crate::process::Attachment;
@@ -18,7 +17,6 @@ use crate::process::Attachment;
 /// What the functions of the host know of the code that runs.
 pub(crate) struct State {
     stop: Arc<AtomicBool>,
-    name_sections: Rc<NameSections>,
     /// The code was told of a stop.
     interrupted: bool,
     /// The code that ended the run.
@@ -43,10 +41,9 @@ fn with_state<T>(f: impl FnOnce(&mut State) -> T) -> T {
 }
 
 impl State {
-    pub fn new(stop: Arc<AtomicBool>, name_sections: Rc<NameSections>) -> State {
+    pub fn new(stop: Arc<AtomicBool>) -> State {
         State {
             stop,
-            name_sections,
             interrupted: false,
             exit: None,
             calls: Vec::new(),
@@ -86,7 +83,9 @@ impl State {
         Trap {
             kind,
             message,
-            frames: frames(&self.name_sections, &self.calls),
+            // SAFETY: a session keeps each module whose code ran, and who reads the
+            // names has the session.
+            frames: frames(&self.calls, |module| unsafe { name_section(module) }),
         }
     }
 
@@ -94,6 +93,25 @@ impl State {
     fn stop_asked(&mut self) -> bool {
         self.interrupted |= self.stop.load(Ordering::Relaxed);
         self.interrupted
+    }
+}
+
+/// The contents of the name section of `module`, or nothing. Of several, the C gives
+/// the last one.
+///
+/// # Safety
+///
+/// `module` is loaded for as long as `'a`.
+unsafe fn name_section<'a>(module: *mut Module) -> &'a [u8] {
+    let mut size = 0;
+    // SAFETY: the module is loaded, and the C gives a part of its bytes, which live
+    // as long as it, with the size.
+    unsafe {
+        let section = ffi::wasm_runtime_get_custom_section(module, Name::of(b"name"), &mut size);
+        if section.is_null() {
+            return &[];
+        }
+        std::slice::from_raw_parts(section, size as usize)
     }
 }
 
@@ -139,7 +157,7 @@ impl Running {
 /// `slots`, where the result goes.
 pub(crate) extern "C" fn call_host(env: *mut ExecEnv, slots: *mut u64) {
     // SAFETY: the C gives the `ExecEnv` of the call, whose instance is alive, the
-    // attachment of the registration, which lives as long as the module, and 16
+    // attachment of the import, which lives as long as the module, and 16
     // slots or more.
     let (function, slots) = unsafe {
         let attachment = &*ffi::wasm_runtime_get_function_attachment(env).cast::<Attachment>();
@@ -315,7 +333,7 @@ mod tests {
             other => panic!("not a trap: {other:?}"),
         };
         let stop = Arc::new(AtomicBool::new(true));
-        let mut state = State::new(stop, Rc::default());
+        let mut state = State::new(stop);
         assert_eq!(kind(&state), TrapKind::Unreachable);
         assert!(state.stop_asked());
         assert_eq!(kind(&state), TrapKind::Interrupt);

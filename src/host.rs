@@ -7,14 +7,23 @@ use std::cell::RefCell;
 use std::fmt;
 use std::rc::Rc;
 
-use wasmparser::{RefType, ValType};
-
 use crate::error::Trap;
 
 /// The error with which a function of the host ends the code, as
 /// [`Error::Exit`](crate::Error::Exit).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Exit(pub i32);
+
+/// A type of the values that go to a function of the host and come from it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ValType {
+    I32,
+    I64,
+    F32,
+    F64,
+    FuncRef,
+    AnyRef,
+}
 
 /// A function that a module can import, which sees the state `T` of the
 /// [`Session`](crate::Session) or of the [`Program`](crate::Program).
@@ -82,7 +91,7 @@ impl<T: 'static> HostFunction<T> {
         HostFunction {
             module: module.into(),
             name: name.into(),
-            params: &[ValType::FUNCREF, ValType::Ref(RefType::ANYREF)],
+            params: &[ValType::FuncRef, ValType::AnyRef],
             results: &[ValType::I32],
             bind: Box::new(|state| {
                 Bound::CatchOverflow(Box::new(move |trap| {

@@ -252,9 +252,9 @@ wasmtime or V8.
 
 ### Layout
 
-- `src/`: the crate. `session.rs` and `program.rs` are its two modes, `relink.rs`
-  the change of the imports of a module to those of the instances, `run.rs` the
-  functions of the host, the frames and the stop, `ffi.rs` the C.
+- `src/`: the crate. `session.rs` and `program.rs` are its two modes, `link.rs` what
+  gives each import of a module, `process.rs` the load, `run.rs` the functions of the
+  host, the frames and the stop, `ffi.rs` the C.
 - `build.rs`: compiles the C with the definitions of `c/crate.txt`.
 - `c/interp/`: the loader and the two interpreters, `wasm_interp_classic.c` and
   `wasm_interp_fast.c`. The classic one checks the fast one.

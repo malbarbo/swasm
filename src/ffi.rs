@@ -6,7 +6,12 @@ use std::ffi::{CStr, c_char, c_void};
 
 /// `WASM_LOG_LEVEL_FATAL`.
 pub(crate) const LOG_LEVEL_FATAL: u32 = 0;
-/// `VALUE_TYPE_ANYREF`.
+/// `VALUE_TYPE_*` of `gc_export.h`, and `REF_TYPE_FUNCREF`, which `(ref null func)` is too.
+pub(crate) const TYPE_I32: u8 = 0x7f;
+pub(crate) const TYPE_I64: u8 = 0x7e;
+pub(crate) const TYPE_F32: u8 = 0x7d;
+pub(crate) const TYPE_F64: u8 = 0x7c;
+pub(crate) const TYPE_FUNCREF: u8 = 0x70;
 pub(crate) const TYPE_ANYREF: u8 = 0x6e;
 
 /// Declares types that only the C knows.
@@ -46,15 +51,17 @@ impl Name {
         }
     }
 
-    /// Says if the name is `text`.
+    /// The bytes of the name.
     ///
     /// # Safety
     ///
-    /// The bytes of the name are alive.
-    pub unsafe fn is(self, text: &[u8]) -> bool {
+    /// They are alive for as long as `'a`.
+    pub unsafe fn bytes<'a>(self) -> &'a [u8] {
+        if self.bytes.is_null() {
+            return &[];
+        }
         // SAFETY: the C gives the size with the bytes.
-        !self.bytes.is_null()
-            && text == unsafe { std::slice::from_raw_parts(self.bytes.cast(), self.size as usize) }
+        unsafe { std::slice::from_raw_parts(self.bytes.cast(), self.size as usize) }
     }
 }
 
@@ -67,14 +74,65 @@ impl Default for Name {
     }
 }
 
-/// `NativeSymbol` of `lib_export.h`.
+/// `LoadArgs`.
 #[repr(C)]
-pub(crate) struct NativeSymbol {
-    pub symbol: Name,
+pub(crate) struct LoadArgs {
+    pub name: *const c_char,
+    pub clone_wasm_binary: bool,
+    pub wasm_binary_freeable: bool,
+    pub no_resolve: bool,
+    pub lazy_validation: bool,
+    pub host_may_grow: bool,
+}
+
+/// `WASMImportRequest`.
+#[repr(C)]
+pub(crate) struct ImportRequest {
+    pub index: u32,
+    pub count: u32,
+    pub module: Name,
+    pub name: Name,
+    pub kind: u32,
+    /// Null if it is not a function.
+    pub func_type: *mut FuncType,
+}
+
+/// `WASMImportValueKind`.
+pub(crate) const VALUE_EXPORT: u32 = 0;
+pub(crate) const VALUE_FUNCTION: u32 = 1;
+pub(crate) const VALUE_WASI: u32 = 2;
+
+/// `WASMImportValue`.
+#[repr(C)]
+pub(crate) struct ImportValue {
+    pub kind: u32,
+    pub of: ImportValueOf,
+}
+
+/// What a value has, by its kind. One of WASI has nothing.
+#[repr(C)]
+pub(crate) union ImportValueOf {
+    pub export: ExportValue,
+    pub function: FunctionValue,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub(crate) struct ExportValue {
+    pub module: *mut Module,
+    pub name: Name,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub(crate) struct FunctionValue {
     pub function: *mut c_void,
-    pub signature: *const c_char,
     pub attachment: *mut c_void,
 }
+
+/// `wasm_link_import_t`.
+pub(crate) type LinkImport =
+    unsafe extern "C" fn(*const ImportRequest, *mut ImportValue, *mut c_void) -> bool;
 
 /// `wasm_frame_t`.
 #[repr(C)]
@@ -88,17 +146,6 @@ pub(crate) struct CallFrame {
     pub sp: *mut u32,
     pub frame_ref: *mut u8,
     pub lp: *mut u32,
-}
-
-/// `wasm_import_t`.
-#[repr(C)]
-#[derive(Default)]
-pub(crate) struct ImportType {
-    pub module_name: Name,
-    pub name: Name,
-    pub kind: u32,
-    pub linked: bool,
-    pub ty: *mut c_void,
 }
 
 /// `wasm_export_t`.
@@ -187,6 +234,8 @@ impl CException {
 pub(crate) const ERROR_NO_MEMORY: u32 = 1;
 pub(crate) const ERROR_TRAP: u32 = 2;
 pub(crate) const ERROR_LIMIT: u32 = 3;
+pub(crate) const ERROR_NO_IMPORT: u32 = 4;
+pub(crate) const ERROR_IMPORT_TYPE: u32 = 5;
 
 /// `WASMError` of `wasm_exception.h`.
 #[repr(C)]
@@ -234,33 +283,26 @@ unsafe extern "C" {
     pub(crate) fn wasm_runtime_set_failed_call_callback(
         callback: Option<extern "C" fn(env: *mut ExecEnv)>,
     );
-    pub(crate) fn wasm_runtime_register_natives_raw(
-        module: Name,
-        symbols: *mut NativeSymbol,
-        count: u32,
-    ) -> bool;
-    pub(crate) fn wasm_runtime_unregister_natives(module: Name, symbols: *mut NativeSymbol)
-    -> bool;
     pub(crate) fn wasm_runtime_get_function_attachment(env: *mut ExecEnv) -> *mut c_void;
     pub(crate) fn wasm_runtime_lookup_memory(instance: *mut Instance, name: Name) -> *mut Memory;
     pub(crate) fn wasm_memory_get_base_address(memory: *mut Memory) -> *mut u8;
     pub(crate) fn wasm_memory_get_cur_page_count(memory: *mut Memory) -> u64;
     pub(crate) fn wasm_memory_get_bytes_per_page(memory: *mut Memory) -> u64;
-    pub(crate) fn wasm_runtime_is_import_func_linked(module: Name, name: Name) -> bool;
 
-    pub(crate) fn wasm_runtime_load(bytes: *mut u8, size: u32, error: *mut CError) -> *mut Module;
-    pub(crate) fn wasm_runtime_register_module(
-        name: Name,
-        module: *mut Module,
+    pub(crate) fn wasm_runtime_load_linked(
+        bytes: *mut u8,
+        size: u32,
+        args: *const LoadArgs,
+        link: LinkImport,
+        data: *mut c_void,
         error: *mut CError,
-    ) -> bool;
+    ) -> *mut Module;
     pub(crate) fn wasm_runtime_unload_registered_module(module: *mut Module) -> bool;
-    pub(crate) fn wasm_runtime_get_import_count(module: *mut Module) -> i32;
-    pub(crate) fn wasm_runtime_get_import_type(
+    pub(crate) fn wasm_runtime_get_custom_section(
         module: *mut Module,
-        index: i32,
-        import: *mut ImportType,
-    );
+        name: Name,
+        size: *mut u32,
+    ) -> *const u8;
     pub(crate) fn wasm_runtime_get_export_count(module: *mut Module) -> i32;
     pub(crate) fn wasm_runtime_get_export_type(
         module: *mut Module,
@@ -340,6 +382,7 @@ unsafe extern "C" {
     pub(crate) fn wasm_func_type_get_param_count(ty: *mut FuncType) -> u32;
     pub(crate) fn wasm_func_type_get_result_count(ty: *mut FuncType) -> u32;
     pub(crate) fn wasm_func_type_get_param_type(ty: *mut FuncType, index: u32) -> ValueType;
+    pub(crate) fn wasm_func_type_get_result_type(ty: *mut FuncType, index: u32) -> ValueType;
 
     pub(crate) fn wasm_runtime_set_exception(instance: *mut Instance, exception: *const c_char);
     pub(crate) fn wasm_runtime_clear_exception(instance: *mut Instance);

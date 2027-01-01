@@ -1,6 +1,5 @@
 //! The calls that were running when the code stopped, with their names.
 
-use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
 use wasmparser::{BinaryReader, Name, NameSectionReader};
@@ -8,18 +7,15 @@ use wasmparser::{BinaryReader, Name, NameSectionReader};
 use crate::error::Frame;
 use crate::ffi::Module;
 
-/// The contents of the name section of each module, or nothing.
-pub(crate) type NameSections = RefCell<HashMap<*mut Module, Vec<u8>>>;
-
 /// A call that was running, by the module and the index of its function.
 pub(crate) struct Call {
     pub module: *mut Module,
     pub func: u32,
 }
 
-/// The frames of `calls`.
-pub(crate) fn frames(sections: &NameSections, calls: &[Call]) -> Vec<Frame> {
-    let sections = sections.borrow();
+/// The frames of `calls`. `section` gives the contents of the name section of a
+/// module, or nothing.
+pub(crate) fn frames<'a>(calls: &[Call], section: impl Fn(*mut Module) -> &'a [u8]) -> Vec<Frame> {
     // A module can have many functions, and few of them are here.
     let mut funcs: HashMap<_, HashSet<u32>> = HashMap::new();
     for call in calls {
@@ -27,17 +23,17 @@ pub(crate) fn frames(sections: &NameSections, calls: &[Call]) -> Vec<Frame> {
     }
     let names: HashMap<_, _> = funcs
         .iter()
-        .filter_map(|(module, funcs)| Some((module, Names::read(sections.get(module)?, funcs))))
+        .map(|(module, funcs)| (*module, Names::read(section(*module), funcs)))
         .collect();
     calls
         .iter()
-        .filter_map(|call| {
-            let names = names.get(&call.module)?;
-            Some(Frame {
+        .map(|call| {
+            let names = &names[&call.module];
+            Frame {
                 module: names.module.clone(),
                 func: names.funcs.get(&call.func).cloned(),
                 index: call.func,
-            })
+            }
         })
         .collect()
 }

@@ -1,6 +1,6 @@
 //! What links a module to the instances before it.
 
-use swasm::{Error, TrapKind};
+use swasm::{Error, Import, TrapKind};
 
 use crate::{EMPTY, exports, instantiate, invalid, link, run, run_with, session, trap};
 
@@ -91,12 +91,55 @@ fn an_import_of_another_type_is_named_for_any_name_of_the_export() {
 #[test]
 fn a_module_that_is_not_valid_is_refused() {
     let message = invalid(session().instantiate(b"\0asm\x01\0\0\0\x01", &[]));
-    assert!(message.contains("offset"), "{message}");
-    let one = wat::parse_str(r#"(module (import "a" "b" (func)))"#).unwrap();
-    assert_eq!(
-        invalid(session().instantiate(&one, &[])),
-        "0 values for 1 imports"
-    );
+    assert!(message.contains("unexpected end"), "{message}");
+    // The name of an import is not UTF-8.
+    let wasm = b"\0asm\x01\0\0\0\x02\x08\x01\x01\xff\x01a\x02\0\x01";
+    let message = invalid(session().instantiate(wasm, &[Import::Host]));
+    assert!(message.contains("UTF-8"), "{message}");
+}
+
+#[test]
+fn a_wrong_count_of_values_is_refused() {
+    let none = wat::parse_str(EMPTY).unwrap();
+    let two = r#"(module (import "host" "stop" (func (result i32))) (import "a" "b" (func))
+        (func $start unreachable) (start $start))"#;
+    let two = wat::parse_str(two).unwrap();
+    let mut session = session();
+    for (wasm, imports, given) in [(&none, 0, 1), (&two, 2, 0), (&two, 2, 1), (&two, 2, 3)] {
+        let values: Vec<_> = (0..given).map(|_| Import::Host).collect();
+        assert_eq!(
+            invalid(session.instantiate(wasm, &values)),
+            format!("{given} values for {imports} imports")
+        );
+    }
+}
+
+#[test]
+fn the_first_import_that_is_refused_is_the_one_named() {
+    let mut session = session();
+    let [f] = exports(&mut session, r#"(module (func (export "f")))"#, ["f"]);
+    let missing = r#"(import "host" "nothing" (func))"#;
+    let wrong = r#"(import "repl" "f" (global i32))"#;
+    let why = link(&mut session, &format!("(module {missing} {wrong})"), &[&f]);
+    assert!(matches!(why, Err(Error::NoImport { .. })), "{why:?}");
+    let why = link(&mut session, &format!("(module {wrong} {missing})"), &[&f]);
+    assert_eq!(invalid(why), "the import `repl.f` has another type");
+}
+
+/// Two groups of the proposal of compact imports: `a` with a type for each import, and
+/// `b` with one for all.
+#[test]
+fn a_group_of_imports_is_refused() {
+    let groups: [&[u8]; 2] = [
+        b"\x02\x10\x01\x01a\0\x7f\x02\x01x\x03\x7f\0\x01y\x02\0\x01",
+        b"\x02\x0d\x01\x01b\0\x7e\x03\x7e\x01\x02\x01z\x01w",
+    ];
+    for group in groups {
+        let wasm = [b"\0asm\x01\0\0\0", group].concat();
+        let values = [Import::Host, Import::Host];
+        let message = invalid(session().instantiate(&wasm, &values));
+        assert!(message.contains("invalid import kind"), "{message}");
+    }
 }
 
 #[test]
@@ -166,6 +209,29 @@ fn two_sessions_run_in_two_threads() {
             })
         })
         .collect();
+    for thread in threads {
+        thread.join().unwrap();
+    }
+}
+
+#[test]
+fn two_sessions_with_the_same_names_have_values_of_their_own() {
+    let threads = [1, 2].map(|value| {
+        std::thread::spawn(move || {
+            for _ in 0..100 {
+                let mut session = session();
+                let first =
+                    format!(r#"(module (func (export "f") (result i32) (i32.const {value})))"#);
+                let [f] = exports(&mut session, &first, ["f"]);
+                let second = format!(
+                    r#"(module (import "repl" "f" (func $f (result i32)))
+                        (func (export "run")
+                            (if (i32.ne (call $f) (i32.const {value})) (then unreachable))))"#
+                );
+                assert_eq!(run_with(&mut session, &second, &[&f]), Ok(()));
+            }
+        })
+    });
     for thread in threads {
         thread.join().unwrap();
     }
@@ -253,7 +319,7 @@ fn bytes_after_the_last_entry_of_a_section_are_refused() {
     for wasm in [&import[..], export] {
         let wasm = [head, wasm].concat();
         let message = invalid(session().instantiate(&wasm, &[]));
-        assert_eq!(message, "section size mismatch");
+        assert!(message.contains("section size mismatch"), "{message}");
     }
 }
 

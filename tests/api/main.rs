@@ -5,6 +5,7 @@ mod guest;
 mod host;
 mod limits;
 mod link;
+mod names;
 mod overflow;
 mod program;
 mod stop;
