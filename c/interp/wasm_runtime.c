@@ -4269,9 +4269,6 @@ wasm_call_function(WASMExecEnv *exec_env, WASMFunctionInstance *function,
        hw bound check is enabled */
 #endif
 
-    /* Set exec env, so it can be later retrieved from instance */
-    module_inst->cur_exec_env = exec_env;
-
     interp_call_wasm(module_inst, exec_env, function, argc, argv);
     return call_succeeded(module_inst, exec_env);
 }

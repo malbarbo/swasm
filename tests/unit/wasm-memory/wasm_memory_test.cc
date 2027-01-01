@@ -544,8 +544,8 @@ TEST_F(wasm_memory_test, enlarge_memory_by_index)
     wasm_runtime_set_enlarge_mem_error_callback(record_enlarge_error, &ev);
 
     uint32_t prev = 0;
-    EXPECT_FALSE(wasm_enlarge_memory_with_idx(mi(), 1, 1, &prev));
-    EXPECT_TRUE(wasm_enlarge_memory_with_idx(mi(), 1, 0, &prev));
+    EXPECT_FALSE(wasm_enlarge_memory_with_idx(mi(), nullptr, 1, 1, &prev));
+    EXPECT_TRUE(wasm_enlarge_memory_with_idx(mi(), nullptr, 1, 0, &prev));
     EXPECT_EQ(1u, prev);
     EXPECT_EQ(2u, wasm_memory_get_cur_page_count(mem()));
     EXPECT_EQ(0, ev.count);

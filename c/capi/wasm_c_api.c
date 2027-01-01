@@ -4324,7 +4324,7 @@ wasm_memory_grow(wasm_memory_t *memory, wasm_memory_pages_t delta)
     }
 
     return wasm_enlarge_memory_with_idx(
-        (WASMModuleInstance *)memory->inst_comm_rt, delta,
+        (WASMModuleInstance *)memory->inst_comm_rt, NULL, delta,
         memory->memory_idx_rt, NULL);
 }
 

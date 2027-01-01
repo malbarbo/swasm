@@ -4672,8 +4672,9 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
 #if WASM_ENABLE_MEMORY64 != 0
                     delta > UINT32_MAX ||
 #endif
-                    !wasm_enlarge_memory_with_idx(module, (uint32)delta,
-                                                  mem_idx, &prev_page_count)) {
+                    !wasm_enlarge_memory_with_idx(module, exec_env,
+                                                  (uint32)delta, mem_idx,
+                                                  &prev_page_count)) {
                     /* failed to memory.grow, return -1 */
                     PUSH_PAGE_COUNT(-1);
                 }

@@ -2313,6 +2313,9 @@ typedef void (*enlarge_memory_error_callback_t)(
 
 /**
  * Setup callback invoked when memory.grow fails
+ *
+ * Its exec_env is the one that runs the memory.grow, or NULL when the host
+ * enlarges the memory, such as with wasm_runtime_enlarge_memory
  */
 WASM_RUNTIME_API_EXTERN void
 wasm_runtime_set_enlarge_mem_error_callback(

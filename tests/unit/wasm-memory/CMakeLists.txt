@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 # Changed by the authors of swasm from the file of WAMR
 
-unit_test_suite_run_modes(wasm-memory MODES classic-interp)
+unit_test_suite_run_modes(wasm-memory MODES classic-interp fast-interp)
 if(NOT UNIT_TEST_SUITE_ENABLED)
   return()
 endif()
@@ -26,6 +26,11 @@ unit_test_compile_wat_to_wasm(
   TARGET wasm_memory_test
   SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/wasm-apps/memory.wat
   OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/memory.wasm
+)
+unit_test_compile_wat_to_wasm(
+  TARGET wasm_memory_test
+  SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/wasm-apps/grow_after_host.wat
+  OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/grow_after_host.wasm
 )
 
 gtest_discover_tests(wasm_memory_test)

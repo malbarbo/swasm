@@ -4418,7 +4418,8 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
                 addr_ret = GET_OFFSET();
                 delta = (uint32)frame_lp[addr1];
 
-                if (!wasm_enlarge_memory_with_idx(module, delta, grow_memidx,
+                if (!wasm_enlarge_memory_with_idx(module, exec_env, delta,
+                                                  grow_memidx,
                                                   &prev_page_count)) {
                     /* failed to memory.grow, return -1 */
                     frame_lp[addr_ret] = -1;

@@ -511,8 +511,6 @@ struct WASMModuleInstance {
        in AOTModuleInstance */
     DefPointer(struct AOTFuncPerfProfInfo *, func_perf_profilings);
     DefPointer(CApiFuncImport *, c_api_func_imports);
-    /* Pointer to the exec env currently used */
-    DefPointer(WASMExecEnv *, cur_exec_env);
     /* WASM/AOT module extra info, for AOTModuleInstance,
        it denotes `AOTModuleInstanceExtra *` */
     DefPointer(WASMModuleInstanceExtra *, e);
@@ -758,12 +756,14 @@ wasm_get_memory_with_idx(WASMModuleInstance *module_inst, uint32 index);
 bool
 wasm_enlarge_memory(WASMModuleInstance *module_inst, uint32 inc_page_count);
 
-/* p_prev_page_count, if not NULL, gets the size that the growth started from,
-   which another thread can change until the lock of the memory is taken */
+/* exec_env is the one that runs the growth, for the callback of its failure, or
+   NULL when the host asks for it. p_prev_page_count, if not NULL, gets the size
+   that the growth started from, which another thread can change until the lock
+   of the memory is taken */
 bool
 wasm_enlarge_memory_with_idx(WASMModuleInstance *module_inst,
-                             uint32 inc_page_count, uint32 memidx,
-                             uint32 *p_prev_page_count);
+                             WASMExecEnv *exec_env, uint32 inc_page_count,
+                             uint32 memidx, uint32 *p_prev_page_count);
 
 bool
 wasm_call_indirect(WASMExecEnv *exec_env, uint32 tbl_idx, uint32 elem_idx,
