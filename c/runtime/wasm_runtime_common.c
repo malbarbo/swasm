@@ -6382,7 +6382,7 @@ wasm_runtime_invoke_c_api_native(WASMModuleInstanceCommon *module_inst,
             bh_memcpy_s(trap_message, (uint32)sizeof(trap_message),
                         trap->message->data, size_to_copy);
             wasm_set_exception_text((WASMModuleInstance *)module_inst,
-                                    WASM_EXCE_HOST, trap_message);
+                                    trap->exception, trap_message);
         }
         else {
             wasm_set_exception((WASMModuleInstance *)module_inst,
@@ -6454,7 +6454,7 @@ wasm_runtime_quick_invoke_c_api_native(WASMModuleInstanceCommon *inst_comm,
                                       : max_size_to_copy;
             bh_memcpy_s(trap_message, (uint32)sizeof(trap_message),
                         trap->message->data, size_to_copy);
-            wasm_set_exception_text(module_inst, WASM_EXCE_HOST, trap_message);
+            wasm_set_exception_text(module_inst, trap->exception, trap_message);
         }
         else {
             wasm_set_exception(module_inst, WASM_EXCE_HOST_UNKNOWN);

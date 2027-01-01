@@ -119,8 +119,6 @@ execute_main(WASMModuleInstanceCommon *module_inst, int32 argc, char *argv[])
        the actual main function. Directly calling main function
        may cause exception thrown. */
     if ((func = wasm_runtime_lookup_wasi_start_function(module_inst))) {
-        const char *wasi_proc_exit_exception = "wasi proc exit";
-
         ret = wasm_runtime_call_wasm(exec_env, func, 0, NULL);
         if (!ret)
             wasm_explain_failed_call((WASMModuleInstance *)module_inst);
@@ -144,10 +142,10 @@ execute_main(WASMModuleInstanceCommon *module_inst, int32 argc, char *argv[])
         }
 #endif
         /* report wasm proc exit as a success */
-        WASMModuleInstance *inst = (WASMModuleInstance *)module_inst;
         if (!ret
-            && strstr(inst->cur_exception.text, wasi_proc_exit_exception)) {
-            wasm_clear_exception_local(inst);
+            && wasm_runtime_get_exception_id(module_inst)
+                   == WASM_EXCE_PROC_EXIT) {
+            wasm_clear_exception_local((WASMModuleInstance *)module_inst);
             ret = true;
         }
         return ret;

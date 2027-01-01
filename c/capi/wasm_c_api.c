@@ -2061,7 +2061,7 @@ wasm_frame_vec_clone_internal(Vector *src, Vector *out)
 static wasm_trap_t *
 wasm_trap_new_internal(wasm_store_t *store,
                        WASMModuleInstanceCommon *inst_comm_rt,
-                       const char *error_info, Vector *cluster_frames)
+                       const WASMException *exception, Vector *cluster_frames)
 {
     wasm_trap_t *trap;
 #if WASM_ENABLE_DUMP_CALL_STACK != 0
@@ -2077,13 +2077,15 @@ wasm_trap_new_internal(wasm_store_t *store,
         return NULL;
     }
 
+    trap->exception = exception ? exception->id : WASM_EXCE_HOST;
+
     /* fill in message */
-    if (error_info && strlen(error_info) > 0) {
+    if (exception) {
         if (!(trap->message = malloc_internal(sizeof(wasm_byte_vec_t)))) {
             goto failed;
         }
 
-        wasm_name_new_from_string_nt(trap->message, error_info);
+        wasm_name_new_from_string_nt(trap->message, exception->text);
         if (!trap->message->data) {
             goto failed;
         }
@@ -2136,6 +2138,7 @@ wasm_trap_new(wasm_store_t *store, const wasm_message_t *message)
         return NULL;
     }
 
+    trap->exception = WASM_EXCE_HOST;
     if (message) {
         INIT_VEC(trap->message, wasm_byte_vec_new, message->size,
                  message->data);
@@ -3474,9 +3477,12 @@ failed:
     }
 #endif
 
+    WASMException exception;
+    bool has_exception = wasm_copy_exception(
+        (WASMModuleInstance *)func->inst_comm_rt, &exception);
     wasm_trap_t *trap = wasm_trap_new_internal(
-        func->store, func->inst_comm_rt,
-        wasm_runtime_get_exception(func->inst_comm_rt), cluster_frames);
+        func->store, func->inst_comm_rt, has_exception ? &exception : NULL,
+        cluster_frames);
 
 #if WASM_ENABLE_DUMP_CALL_STACK != 0 && WASM_ENABLE_THREAD_MGR != 0
     if (cluster_frames) {

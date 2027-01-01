@@ -25,7 +25,7 @@ add_executable(libc_wasi_files_test
 )
 target_link_libraries(libc_wasi_files_test gtest_main)
 
-foreach(name api exit no_memory no_wasi no_wasi_import no_wasi_param)
+foreach(name api exit host_start no_memory no_wasi no_wasi_import no_wasi_param)
   unit_test_compile_wat_to_wasm(
     TARGET libc_wasi_files_test
     SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/wasm-apps/${name}.wat

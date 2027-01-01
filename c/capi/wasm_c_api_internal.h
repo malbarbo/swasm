@@ -113,6 +113,8 @@ struct wasm_ref_t {
 };
 
 struct wasm_trap_t {
+    /* WASM_EXCE_HOST if the host made it */
+    WASMExceptionId exception;
     wasm_byte_vec_t *message;
     Vector *frames;
 };

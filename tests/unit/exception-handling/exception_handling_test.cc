@@ -309,14 +309,6 @@ struct LoadedModule {
     }
 };
 
-/* Set on inst an exception got from wasm_runtime_get_exception, which
-   starts with "Exception: " */
-static void
-set_exception_again(wasm_module_inst_t inst, const char *exception)
-{
-    wasm_runtime_set_exception(inst, exception + strlen("Exception: "));
-}
-
 /* the function reenter calls after throw_inner */
 static const char *reenter_calls;
 
@@ -331,16 +323,15 @@ reenter(wasm_exec_env_t exec_env)
         wasm_runtime_lookup_function(inst, wasm_name_of("throw_inner"));
     wasm_function_inst_t churn =
         wasm_runtime_lookup_function(inst, wasm_name_of(reenter_calls));
-    char exception[128];
+    WASMExceptionId exception;
 
     if (wasm_runtime_call_wasm(exec_env, throw_inner, 0, NULL))
         return;
-    snprintf(exception, sizeof(exception), "%s",
-             wasm_runtime_get_exception(inst));
+    exception = wasm_runtime_get_exception_id(inst);
     wasm_runtime_clear_exception(inst);
     if (!wasm_runtime_call_wasm(exec_env, churn, 0, NULL))
         return;
-    set_exception_again(inst, exception);
+    wasm_runtime_set_exception_id(inst, exception);
 }
 
 /* Call outer of pending_exception_gc.wat, where reenter calls inner after
@@ -398,22 +389,21 @@ static void
 hold(wasm_exec_env_t exec_env)
 {
     wasm_module_inst_t inst = wasm_runtime_get_module_inst(exec_env);
-    char exception[128];
+    WASMExceptionId exception;
 
     if (wasm_runtime_call_wasm(
             exec_env,
             wasm_runtime_lookup_function(inst, wasm_name_of("throw1")), 0,
             NULL))
         return;
-    snprintf(exception, sizeof(exception), "%s",
-             wasm_runtime_get_exception(inst));
+    exception = wasm_runtime_get_exception_id(inst);
     wasm_runtime_clear_exception(inst);
     wasm_runtime_call_wasm(
         exec_env,
         wasm_runtime_lookup_function(inst, wasm_name_of("trap_via_native")), 0,
         NULL);
     wasm_runtime_clear_exception(inst);
-    set_exception_again(inst, exception);
+    wasm_runtime_set_exception_id(inst, exception);
 }
 
 /* A call that ends with a trap has no exception of its own, even if one was
@@ -440,7 +430,7 @@ call_in_other(wasm_exec_env_t exec_env, const char *func)
 {
     wasm_module_inst_t inst = wasm_runtime_get_module_inst(exec_env);
     wasm_module_inst_t other = insts[inst == insts[0]];
-    char exception[128];
+    WASMExceptionId exception;
     bool ok;
 
     wasm_runtime_set_module_inst(exec_env, other);
@@ -450,10 +440,9 @@ call_in_other(wasm_exec_env_t exec_env, const char *func)
     wasm_runtime_set_module_inst(exec_env, inst);
     if (ok)
         return;
-    snprintf(exception, sizeof(exception), "%s",
-             wasm_runtime_get_exception(other));
+    exception = wasm_runtime_get_exception_id(other);
     wasm_runtime_clear_exception(other);
-    set_exception_again(inst, exception);
+    wasm_runtime_set_exception_id(inst, exception);
 }
 
 /* The native function of tag_per_instance.wat */

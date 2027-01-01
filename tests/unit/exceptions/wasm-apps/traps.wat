@@ -47,4 +47,11 @@
   (func $deep (export "WASM_EXCE_OPERAND_STACK_OVERFLOW") (call $deep))
   (func (export "WASM_EXCE_UNLINKED_FUNCTION") (call $missing))
   (func (export "WASM_EXCE_HOST") (call $host))
+  ;; 1 if it catches what ends the call to the host
+  (func (export "catches") (result i32)
+    (block $caught
+      (try_table (catch_all $caught) (call $host))
+      (return (i32.const 0)))
+    (i32.const 1))
+  (func (export "throws") (throw $tag))
   (func (export "nothing")))

@@ -172,6 +172,24 @@ TEST_F(WasiInstanceTest, ExitEndsTheProgramWithItsCode)
     EXPECT_EQ(0, *(int32_t *)global.global_data);
 }
 
+/* An exception of the host is no exit, whatever it says */
+TEST_F(WasiInstanceTest, TheTextOfTheHostIsNoExit)
+{
+    static NativeSymbol symbols[] = {
+        { WASM_NAME("host"),
+          (void *)+[](wasm_exec_env_t exec_env) {
+              wasm_runtime_set_exception(wasm_runtime_get_module_inst(exec_env),
+                                         "wasi proc exit");
+          },
+          "()", nullptr },
+    };
+    ASSERT_TRUE(wasm_runtime_register_natives(wasm_name_of("env"), symbols, 1));
+    ASSERT_NO_FATAL_FAILURE(start(InstanceOptions(), "host_start.wasm"));
+
+    EXPECT_FALSE(wasm_application_execute_main(inst, 0, nullptr));
+    EXPECT_EQ(WASM_EXCE_HOST, wasm_runtime_get_exception_id(inst));
+}
+
 TEST_F(WasiInstanceTest, RaiseEndsTheProgramWithTheSignal)
 {
     ASSERT_NO_FATAL_FAILURE(start(InstanceOptions(), "exit.wasm"));

@@ -43,6 +43,7 @@ extern "C" {
     X(WASM_EXCE_STRINGREF_ENCODE_FAILED, "stringref encode failed") \
     /* An exception of wasm that nothing caught */ \
     X(WASM_EXCE_UNCAUGHT, "uncaught wasm exception") \
+    X(WASM_EXCE_THROWN_BY_CXX, "exception thrown by stdc++") \
     X(WASM_EXCE_UNCAUGHT_OF_OTHER_HEAP, "exception of another GC heap") \
     /* The stacks */ \
     X(WASM_EXCE_OPERAND_STACK_OVERFLOW, "wasm operand stack overflow") \

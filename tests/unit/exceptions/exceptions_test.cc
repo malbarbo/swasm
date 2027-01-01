@@ -4,6 +4,7 @@
 
 /* An exception is known by its number, and its text is only to read */
 
+#include <functional>
 #include <memory>
 #include <set>
 #include <string>
@@ -16,11 +17,13 @@
 /* A text of the host that is the one of an exception of the runtime */
 static const char TAKEN_TEXT[] = "uncaught wasm exception";
 
+/* What the function of the host does */
+static std::function<void(wasm_exec_env_t, wasm_module_inst_t)> on_host;
+
 static void
 host(wasm_exec_env_t exec_env)
 {
-    wasm_runtime_set_exception(wasm_runtime_get_module_inst(exec_env),
-                               TAKEN_TEXT);
+    on_host(exec_env, wasm_runtime_get_module_inst(exec_env));
 }
 
 static std::string
@@ -38,6 +41,9 @@ class ExceptionsTest : public testing::Test
             { WASM_NAME("host"), (void *)host, "()", NULL },
         };
 
+        on_host = [](wasm_exec_env_t, wasm_module_inst_t inst) {
+            wasm_runtime_set_exception(inst, TAKEN_TEXT);
+        };
         ASSERT_TRUE(
             wasm_runtime_register_natives(wasm_name_of("env"), natives, 1));
         linked = std::make_unique<LinkedModules>(std::map<std::string, Bytes>{
@@ -145,4 +151,48 @@ TEST_F(ExceptionsTest, EachNumberHasANameAndATextOfItsOwn)
         EXPECT_TRUE(texts.insert(module.exception()).second) << name;
     }
     EXPECT_EQ(wasm_exception_name(WASM_EXCE_COUNT), nullptr);
+}
+
+/* Call the export throws, and clear its exception, which stays held */
+static void
+throw_and_clear(wasm_exec_env_t exec_env, wasm_module_inst_t inst)
+{
+    EXPECT_FALSE(wasm_runtime_call_wasm(
+        exec_env, wasm_runtime_lookup_function(inst, wasm_name_of("throws")), 0,
+        nullptr));
+    EXPECT_EQ(wasm_runtime_get_exception_id(inst), WASM_EXCE_UNCAUGHT);
+    wasm_runtime_clear_exception(inst);
+}
+
+TEST_F(ExceptionsTest, NoCatchTakesATextOfTheHost)
+{
+    LoadedModule module("traps");
+
+    ASSERT_TRUE(module.instantiate());
+    for (const char *text :
+         { "uncaught wasm exception", "exception thrown by stdc++" }) {
+        SCOPED_TRACE(text);
+        on_host = [text](wasm_exec_env_t exec_env, wasm_module_inst_t inst) {
+            throw_and_clear(exec_env, inst);
+            wasm_runtime_set_exception(inst, text);
+        };
+        EXPECT_EQ(module.call("catches"), Values{});
+        EXPECT_EQ(wasm_runtime_get_exception_id(module.inst), WASM_EXCE_HOST);
+    }
+}
+
+TEST_F(ExceptionsTest, ACatchTakesTheNumberThatTheHostSets)
+{
+    LoadedModule module("traps");
+
+    ASSERT_TRUE(module.instantiate());
+    for (WASMExceptionId id : { WASM_EXCE_UNCAUGHT, WASM_EXCE_THROWN_BY_CXX }) {
+        SCOPED_TRACE(wasm_exception_name(id));
+        on_host = [id](wasm_exec_env_t exec_env, wasm_module_inst_t inst) {
+            throw_and_clear(exec_env, inst);
+            wasm_runtime_set_exception_id(inst, id);
+        };
+        EXPECT_EQ(module.call("catches"), Values{ i32(1) });
+        EXPECT_EQ(module.exception(), "");
+    }
 }

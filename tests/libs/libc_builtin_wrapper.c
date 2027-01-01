@@ -954,14 +954,12 @@ __cxa_throw_wrapper(wasm_exec_env_t exec_env, void *thrown_exception,
                     void *tinfo, uint32 table_elem_idx)
 {
     wasm_module_inst_t module_inst = get_module_inst(exec_env);
-    char buf[32];
 
     (void)thrown_exception;
     (void)tinfo;
     (void)table_elem_idx;
 
-    snprintf(buf, sizeof(buf), "%s", "exception thrown by stdc++");
-    wasm_runtime_set_exception(module_inst, buf);
+    wasm_runtime_set_exception_id(module_inst, WASM_EXCE_THROWN_BY_CXX);
 }
 
 struct timespec_app {

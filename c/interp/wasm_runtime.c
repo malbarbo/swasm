@@ -1049,23 +1049,20 @@ wasm_hold_exception(WASMModuleInstance *module_inst, WASMExecEnv *exec_env,
 static bool
 has_uncaught_wasm_exception(WASMModuleInstance *module_inst)
 {
-    WASMException exception;
-
-    return wasm_copy_exception(module_inst, &exception)
-           && strstr(exception.text, "uncaught wasm exception");
+    return wasm_runtime_get_exception_id(
+               (WASMModuleInstanceCommon *)module_inst)
+           == WASM_EXCE_UNCAUGHT;
 }
 
 bool
 wasm_take_exception(WASMModuleInstance *module_inst, WASMExecEnv *exec_env)
 {
-    WASMException exception;
-
     if (exec_env->exception_tag && has_uncaught_wasm_exception(module_inst)) {
         wasm_clear_exception_local(module_inst);
         return true;
     }
-    if (wasm_copy_exception(module_inst, &exception)
-        && strstr(exception.text, "exception thrown by stdc++")
+    if (wasm_runtime_get_exception_id((WASMModuleInstanceCommon *)module_inst)
+            == WASM_EXCE_THROWN_BY_CXX
         && module_inst->module->import_tag_count
                    + module_inst->module->tag_count
                > 0) {

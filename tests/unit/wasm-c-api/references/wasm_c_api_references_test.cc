@@ -49,6 +49,8 @@ struct Host {
     int finalized = 0;
     std::vector<wasm_val_t> args;
     const char *trap = nullptr;
+    /* what to call, for its trap */
+    const wasm_func_t *traps = nullptr;
     wasm_store_t *store = nullptr;
 };
 
@@ -71,6 +73,13 @@ host_mix(void *env, const wasm_val_vec_t *args, wasm_val_vec_t *results)
         wasm_trap_t *trap = wasm_trap_new(host->store, &message);
         wasm_byte_vec_delete(&message);
         return trap;
+    }
+    if (host->traps) {
+        wasm_val_t index[1] = { val_i32(100) }, results[1] = {};
+        wasm_val_vec_t args_vec = { 1, index, 1, sizeof(wasm_val_t), nullptr };
+        wasm_val_vec_t results_vec = { 1, results, 0, sizeof(wasm_val_t),
+                                       nullptr };
+        return wasm_func_call(host->traps, &args_vec, &results_vec);
     }
     host->args.assign(args->data, args->data + args->num_elems);
     results->data[0] = args->data[args->num_elems - 1];
@@ -292,6 +301,28 @@ TEST_F(WasmCApiReferencesTest, a_trap_of_the_host_keeps_its_message)
                             5));
     EXPECT_EQ(5, results[4].of.i32);
     EXPECT_EQ(nullptr, results[0].of.ref);
+}
+
+/* A trap says what it is by its number, also after the host passes it on */
+TEST_F(WasmCApiReferencesTest, a_trap_keeps_its_number)
+{
+    const std::vector<wasm_val_t> args = { val_i32(0), val_i64(0), val_f32(0),
+                                           val_f64(0), val_ref(nullptr) };
+
+    host.traps = wasm_extern_as_func(instance.export_by_name("object_at"));
+    wasm_trap_t *trap = call("mix", args, 5);
+    ASSERT_NE(nullptr, trap);
+    EXPECT_EQ(WASM_EXCE_TABLE_OUT_OF_BOUNDS,
+              wasm_runtime_get_exception_id(host.traps->inst_comm_rt));
+    wasm_trap_delete(trap);
+
+    host.traps = nullptr;
+    host.trap = "out of bounds table access";
+    trap = call("mix", args, 5);
+    ASSERT_NE(nullptr, trap);
+    EXPECT_EQ(WASM_EXCE_HOST,
+              wasm_runtime_get_exception_id(instance.get()->inst_comm_rt));
+    wasm_trap_delete(trap);
 }
 
 /* The code of a thread that was cancelled ends with no exception, and gives no
