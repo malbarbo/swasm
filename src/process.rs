@@ -2,13 +2,15 @@
 #![expect(unsafe_code, reason = "calls the C functions")]
 
 use std::ffi::c_void;
+use std::marker::PhantomData;
+use std::ptr::null_mut;
 use std::sync::OnceLock;
 
 use crate::error::{Failure, StartError};
 use crate::ffi::{self, CError, ExportValue, FunctionValue, ImportRequest, ImportValue};
 use crate::ffi::{ImportValueOf, LoadArgs, Module, Name, ValueType};
-use crate::host::{Bound, ValType};
-use crate::link::{FuncType, Linker, LoadFailure, Request, Value};
+use crate::host::ValType;
+use crate::link::{Linker, LoadFailure, Request, Value};
 use crate::run;
 
 /// Starts the C, once for the process.
@@ -33,13 +35,6 @@ pub(crate) fn init() -> Result<(), StartError> {
     }
 }
 
-/// What the C gives back when a module calls a function of the host.
-pub(crate) struct Attachment {
-    pub function: Bound,
-    /// How many values it takes and returns, whichever is more.
-    pub slots: usize,
-}
-
 /// A module that the C loaded, with the bytes, which the C writes to and reads for as
 /// long as it has the module.
 pub(crate) struct LoadedModule {
@@ -52,7 +47,7 @@ impl LoadedModule {
     ///
     /// # Safety
     ///
-    /// The modules and the attachments that `linker` gives live for as long as this
+    /// The modules and the functions that `linker` gives live for as long as this
     /// module and the ones that import from it.
     pub unsafe fn load(
         mut bytes: Vec<u8>,
@@ -130,11 +125,14 @@ unsafe extern "C" fn link_import(
     };
     let text = |name| std::str::from_utf8(name).expect("the C checks the names");
     let request = Request {
+        index: request.index as usize,
         count: request.count as usize,
         module: text(module),
         name: text(name),
-        // SAFETY: the type is of the module.
-        func: (!request.func_type.is_null()).then(|| unsafe { func_type(request.func_type) }),
+        func: (!request.func_type.is_null()).then_some(FuncType {
+            ty: request.func_type,
+            module: PhantomData,
+        }),
     };
     let Some(given) = linker.value(&request) else {
         return false;
@@ -149,43 +147,51 @@ unsafe extern "C" fn link_import(
                 },
             },
         },
-        Value::Function(attachment) => function_value(ffi::VALUE_FUNCTION, attachment),
-        Value::Wasi => function_value(ffi::VALUE_WASI, std::ptr::null()),
+        Value::Function(provided) => ImportValue {
+            kind: ffi::VALUE_FUNCTION,
+            of: ImportValueOf {
+                function: FunctionValue {
+                    function: run::call_host as *mut c_void,
+                    attachment: std::ptr::from_ref(provided).cast_mut().cast(),
+                },
+            },
+        },
+        // The C reads only the kind.
+        Value::Wasi => ImportValue {
+            kind: ffi::VALUE_WASI,
+            of: ImportValueOf {
+                function: FunctionValue {
+                    function: null_mut(),
+                    attachment: null_mut(),
+                },
+            },
+        },
     };
     // SAFETY: the C gives a place for it.
     unsafe { value.write(given) };
     true
 }
 
-/// The value of an import that is a function of the host. One of WASI has no
-/// attachment.
-fn function_value(kind: u32, attachment: *const Attachment) -> ImportValue {
-    ImportValue {
-        kind,
-        of: ImportValueOf {
-            function: FunctionValue {
-                function: run::call_host as *mut c_void,
-                attachment: attachment.cast_mut().cast(),
-            },
-        },
-    }
+/// The type of a function that a module imports, while the module is loading.
+pub(crate) struct FuncType<'a> {
+    ty: *mut ffi::FuncType,
+    module: PhantomData<&'a Module>,
 }
 
-/// The types of a function.
-///
-/// # Safety
-///
-/// `ty` is of a module that is loaded.
-unsafe fn func_type(ty: *mut ffi::FuncType) -> FuncType {
-    // SAFETY: the type is alive, and the indices are of its parameters and results.
-    unsafe {
-        FuncType {
-            params: (0..ffi::wasm_func_type_get_param_count(ty))
-                .map(|index| val_type(&ffi::wasm_func_type_get_param_type(ty, index)))
-                .collect(),
-            results: (0..ffi::wasm_func_type_get_result_count(ty))
-                .map(|index| val_type(&ffi::wasm_func_type_get_result_type(ty, index)))
-                .collect(),
+impl FuncType<'_> {
+    /// Says if the type has these parameters and results.
+    pub fn is(&self, params: &[ValType], results: &[ValType]) -> bool {
+        // SAFETY: the type is of a module that is alive, and the indices are of its
+        // parameters and results.
+        unsafe {
+            ffi::wasm_func_type_get_param_count(self.ty) as usize == params.len()
+                && ffi::wasm_func_type_get_result_count(self.ty) as usize == results.len()
+                && (0..).zip(params).all(|(index, param)| {
+                    val_type(&ffi::wasm_func_type_get_param_type(self.ty, index)) == Some(*param)
+                })
+                && (0..).zip(results).all(|(index, result)| {
+                    val_type(&ffi::wasm_func_type_get_result_type(self.ty, index)) == Some(*result)
+                })
         }
     }
 }

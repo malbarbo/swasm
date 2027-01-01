@@ -1,8 +1,8 @@
 //! What gives each import of a module that is being loaded.
 
 use crate::error::{Error, Failure};
-use crate::host::ValType;
-use crate::process::{Attachment, LoadedModule};
+use crate::host::{Bound, ValType};
+use crate::process::{FuncType, LoadedModule};
 
 /// What gives the imports of a module.
 pub(crate) enum Origins<'a> {
@@ -18,45 +18,31 @@ pub(crate) struct Origin<'a> {
     pub export: &'a str,
 }
 
-/// A function that the host gives.
+/// A function that the host gives. The C gives its pointer back in each call.
 pub(crate) struct Provided {
     pub module: String,
     pub name: String,
     pub params: &'static [ValType],
     pub results: &'static [ValType],
-    pub attachment: Attachment,
+    pub function: Bound,
 }
 
 /// An import that the C asks for.
 pub(crate) struct Request<'a> {
+    /// Its place in the module.
+    pub index: usize,
     /// How many imports the module has.
     pub count: usize,
     pub module: &'a str,
     pub name: &'a str,
     /// The type of a function, or `None` if it is not one.
-    pub func: Option<FuncType>,
-}
-
-/// The types of the parameters and of the results, where `None` is one that no
-/// function of the host has.
-pub(crate) struct FuncType {
-    pub params: Vec<Option<ValType>>,
-    pub results: Vec<Option<ValType>>,
-}
-
-impl FuncType {
-    fn is(&self, params: &[ValType], results: &[ValType]) -> bool {
-        let same = |types: &[Option<ValType>], others: &[ValType]| {
-            types.iter().copied().eq(others.iter().copied().map(Some))
-        };
-        same(&self.params, params) && same(&self.results, results)
-    }
+    pub func: Option<FuncType<'a>>,
 }
 
 /// The value of an import.
 pub(crate) enum Value<'a> {
     Export(&'a Origin<'a>),
-    Function(&'a Attachment),
+    Function(&'a Provided),
     /// The function of the WASI of the C with the names of the import, if it has it.
     Wasi,
 }
@@ -75,10 +61,8 @@ pub(crate) struct Linker<'a> {
     origins: Origins<'a>,
     provided: &'a [Provided],
     has_wasi: bool,
-    /// How many imports the C asked for.
-    asked: usize,
-    /// The names of the last of them.
-    last: (String, String),
+    /// The names of the last import that the C asked for.
+    last: Option<(String, String)>,
     /// Why it has no value, if the C can not say it.
     refused: Option<Error>,
 }
@@ -90,23 +74,20 @@ impl<'a> Linker<'a> {
             origins,
             provided,
             has_wasi,
-            asked: 0,
-            last: Default::default(),
+            last: None,
             refused: None,
         }
     }
 
     /// The value of the next import, or `None` to refuse the module.
     pub fn value(&mut self, import: &Request<'_>) -> Option<Value<'_>> {
-        let index = self.asked;
-        self.asked += 1;
-        self.last = (import.module.to_string(), import.name.to_string());
+        self.last = Some((import.module.to_string(), import.name.to_string()));
         if let Origins::Each(origins) = &self.origins {
             if origins.len() != import.count {
                 self.refused = Some(wrong_count(origins.len(), import.count));
                 return None;
             }
-            if let Some(origin) = &origins[index] {
+            if let Some(origin) = &origins[import.index] {
                 return Some(Value::Export(origin));
             }
         }
@@ -115,7 +96,7 @@ impl<'a> Linker<'a> {
         });
         match (given, &import.func) {
             (Some(given), Some(func)) if func.is(given.params, given.results) => {
-                Some(Value::Function(&given.attachment))
+                Some(Value::Function(given))
             }
             (Some(_), _) => {
                 self.refused = Some(self.another_type());
@@ -128,25 +109,18 @@ impl<'a> Linker<'a> {
 
     /// What the load of the module gave.
     pub fn finish<T>(self, loaded: Result<T, LoadFailure>) -> Result<T, Error> {
-        let failure = match loaded {
-            Ok(loaded) => {
-                // The C asks for nothing if there is no import.
-                return match &self.origins {
-                    Origins::Each(origins) if origins.len() != self.asked => {
-                        Err(wrong_count(origins.len(), self.asked))
-                    }
-                    Origins::Each(_) | Origins::Host => Ok(loaded),
-                };
+        Err(match (loaded, &self.origins) {
+            // With no import, the C asked for nothing that could say it.
+            (Ok(_), Origins::Each(origins)) if self.last.is_none() && !origins.is_empty() => {
+                wrong_count(origins.len(), 0)
             }
-            Err(failure) => failure,
-        };
-        Err(match failure {
-            LoadFailure::NoImport => self.refused.unwrap_or(Error::NoImport {
-                module: self.last.0,
-                name: self.last.1,
+            (Ok(loaded), _) => return Ok(loaded),
+            (Err(LoadFailure::NoImport), _) => self.refused.unwrap_or_else(|| {
+                let (module, name) = self.last.expect("the C asked for an import");
+                Error::NoImport { module, name }
             }),
-            LoadFailure::ImportType => self.another_type(),
-            LoadFailure::Other(failure) => {
+            (Err(LoadFailure::ImportType), _) => self.another_type(),
+            (Err(LoadFailure::Other(failure)), _) => {
                 failure.into_error(|exception| Error::Invalid(exception.text))
             }
         })
@@ -154,7 +128,7 @@ impl<'a> Linker<'a> {
 
     /// What to say of the last import, whose value is not of its type.
     fn another_type(&self) -> Error {
-        let (module, name) = &self.last;
+        let (module, name) = self.last.as_ref().expect("the C asked for an import");
         Error::Invalid(format!("the import `{module}.{name}` has another type"))
     }
 }

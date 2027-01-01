@@ -79,6 +79,10 @@ fn instantiate<T>(session: &mut Session<T>, wat: &str) -> Result<InstanceId, Err
 /// Instantiates `wat`, linked to `exports`, and calls its `run`.
 fn run_with<T>(session: &mut Session<T>, wat: &str, exports: &[&Export]) -> Result<(), Error> {
     let instance = link(session, wat, exports)?;
+    call_run(session, instance)
+}
+
+fn call_run<T>(session: &mut Session<T>, instance: InstanceId) -> Result<(), Error> {
     let run = session.export(instance, "run").unwrap();
     session.call(&run)
 }

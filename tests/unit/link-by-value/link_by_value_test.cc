@@ -5,12 +5,11 @@
 #include "test_helper.h"
 #include "gtest/gtest.h"
 
-#include "bh_read_file.h"
-
 #include <functional>
 #include <list>
 #include <vector>
 
+#include "loaded_module.h"
 #include "module_bytes.h"
 #include "name_text.h"
 
@@ -106,20 +105,6 @@ class LinkByValueTest : public testing::Test
         return true;
     }
 
-    Bytes read(const std::string &name)
-    {
-        std::string file = get_test_binary_dir() + "/" + name + ".wasm";
-        uint32_t size;
-        uint8_t *bytes = (uint8_t *)bh_read_file_to_buffer(file.c_str(), &size);
-
-        EXPECT_NE(bytes, nullptr) << file;
-        if (!bytes)
-            return {};
-        Bytes copy(bytes, bytes + size);
-        BH_FREE(bytes);
-        return copy;
-    }
-
     /* Loads a module whose imports get the values, in their order. Those with
        none are refused. */
     wasm_module_t load(const Bytes &wasm, std::vector<WASMImportValue> given)
@@ -139,12 +124,12 @@ class LinkByValueTest : public testing::Test
 
     wasm_module_t load(const char *name, std::vector<WASMImportValue> given)
     {
-        return load(read(name), std::move(given));
+        return load(LoadedModule::read(name), std::move(given));
     }
 
     wasm_module_t load_by_name(const char *name)
     {
-        files.push_back(read(name));
+        files.push_back(LoadedModule::read(name));
         error = {};
         return wasm_runtime_load(files.back().data(),
                                  (uint32_t)files.back().size(), &error);
@@ -462,7 +447,7 @@ TEST_F(LinkByValueTest, an_export_that_is_an_import_with_no_value)
 TEST_F(LinkByValueTest, arguments_that_are_refused)
 {
     LoadArgs args = {};
-    Bytes wasm = read("names");
+    Bytes wasm = LoadedModule::read("names");
 
     args.name = (char *)"";
     EXPECT_EQ(wasm_runtime_load_linked(wasm.data(), (uint32_t)wasm.size(),

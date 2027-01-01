@@ -12,7 +12,7 @@ use crate::ffi::{self, CError, CallFrame, ExecEnv, Module, Name};
 use crate::frames::{Call, frames};
 use crate::host::{Bound, Exit};
 use crate::instance::{Env, exception};
-use crate::process::Attachment;
+use crate::link::Provided;
 
 /// What the functions of the host know of the code that runs.
 pub(crate) struct State {
@@ -157,12 +157,15 @@ impl Running {
 /// `slots`, where the result goes.
 pub(crate) extern "C" fn call_host(env: *mut ExecEnv, slots: *mut u64) {
     // SAFETY: the C gives the `ExecEnv` of the call, whose instance is alive, the
-    // attachment of the import, which lives as long as the module, and 16
+    // function of the session, which lives as long as the module, and 16
     // slots or more.
     let (function, slots) = unsafe {
-        let attachment = &*ffi::wasm_runtime_get_function_attachment(env).cast::<Attachment>();
-        let slots = std::slice::from_raw_parts_mut(slots, attachment.slots);
-        (&attachment.function, slots)
+        let given = &*ffi::wasm_runtime_get_function_attachment(env).cast::<Provided>();
+        let count = given.params.len().max(given.results.len());
+        (
+            &given.function,
+            std::slice::from_raw_parts_mut(slots, count),
+        )
     };
     let ended = match function {
         // SAFETY: the memory does not move or grow before the function returns,

@@ -3,7 +3,7 @@
 
 use swasm::{Import, Session};
 
-use crate::{exports, instantiate, run, session};
+use crate::{call_run, exports, instantiate, run, session};
 
 /// The toolchains give these to functions that the host calls by itself.
 #[test]
@@ -111,8 +111,7 @@ fn imports_from(session: &mut Session, module: &str) {
     let values: Vec<_> = values.iter().map(Import::Export).collect();
     let wasm = wat::parse_str(wat).unwrap();
     let instance = session.instantiate(&wasm, &values).unwrap();
-    let run = session.export(instance, "run").unwrap();
-    assert_eq!(session.call(&run), Ok(()), "{module:?}");
+    assert_eq!(call_run(session, instance), Ok(()), "{module:?}");
 }
 
 #[test]

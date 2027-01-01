@@ -2,7 +2,7 @@
 
 use swasm::{Error, Options, TrapKind};
 
-use crate::{EMPTY, instantiate, run, session, trap, with};
+use crate::{EMPTY, call_run, instantiate, run, session, trap, with};
 
 #[test]
 fn what_stops_a_start_function_is_not_an_invalid_module() {
@@ -187,8 +187,7 @@ fn the_last_of_two_name_sections_counts() {
     wasm.extend(b"\0\x0b\x04name\0\x04\x03two");
     let mut session = session();
     let instance = session.instantiate(&wasm, &[]).unwrap();
-    let run = session.export(instance, "run").unwrap();
-    let frame = &trap(session.call(&run)).frames[0];
+    let frame = &trap(call_run(&mut session, instance)).frames[0];
     assert_eq!(
         (frame.module.as_deref(), frame.func.as_deref()),
         (Some("two"), None)

@@ -14,7 +14,7 @@ use crate::host::{Exit, HostFunction};
 use crate::instance::{Env, InstanceArgs, exception};
 use crate::link::{Linker, Origin, Origins, Provided};
 use crate::options::{Options, WasiTexts};
-use crate::process::{self, Attachment, LoadedModule};
+use crate::process::{self, LoadedModule};
 use crate::run::{Running, State};
 
 /// Many modules, each linked to what the instances before it export. They share
@@ -358,10 +358,7 @@ fn provide<T: 'static>(
             name: function.name.clone(),
             params: function.params,
             results: function.results,
-            attachment: Attachment {
-                slots: function.params.len().max(function.results.len()),
-                function: function.bind(state.clone()),
-            },
+            function: function.bind(state.clone()),
         };
         if provided
             .iter()
