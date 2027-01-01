@@ -84,7 +84,7 @@ foreach(_feature
   endif()
 endforeach()
 # The ones that are on
-foreach(_feature GC_HEAP_RESERVE LAZY_TRANSLATION LOG SHRUNK_MEMORY)
+foreach(_feature GC_HEAP_RESERVE LAZY_TRANSLATION LOG)
   if(DEFINED SWASM_BUILD_${_feature} AND NOT SWASM_BUILD_${_feature})
     add_definitions(-DWASM_ENABLE_${_feature}=0)
   endif()

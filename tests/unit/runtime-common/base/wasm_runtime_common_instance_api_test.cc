@@ -265,8 +265,8 @@ TEST_F(wasm_runtime_common_instance_api_suite, export_table_inst)
             app.inst(), wasm_name_of("tbl"), &table));
         EXPECT_EQ(WASM_FUNCREF, table.elem_kind);
         EXPECT_EQ(4u, table.cur_size);
-        /* A runtime built with SHRUNK_MEMORY lowers the maximum of a table
-         * that is never grown to its size, so only the bound is checked. */
+        /* The loader lowers the maximum of a table that is never grown to
+         * its size, so only the bound is checked. */
         EXPECT_GE(table.max_size, table.cur_size);
         EXPECT_LE(table.max_size, 8u);
 

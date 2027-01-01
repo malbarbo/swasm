@@ -2,8 +2,7 @@
 ;; every export kind, a table with two populated slots, a function that calls
 ;; the import so the case can observe the native call environment, two imports
 ;; that are registered as raw natives, and one that
-;; grows the memory (a module that never grows keeps its maximum at the initial
-;; size when the runtime is built with SHRUNK_MEMORY).
+;; grows the memory (the loader makes one page of a memory that never grows).
 (module
   (import "env" "host_add" (func $host_add (param i32 i32) (result i32)))
   (import "env" "host_raw" (func $host_raw (param i32 i32) (result i32)))

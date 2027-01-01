@@ -276,10 +276,9 @@ TEST_F(wasm_runtime_common_test_suite, functions_on_wasm_module)
                         &p_native_start_addr, &p_native_end_addr));
     EXPECT_NE(0, wasm_runtime_module_realloc(wasm_module_inst, offset_tmp, 100,
                                              &ptr_tmp));
-    /* can't test like that since shrink size optimization will be applied */
-    /* EXPECT_EQ(false,
+    /* the memory is at its maximum */
+    EXPECT_EQ(false,
               wasm_enlarge_memory((WASMModuleInstance *)wasm_module_inst, 1));
-     */
     EXPECT_EQ(offset_tmp,
               wasm_runtime_addr_native_to_app(wasm_module_inst, ptr_tmp));
     EXPECT_EQ(true, wasm_runtime_get_native_addr_range(

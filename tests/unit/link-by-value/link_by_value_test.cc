@@ -309,17 +309,16 @@ TEST_F(LinkByValueTest, no_name_of_an_export_has_a_meaning)
     struct {
         bool by_value;
         uint32_t calls;
-        bool has_last_page;
         uint64_t allocated;
-    } cases[] = { { false, 2, false, 64 }, { true, 0, true, 0 } };
+    } cases[] = { { false, 2, 64 }, { true, 0, 0 } };
 
     for (const auto &c : cases) {
         wasm_module_inst_t names =
             instantiate(c.by_value ? load("names", {}) : load_by_name("names"));
         ASSERT_NE(names, nullptr) << error.text;
         EXPECT_EQ(call(names, "calls"), c.calls) << c.by_value;
-        EXPECT_EQ(wasm_runtime_validate_app_addr(names, 70000, 1),
-                  c.has_last_page)
+        /* past __heap_base, which cuts the memory in no mode */
+        EXPECT_TRUE(wasm_runtime_validate_app_addr(names, 70000, 1))
             << c.by_value;
         wasm_runtime_clear_exception(names);
         EXPECT_EQ(wasm_runtime_module_malloc(names, 8, nullptr), c.allocated)

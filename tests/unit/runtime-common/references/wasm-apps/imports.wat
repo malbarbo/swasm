@@ -1,6 +1,6 @@
 ;; Fixture of the type cases of wasm_runtime_reference_test.cc: an import of
 ;; every kind, each exported again. The module is only loaded. It grows its
-;; memory because SHRUNK_MEMORY changes the limits of one that never grows.
+;; memory because the loader makes one page of one that never grows.
 (module
   (import "host" "f" (func $f (param i64 funcref externref) (result i64 f32 funcref externref)))
   (import "host" "g" (global $g (mut f64)))

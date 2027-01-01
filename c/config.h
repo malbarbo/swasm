@@ -560,10 +560,6 @@ unless used elsewhere */
 #endif
 #endif /* WASM_ENABLE_FUZZ_TEST != 0 */
 
-#ifndef WASM_ENABLE_SHRUNK_MEMORY
-#define WASM_ENABLE_SHRUNK_MEMORY 1
-#endif
-
 #ifndef WASM_ENABLE_INSTRUCTION_METERING
 #define WASM_ENABLE_INSTRUCTION_METERING 0
 #endif

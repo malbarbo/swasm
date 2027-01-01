@@ -95,15 +95,23 @@ TEST_F(HeapBaseTest, ItIsPastAHeapThatComesAfterTheMemory)
     wasm_runtime_module_free(inst, address);
 }
 
-TEST_F(HeapBaseTest, ItIsPastTheHeapInAMemoryThatTheLoaderShrank)
+TEST_F(HeapBaseTest, AMemoryThatNeverGrowsGoesPastIt)
+{
+    load("heap_base_no_growth.wasm");
+    instantiate(0);
+
+    EXPECT_EQ(42u, call("last_word"));
+}
+
+TEST_F(HeapBaseTest, TheHeapIsPastAMemoryThatNeverGrows)
 {
     load("heap_base_no_growth.wasm");
     instantiate(HEAP_SIZE);
 
     uint64_t address = wasm_runtime_module_malloc(inst, 64, nullptr);
-    EXPECT_GE(address, HEAP_BASE);
-    EXPECT_LT(address, HEAP_BASE + HEAP_SIZE);
-    EXPECT_GE(call("heap_base"), HEAP_BASE + HEAP_SIZE);
+    EXPECT_GE(address, 65536u);
+    EXPECT_EQ(2044u, call("heap_base"));
+    EXPECT_EQ(42u, call("last_word"));
     wasm_runtime_module_free(inst, address);
 }
 

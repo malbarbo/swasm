@@ -522,10 +522,8 @@ memory_instantiate(WASMModuleInstance *module_inst, WASMModuleInstance *parent,
         if (heap_size > 0 && module->aux_heap_base_global_index != (uint32)-1) {
             uint64 heap_end = heap_offset + heap_size;
 
-            /* The module may use all that is after __heap_base. A memory that
-               the loader shrank ends at it, aligned to 8 bytes. */
-            if (align_uint64(aux_heap_base, 8) >= heap_offset
-                && aux_heap_base < heap_end)
+            /* the module may use all that is after __heap_base */
+            if (aux_heap_base >= heap_offset && aux_heap_base < heap_end)
                 aux_heap_base = heap_end;
             /* the global is an i32 */
             if (aux_heap_base > UINT32_MAX) {

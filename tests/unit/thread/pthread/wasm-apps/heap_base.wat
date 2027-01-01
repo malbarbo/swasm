@@ -17,6 +17,9 @@
 
   (func (export "heap_base") (result i32)
     (global.get $heap_base))
+  ;; with a memory that grows, the heap of the host is at __heap_base
+  (func (export "grow") (result i32)
+    (memory.grow (i32.const 1)))
   ;; the thread id is stored at 16
   (func (export "spawn") (result i32)
     (call $pthread_create (i32.const 16) (i32.const 0) (i32.const 0)

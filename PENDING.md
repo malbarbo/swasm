@@ -10,11 +10,6 @@ closes an item deletes its line; the commit that opens an item adds it.
   message, as only the exports have it (`check_export_types`).
 - **With the GC, the C API does not reach the elements of a table**: `wasm_table_get`
   gives `NULL`, `wasm_table_set` fails with no message, and `wasm_table_grow` is refused.
-- **The loader cuts a memory that its module may still read** (`WASM_ENABLE_SHRUNK_MEMORY`):
-  one that never grows, of a module that exports `__heap_base` and `__data_end`, ends at
-  `__heap_base`, so a valid load past it traps. Not in the crate, where no name of an export
-  has a meaning, nor in the C API, which keeps the pages, but for a module that another one
-  imports with multi-module.
 - **With `lazy_validation`, a table does not grow**: the loader does not look for a
   `table.grow` in the code, so the instance keeps no room and the instruction gives -1.
 - **A start function that deletes an import of the C API leaves `wasm_instance_new` with

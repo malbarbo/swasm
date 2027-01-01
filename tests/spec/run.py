@@ -169,7 +169,6 @@ class Run:
         return {
             "FAST_INTERP": int(self.interpreter == "fast"),
             "SPEC_TEST": 1,
-            "SHRUNK_MEMORY": 0,
             "LIBC_WASI": 0,
             "GC": int(self.gc),
             "EXCE_HANDLING": int(exceptions),

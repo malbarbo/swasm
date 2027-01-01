@@ -6759,50 +6759,8 @@ load_from_sections(WASMModule *module, WASMSection *sections,
         let_reachable_tables_grow(module);
 #endif
 
-    if (!module->possible_memory_grow) {
-#if WASM_ENABLE_SHRUNK_MEMORY != 0
-        /* With several memories, __heap_base may be of any of them */
-        if (aux_data_end_global && aux_heap_base_global && aux_stack_top_global
-            && module->import_memory_count + module->memory_count == 1) {
-            uint64 init_memory_size;
-            uint64 shrunk_memory_size = align_uint64(aux_heap_base, 8);
-
-            /* Only resize(shrunk) the memory size if num_bytes_per_page is in
-             * valid range of uint32 */
-            if (shrunk_memory_size <= UINT32_MAX) {
-                if (module->import_memory_count) {
-                    WASMMemoryImport *memory_import =
-                        &module->import_memories[0].u.memory;
-                    init_memory_size =
-                        (uint64)memory_import->mem_type.num_bytes_per_page
-                        * memory_import->mem_type.init_page_count;
-                    if (shrunk_memory_size <= init_memory_size) {
-                        /* Reset memory info to decrease memory usage */
-                        memory_import->mem_type.num_bytes_per_page =
-                            (uint32)shrunk_memory_size;
-                        memory_import->mem_type.init_page_count = 1;
-                        LOG_VERBOSE("Shrink import memory size to %" PRIu64,
-                                    shrunk_memory_size);
-                    }
-                }
-
-                if (module->memory_count) {
-                    WASMMemory *memory = &module->memories[0];
-                    init_memory_size = (uint64)memory->num_bytes_per_page
-                                       * memory->init_page_count;
-                    if (shrunk_memory_size <= init_memory_size) {
-                        /* Reset memory info to decrease memory usage */
-                        memory->num_bytes_per_page = (uint32)shrunk_memory_size;
-                        memory->init_page_count = 1;
-                        LOG_VERBOSE("Shrink memory size to %" PRIu64,
-                                    shrunk_memory_size);
-                    }
-                }
-            }
-        }
-#endif /* WASM_ENABLE_SHRUNK_MEMORY != 0 */
-
 #if WASM_ENABLE_MULTI_MODULE == 0
+    if (!module->possible_memory_grow) {
         if (module->import_memory_count) {
             WASMMemoryImport *memory_import =
                 &module->import_memories[0].u.memory;
@@ -6822,8 +6780,8 @@ load_from_sections(WASMModule *module, WASMSection *sections,
         }
         if (module->memory_count) {
             WASMMemory *memory = &module->memories[0];
-            /* Only resize(shrunk) the memory size if num_bytes_per_page is in
-             * valid range of uint32 */
+            /* Only resize the memory to one big page if num_bytes_per_page is
+             * in valid range of uint32 */
             if (memory->init_page_count < DEFAULT_MAX_PAGES) {
                 memory->num_bytes_per_page *= memory->init_page_count;
                 if (memory->init_page_count > 0)
@@ -6832,8 +6790,8 @@ load_from_sections(WASMModule *module, WASMSection *sections,
                     memory->init_page_count = memory->max_page_count = 0;
             }
         }
-#endif
     }
+#endif
 
 #if WASM_ENABLE_MEMORY64 != 0
     if (!check_memory64_flags_consistency(module, error, false))

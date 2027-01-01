@@ -290,9 +290,7 @@ typedef struct LoadArgs {
        If true, a function is validated on its first call and not at load, so
        a module with an invalid function may load, and each call of that
        function throws an exception. It makes the load of a module with many
-       functions that are never called much faster. A module that never grows
-       its memory gets all of its initial pages, since the load doesn't find
-       out that it may shrink them.
+       functions that are never called much faster.
        It has no effect if wasm_binary_freeable is true, where functions are
        translated at load (the mini loader, WASM_ENABLE_LAZY_TRANSLATION=0),
        or on the modules this one depends on. */
@@ -300,9 +298,9 @@ typedef struct LoadArgs {
 
     /* False by default. If true, the host may grow a memory or a table that the
        code never grows. The memory keeps the pages that the module declares:
-       if false, the loader may shrink it, or make one page of it all. An
-       instance keeps room for the maximum of the tables that the module
-       imports or exports, except with the GC. */
+       if false, the loader may make one page of it all. An instance keeps room
+       for the maximum of the tables that the module imports or exports, except
+       with the GC. */
     bool host_may_grow;
     /* TODO: more fields? */
 } LoadArgs;
