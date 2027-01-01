@@ -4385,6 +4385,10 @@ interp_link_global(const WASMModule *module_interp, uint32 global_idx_rt,
             imported_global_interp->u.global.type.val_type))
         return false;
 
+    if ((import->type->mutability == WASM_VAR)
+        != imported_global_interp->u.global.type.is_mutable)
+        return false;
+
     /* set init value */
     bh_assert(import->init);
     switch (wasm_valtype_kind(import->type->val_type)) {
