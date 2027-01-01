@@ -1,6 +1,22 @@
 # The offset of each call in a trap
 
-Status: draft
+Status: reviewed
+
+Reviewed, by a subagent, which checked each claim against the code at `fa5d657d` and wrote a
+prototype of steps 1 and 2 in a worktree outside the repository, and of steps 3 and 4 in copies of
+srepl and sgleam. It ran there: ten tests for what "Tests" lists, against the offsets of wasmparser,
+and three changes that they have to catch, each seen failing; `cargo test`; the unit suites
+`trap-call-stack`, `lazy-translation`, `multi-module`, `gc`, `exception-handling`,
+`many-local-copies` and `stop` in the fast interpreter, with ASan and UBSan; the spec runs
+`crate-gc-try-table` and `fast-gc-try-table`; `accept.py` in the fast interpreter, with a check at
+each call; the numbers of "The cost"; and the tests of srepl and sgleam.
+
+What changed in the plan: the frame that waits for another instance, whose `ip` is NULL; the
+innermost frame, which has to be left out by a rule, as its `ip` can be the end of a call; the
+classic interpreter and `create_call_stack`, which are out; where the check of each call goes; the
+message of the example; what the new revision of swasm changes in srepl and sgleam; and
+"Decisions", 3 and 4. Not tried: the page of sgleam with the shared file, `run.py measure`, the
+coverage, `--test-gc`, AArch64, Windows and macOS.
 
 ## Goal
 
@@ -9,6 +25,11 @@ Each frame of a `Trap` that made a call says where the call is in the module:
 in the bytes of the module, as wasmtime and V8 give it.
 
 With it a stack overflow of sgleam shows the line of each call. Today this program
+
+    pub type Tree {
+      Leaf
+      Node(Int, Tree, Tree)
+    }
 
     pub fn size(t: Tree) -> Int {
       case t {
@@ -21,50 +42,54 @@ With it a stack overflow of sgleam shows the line of each call. Today this progr
       }
     }
 
-shows `at size (tree.gleam)`, and with the plan `at size (tree.gleam:9)`, or the line of the
-call that repeats.
+shows `at size (tree.gleam)`, and with the plan `at size (tree.gleam:10)`, the line of `let a`. The
+call of the line 8 is a tail call, which leaves no frame. With `1 + size(...)` there, the message
+has the two lines, 10 and 8.
 
 Not here:
 
-- The offset of the instruction that trapped, in the frame on the top. It has no call, so its
-  `offset` is `None`. It would need a position for each instruction that can trap.
+- The offset of the instruction that trapped, in the innermost frame. Its `offset` is `None`, also
+  when what failed is a call that had no stack. It would need a position for each instruction that
+  can trap.
 - The line of a tail call, which leaves no frame.
+- The C API and the classic interpreter ("Decisions", 3).
 
 ## The problem
 
 The fast interpreter runs a code of its own, `code_compiled`, that the loader writes from the
 wasm. `frame->ip` points into it, and nothing says which wasm instruction a place of it came
-from. `wasm_interp_copy_callstack` gives 0 as `module_offset` and leaves `func_offset` unset, and
-the crate reads neither. `create_call_stack`, for the C API, gives the offset in
-`code_compiled`, which means nothing to who has only the module.
+from. `wasm_interp_copy_callstack`, which the crate uses, gives 0 as `module_offset` and leaves
+`func_offset` unset, and the crate reads neither.
 
 sgleam guesses the line from the functions alone (`call_sites.rs` there): it takes the calls of
 the caller that could reach the callee, and shows a line only when all of them have the same one.
 
 ## What is known
 
-Read in the code, at `bf223e1c`:
+Read in the code, and checked by the prototype:
 
-- A frame that made a call has in `ip` the place after the call: `STORE_RETURN_POINT` moves
-  `frame_ip` past its operands and stores it, for a wasm callee and for an import.
-- The loader already has a table of this kind for the collector: `gc_stack_maps` of
-  `WASMFunction`, with the span of an instruction in `code_compiled` in the fast interpreter and
-  in `code` in the classic one. It lists only the instructions with a reference alive, so it
-  does not serve here as it is.
+- A frame that made a call has in `ip` the exact end of the operands of the call:
+  `STORE_RETURN_POINT` moves `frame_ip` past them and stores it, for a wasm callee and for an
+  import. No other instruction leaves a frame under another one, but for a `memory.grow` that fails,
+  if the host has a callback for it that runs wasm. The crate sets none.
+- The loader knows that place when it ends the case of the call. What comes after may change the
+  offset of the last result (`RETARGET_LAST_RESULT`), or take back what it emitted itself, but not
+  the end of the call.
+- While a frame waits for a function of another instance, `call_func_of_other_inst` sets its `ip`
+  to NULL and keeps the place in `import_call_ip`, as the collector knows. It puts `ip` back before
+  it returns, so a trap that goes up to the host has it. An overflow that `catch_overflow` gets
+  inside the other instance does not.
+- The `ip` of the innermost frame says nothing of a call. It can be an old one, as most instructions
+  do not store it. When a call with no parameters and no results does not fit in the stack, it is
+  the end of that call, and with parameters it is not. So that frame is left out by its place, and
+  not because the search finds nothing.
+- The loader has a table of this kind for the collector, `gc_stack_maps`. It lists only the
+  instructions with a reference alive, so it does not serve here as it is.
 - An offset in `code_compiled` does not change after the last traverse: `relocate_code` copies
   the code as a whole.
-- A function is translated at its first call, so one that never runs would have no table.
-- `load_addr` of `WASMModule` is the start of the bytes, which the crate keeps with the module.
-
-Measured with `wasm-tools print` on two programs of the Gleam compiler:
-
-| program | bytes | functions | `call`, `call_ref` and `call_indirect` |
-| --- | --- | --- | --- |
-| `gleam/function_test` | 4,723 | 37 | 61 |
-| `gleam/string_tree` | 106,771 | 161 | 312 |
-
-With 8 bytes for each call, the second one takes at most 2.5 kB. The time of the load was not
-measured.
+- A function is translated at its first call, so one that never runs has no table.
+- `load_addr` of `WASMModule` is the start of the bytes. Only its address is used, and `code` of a
+  function points into the same bytes.
 
 ## Options
 
@@ -74,55 +99,82 @@ measured.
 2. **Translate the function again when the stack is copied, and note the calls.** It takes no memory
    in a program that does not fail. But it needs memory when the program has just failed, and the
    lock of the translation, and the second translation has to write the same code, with the same
-   hot memory and the same copies of locals. 2.5 kB do not pay for this.
+   hot memory and the same copies of locals.
 3. **The offset in the code, after each call.** It needs no search, but each call has to skip it,
    in the path that the interpreter runs most.
-4. **The classic interpreter**, which keeps the wasm: about 3 times slower.
+4. **The start of the call too, 12 bytes an entry**, as the stack maps have. The innermost frame
+   would have an offset when what failed is a call. sgleam does not use that frame.
+5. **The classic interpreter**, which keeps the wasm: about 3 times slower.
+
+## The cost
+
+The prototype, in the runner with the features of `accept.py`, multi-module and the copy of the
+stack, before and after, the least of 7 runs, in a machine with other work. `All.wasm` of jwonder
+has 34.6 MB, 96,459 functions and 428,782 calls, and runs `Exit`. The times moved with the other
+work.
+
+| `All.wasm` | instructions | memory |
+| --- | --- | --- |
+| translated at the first call | 2,441 to 2,456 million (0.6%) | 134.9 to 136.4 MB |
+| translated as a whole | 5,166 to 5,256 million (1.8%) | 213.4 to 219.2 MB |
+
+`WASMFunction` gets 16 bytes, which is nearly all the memory of the first row. A program of sgleam
+with images has 300 to 420 kB and up to 4,000 calls, so its table takes at most 32 kB.
 
 ## Steps
 
-1. `loader: keep the offset of each call`. `WASMFunction` gets `call_sites`, an array of
-   `{ code_end, wasm_offset }`, and its count, for `call`, `call_ref` and `call_indirect`. The
-   loader adds an entry when it ends the operands of a call, in the traverse that emits, and
-   drops them all in `wasm_loader_ctx_reinit`. `finish_translation` hands the array over before it
-   publishes `code_compiled`, and the unload frees it. The classic interpreter gets the same table
-   with the ends in `code`. It is there only with `WASM_ENABLE_DUMP_CALL_STACK` or
-   `WASM_ENABLE_COPY_CALL_STACK`.
-2. `loader: give the offset of a call in the copy of the stack`. `wasm_interp_copy_callstack` and
-   `create_call_stack` look for `ip` in the table, with a binary search for an exact `code_end`.
-   `module_offset` is the offset in the module and `func_offset` the one in the function. A frame
-   with no entry gets a value that no call has, so that it is not taken for the offset 0. The
-   comment in the first one that lists the pointers it may read changes with it.
-3. `crate: give the offset of each call in Frame`.
-4. In srepl, `offset` of `Frame` takes the one of swasm, in place of `None`.
-5. In sgleam, `page/offsets.rs`, which reads the line from the offset, serves the terminal too, and
-   `swasm/call_sites.rs` goes. The snapshots of a stack overflow with calls on two lines change,
-   and the item of its `PENDING.md` ends.
+1. `loader: keep the offset of each call`. In the fast interpreter with
+   `WASM_ENABLE_COPY_CALL_STACK`, `WASMFunction` gets `call_sites`, an array of
+   `{ code_end, offset }`, and its count, for `call`, `call_ref` and `call_indirect`. The loader adds
+   an entry at the end of the case of a call, in a traverse that emits, and drops them all in
+   `wasm_loader_ctx_reinit`. `finish_translation` hands the array over before it publishes
+   `code_compiled`, and the unload and `wasm_loader_ctx_destroy` free it.
 
-Steps 4 and 5 are in other repositories and wait for a push of swasm, as both name it by
-its revision.
+   `wasm_interp_copy_callstack` looks for `ip`, or for `import_call_ip` if it is NULL, with a binary
+   search for an exact `code_end`, and puts the offset in `module_offset`. `WASM_NO_OFFSET`,
+   `UINT32_MAX`, is for the innermost frame, which counts also when `skip_n` skips it, for a native
+   function, and in the classic interpreter. `func_offset` gets it always. The function now reads
+   the `WASMFunction` of each frame, its table and `load_addr`, which live as long as the module and
+   do not change after the function runs, so it stays safe in a signal handler. The comments that
+   list what it may read change with it, there, in `wasm_copy_callstack` and in `wasm_export.h`.
+2. `crate: give the offset of each call in Frame`.
+3. In srepl, `offset` of `Frame` takes the one of swasm, in place of `None`, with the docs and the
+   line of `PENDING.md` that say that swasm has none. srepl is at `e1487bb8`, so the new revision
+   also brings `Error::Limit`, which its `match` lacks, and another text for a module that is cut,
+   which one of its tests reads.
+4. In sgleam, `page/offsets.rs`, which reads the line from the offset, serves the terminal too, in a
+   place of its own, and `swasm/call_sites.rs` goes, with the `callee` that only it used. It works
+   in the REPL: each frame has the name of its program, and a call into another program needs
+   nothing more. No snapshot of today changes, as all of them have calls on one line. The item of
+   its `PENDING.md` ends. What a message shows when the lines do not repeat is "Decisions", 4. With
+   the new revision a tail call to another program takes no stack, so the test
+   `tail_calls_between_two_programs_overflow_the_stack` never ends, and changes.
+
+Steps 3 and 4 are in other repositories and wait for a push of swasm, as srepl names it by its
+revision.
 
 ## Tests
 
-- In the crate, a function with two calls to the same one, in both orders, gives the offset that
-  wasmparser gives to each call. The same for `call_ref`, `call_indirect`, and a call of an
-  import, of an instance and of the host.
-- A call with no result, with one that is dropped, with one that goes to a local and with several;
-  a call that ends a block, and one right before a `br`, where the loader joins instructions or
-  takes back some of the code.
-- A function that the loader traverses more than once: one larger than the first buffer, and one
-  with the copies of `local.get` of `copy_local_gets`.
-- The top frame, and the one that only tail calls, have no offset.
-- In a debug build, an assertion that each frame that made a call has an entry, as
-  `WASM_CHECK_GC_STACK_MAPS` does for the maps, run with `accept.py` over the programs of the
-  three compilers.
-- In sgleam, a test with the `size` above, seen failing first.
+- In the crate, each call of a function that calls the same one many times gives the offset that
+  wasmparser gives to it, for `call`, `call_ref` and `call_indirect`: with no result, with one that
+  is dropped, goes to a local or to the next instruction, and with several; one that ends a block,
+  an `if`, a loop or a `try_table`, and one right before a `br`.
+- A call of the host and one of another instance, also in an overflow that `catch_overflow` gets
+  inside the other instance.
+- A function that the loader traverses twice: one with more code than the first buffer takes, such
+  as a `br_table` with thousands of targets, and one with the copies of `local.get` of
+  `copy_local_gets`. Each was seen to get there.
+- The innermost frame has no offset, in an overflow of a function with parameters and of one
+  without, and after a call that returned. A tail call leaves the offset of the call of its caller.
+- In a debug build, an assertion in `STORE_RETURN_POINT` that the call has an entry, and that the
+  wasm has a call there. In the copy of the stack alone it would test nothing in `accept.py`, whose
+  programs do not copy it. In the prototype it held for the 825 programs of the three compilers.
+- In sgleam, a test with the `size` above, and one with `1 + size(...)`, seen failing first.
 
 ## Measurements
 
-Before and after, with the same build: the time and the memory of the load of the largest programs
-of `tests/programs`, translated as a whole and at the first call, and `run.py measure`, which
-should not change, as the loop is the same.
+"The cost" again with the final code, and `run.py measure`, which should not change, as the loop is
+the same.
 
 ## Decisions
 
@@ -130,5 +182,19 @@ Open, for the user:
 
 1. **`offset` is the one in the module, not in the function.** Recommended: srepl has it
    so, and wasmtime and the browsers give it so.
-2. **The table is always there in the crate, with no option.** Recommended: an option would save a few
-   kB and give a `Trap` with two forms.
+2. **The table is always there in the crate, with no option.** Recommended: an option would save
+   little, and give a `Trap` with two forms.
+3. **The C API and the classic interpreter stay as they are.** Recommended. `create_call_stack`,
+   which they use, gives in `func_offset` the place in `code_compiled` in the fast interpreter,
+   which means nothing to who has only the module, and the place after the call in the module in the
+   classic one. No project of the user reads it. To correct it takes a table in the classic
+   interpreter, a value of `wasm_frame_func_offset` and `wasm_frame_module_offset` for no offset,
+   and another way to test where an access out of bounds traps, which `trap-call-stack` reads from
+   there. It would go to `PENDING.md`.
+4. **What sgleam shows when the lines of a recursion do not repeat in order.** Today two calls of
+   one function on two lines have the same text, so they are a cycle of one. With the lines, a
+   recursion that takes one or the other by its data showed 100 calls in the prototype, and with
+   another number only one of the two lines, as the last two calls were equal. Recommended: look for
+   the cycle in the functions, and show each function of it once, with all its lines. The other
+   option is to look for it in the lines, as the page does today, and show the function with no line
+   when there is none.
