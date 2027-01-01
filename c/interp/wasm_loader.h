@@ -26,6 +26,8 @@ extern "C" {
  *
  * @param buf the byte buffer which contains the WASM binary data
  * @param size the size of the buffer
+ * @param linker who gives the values of the imports, or NULL to look for them
+ * by their names
  * @param error output of why it failed, or NULL
  *
  * @return return module loaded, NULL if failed
@@ -33,7 +35,7 @@ extern "C" {
 WASMModule *
 wasm_loader_load(uint8 *buf, uint32 size,
 #if WASM_ENABLE_MULTI_MODULE != 0
-                 bool main_module,
+                 bool main_module, struct WASMImportLinker *linker,
 #endif
                  const LoadArgs *args, WASMError *error);
 

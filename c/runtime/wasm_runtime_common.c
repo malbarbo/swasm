@@ -1092,9 +1092,12 @@ register_module_with_null_name(WASMModuleCommon *module_common,
 #endif
 }
 
-WASMModuleCommon *
-wasm_runtime_load_ex(uint8 *buf, uint32 size, const LoadArgs *args,
-                     WASMError *error)
+static WASMModuleCommon *
+load_module(uint8 *buf, uint32 size, const LoadArgs *args,
+#if WASM_ENABLE_MULTI_MODULE != 0
+            WASMImportLinker *linker,
+#endif
+            WASMError *error)
 {
     WASMModuleCommon *module_common = NULL;
     uint32 package_type;
@@ -1127,7 +1130,7 @@ wasm_runtime_load_ex(uint8 *buf, uint32 size, const LoadArgs *args,
     if (package_type == Wasm_Module_Bytecode) {
         module_common = (WASMModuleCommon *)wasm_load(buf, size,
 #if WASM_ENABLE_MULTI_MODULE != 0
-                                                      true,
+                                                      true, linker,
 #endif
                                                       args, error);
         if (module_common)
@@ -1145,6 +1148,38 @@ wasm_runtime_load_ex(uint8 *buf, uint32 size, const LoadArgs *args,
     /*TODO: use file name as name and register with name? */
     return register_module_with_null_name(module_common, error);
 }
+
+WASMModuleCommon *
+wasm_runtime_load_ex(uint8 *buf, uint32 size, const LoadArgs *args,
+                     WASMError *error)
+{
+    return load_module(buf, size, args,
+#if WASM_ENABLE_MULTI_MODULE != 0
+                       NULL,
+#endif
+                       error);
+}
+
+#if WASM_ENABLE_MULTI_MODULE != 0
+WASMModuleCommon *
+wasm_runtime_load_linked(uint8 *buf, uint32 size, const LoadArgs *args,
+                         wasm_link_import_t link, void *data, WASMError *error)
+{
+    WASMImportLinker linker = { link, data, 0 };
+
+    if (!link) {
+        wasm_set_error(error, WASM_ERROR_INVALID, LOAD_FAILED,
+                       "no function to link the imports with");
+        return NULL;
+    }
+    if (args && args->no_resolve) {
+        wasm_set_error(error, WASM_ERROR_INVALID, LOAD_FAILED,
+                       "the imports can not be linked later");
+        return NULL;
+    }
+    return load_module(buf, size, args, &linker, error);
+}
+#endif
 
 bool
 wasm_runtime_resolve_symbols(WASMModuleCommon *module)
@@ -6629,7 +6664,7 @@ wasm_runtime_load_depended_module(const WASMModuleCommon *parent_module,
     args.name = "";
     if (get_package_type(buffer, buffer_size) == Wasm_Module_Bytecode) {
         sub_module = (WASMModuleCommon *)wasm_load(buffer, buffer_size, false,
-                                                   &args, error);
+                                                   NULL, &args, error);
     }
     else if (get_package_type(buffer, buffer_size) == Wasm_Module_AoT) {
     }

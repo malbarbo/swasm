@@ -1237,12 +1237,33 @@ struct WASMModule {
     WASMCustomSection *custom_section_list;
 #endif
 
+#if WASM_ENABLE_MULTI_MODULE != 0
+    /* Whether the one that loaded the module gave the values of its imports.
+       Then no name of it has a meaning: see wasm_runtime_load_linked. */
+    bool is_linked_by_value;
+    /* who gives them, until the module is loaded */
+    struct WASMImportLinker *linker;
+#endif
+
     /* user defined name */
     WASMName name;
 
     /* Whether the underlying wasm binary buffer can be freed */
     bool is_binary_freeable;
 };
+
+/* Whether the runtime gives a meaning to some names of the imports and of the
+   exports of the module */
+static inline bool
+wasm_module_has_special_names(const WASMModule *module)
+{
+#if WASM_ENABLE_MULTI_MODULE != 0
+    return !module->is_linked_by_value;
+#else
+    (void)module;
+    return true;
+#endif
+}
 
 typedef struct BlockType {
     /* Block type may be expressed in one of two forms:

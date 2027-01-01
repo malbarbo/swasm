@@ -73,6 +73,21 @@ set_error_limit(WASMError *error, WASMLimit limit, const char *text)
         error->limit = limit;
 }
 
+#if WASM_ENABLE_MULTI_MODULE != 0
+static void
+set_error_no_import(WASMError *error)
+{
+    wasm_set_error(error, WASM_ERROR_NO_IMPORT, LOAD_FAILED, "unknown import");
+}
+
+static void
+set_error_import_type(WASMError *error)
+{
+    wasm_set_error(error, WASM_ERROR_IMPORT_TYPE, LOAD_FAILED,
+                   "incompatible import type");
+}
+#endif
+
 #define set_error_v(error, ...) \
     wasm_set_error(error, WASM_ERROR_INVALID, LOAD_FAILED, __VA_ARGS__)
 
@@ -3083,6 +3098,15 @@ wasm_loader_find_export(const WASMModule *module, WASMName module_name,
 }
 #endif
 
+#if WASM_ENABLE_MULTI_MODULE != 0 || WASM_ENABLE_LIBC_WASI != 0
+static bool
+is_wasi_module_name(WASMName name)
+{
+    return wasm_name_is(name, "wasi_unstable")
+           || wasm_name_is(name, "wasi_snapshot_preview1");
+}
+#endif
+
 #if WASM_ENABLE_MULTI_MODULE != 0
 /* What an import is linked to, by its index in the module that gives it */
 typedef struct ImportSource {
@@ -3090,14 +3114,72 @@ typedef struct ImportSource {
     uint32 index;
 } ImportSource;
 
-/* Finds the export of another module, which is loaded if it is not yet, that an
-   import has the names of */
+/* Asks who loads the module for the value of an import */
+static bool
+ask_import_value(const WASMModule *module, WASMName module_name, WASMName name,
+                 uint8 kind, WASMFuncType *func_type, WASMImportValue *value,
+                 WASMError *error)
+{
+    WASMImportLinker *linker = module->linker;
+    WASMImportRequest request;
+
+    request.index = linker->index++;
+    request.count = module->import_count;
+    request.module_name = module_name;
+    request.name = name;
+    request.kind = (wasm_import_export_kind_t)kind;
+    request.func_type = func_type;
+    if (!linker->link(&request, value, linker->data)) {
+        set_error_no_import(error);
+        return false;
+    }
+    return true;
+}
+
+/* Finds the export that is the value of an import of the kind */
+static bool
+find_export_value(const WASMModule *parent_module, WASMName module_name,
+                  uint8 kind, const WASMImportValue *value,
+                  ImportSource *source, WASMError *error)
+{
+    const WASMExport *export;
+
+    if (value->kind != WASM_VALUE_EXPORT
+        || !(export = wasm_loader_find_export(
+                 (WASMModule *)value->u.of_export.module, module_name,
+                 value->u.of_export.name, kind, NULL))) {
+        set_error_import_type(error);
+        return false;
+    }
+    source->module = (WASMModule *)value->u.of_export.module;
+    source->index = export->index;
+    if (!wasm_runtime_register_sub_module(
+            (const WASMModuleCommon *)parent_module, module_name,
+            (WASMModuleCommon *)source->module)) {
+        set_error_no_memory(error, "allocate memory failed");
+        return false;
+    }
+    return true;
+}
+
+/* Finds what gives an import that is not a function: what who loads the module
+   says, or the export of another module, which is loaded if it is not yet, with
+   the names of the import */
 static bool
 find_import_source(const WASMModule *parent_module, WASMName module_name,
                    WASMName name, uint8 kind, ImportSource *source,
                    WASMError *error)
 {
     const WASMExport *export;
+
+    if (parent_module->linker) {
+        WASMImportValue value;
+
+        return ask_import_value(parent_module, module_name, name, kind, NULL,
+                                &value, error)
+               && find_export_value(parent_module, module_name, kind, &value,
+                                    source, error);
+    }
 
     if (wasm_runtime_is_built_in_module(module_name)
         || !(source->module = (WASMModule *)wasm_runtime_load_depended_module(
@@ -3107,6 +3189,62 @@ find_import_source(const WASMModule *parent_module, WASMName module_name,
         return false;
     source->index = export->index;
     return true;
+}
+
+/* Links an import to the function of WASI with its names */
+static bool
+link_wasi_function(WASMModule *module, WASMFunctionImport *function,
+                   WASMError *error)
+{
+    /* for `_f` the lookup gives `f`, and no name of WASI begins so */
+    if (!is_wasi_module_name(function->module_name)
+        || (function->field_name.size > 0
+            && function->field_name.bytes[0] == '_')
+        || !wasm_runtime_is_import_func_linked(function->module_name,
+                                               function->field_name)) {
+        set_error_no_import(error);
+        return false;
+    }
+    function->func_ptr_linked = wasm_native_resolve_symbol(
+        function->module_name, function->field_name, function->func_type,
+        &function->signature, &function->attachment, &function->call_conv_raw);
+    if (!function->func_ptr_linked) {
+        set_error_import_type(error);
+        return false;
+    }
+#if WASM_ENABLE_LIBC_WASI != 0
+    module->import_wasi_api = true;
+#endif
+    return true;
+}
+
+/* Links an import to the value that who loads the module gives it */
+static bool
+link_function_value(WASMModule *module, WASMFunctionImport *function,
+                    WASMError *error)
+{
+    WASMImportValue value;
+    ImportSource source;
+
+    if (!ask_import_value(module, function->module_name, function->field_name,
+                          IMPORT_KIND_FUNC, function->func_type, &value, error))
+        return false;
+
+    switch (value.kind) {
+        case WASM_VALUE_FUNCTION:
+            function->func_ptr_linked = value.u.of_function.function;
+            function->attachment = value.u.of_function.attachment;
+            function->call_conv_raw = true;
+            return true;
+        case WASM_VALUE_WASI:
+            return link_wasi_function(module, function, error);
+        case WASM_VALUE_EXPORT:
+            break;
+    }
+    return find_export_value(module, function->module_name, EXPORT_KIND_FUNC,
+                             &value, &source, error)
+           && wasm_link_import_func(module, function, source.module,
+                                    source.index, error);
 }
 
 static WASMTable *
@@ -3126,7 +3264,7 @@ wasm_loader_resolve_table(const WASMModule *parent_module, WASMModule *module,
         const WASMTableImport *import = &module->import_tables[index].u.table;
 
         if (!import->import_module) {
-            set_error(error, "unknown import");
+            set_error_no_import(error);
             return NULL;
         }
         module = import->import_module;
@@ -3153,7 +3291,7 @@ wasm_loader_resolve_table(const WASMModule *parent_module, WASMModule *module,
         LOG_DEBUG("a table failed type check(%d-%d), expected(%d-%d)",
                   table->table_type.init_size, table->declared_max_size,
                   init_size, max_size);
-        set_error(error, "incompatible import type");
+        set_error_import_type(error);
         return NULL;
     }
 
@@ -3171,7 +3309,7 @@ wasm_loader_resolve_memory(WASMModule *module, uint32 index, uint32 mem_flag,
     if (index < module->import_memory_count) {
         memory = module->import_memories[index].u.memory.import_memory_linked;
         if (!memory) {
-            set_error(error, "unknown import");
+            set_error_no_import(error);
             return NULL;
         }
     }
@@ -3185,7 +3323,7 @@ wasm_loader_resolve_memory(WASMModule *module, uint32 index, uint32 mem_flag,
         LOG_DEBUG("a memory failed type check(%d-%d), expected(%d-%d)",
                   memory->init_page_count, memory->max_page_count,
                   init_page_count, max_page_count);
-        set_error(error, "incompatible import type");
+        set_error_import_type(error);
         return NULL;
     }
     return memory;
@@ -3208,7 +3346,7 @@ wasm_loader_resolve_global(const WASMModule *parent_module, WASMModule *module,
             &module->import_globals[index].u.global;
 
         if (!import->import_module) {
-            set_error(error, "unknown import");
+            set_error_no_import(error);
             return NULL;
         }
         module = import->import_module;
@@ -3238,7 +3376,7 @@ wasm_loader_resolve_global(const WASMModule *parent_module, WASMModule *module,
         LOG_DEBUG("a global failed type check(%d, %d), expected(%d, %d)",
                   global->type.val_type, global->type.is_mutable, type,
                   is_mutable);
-        set_error(error, "incompatible import type");
+        set_error_import_type(error);
         return NULL;
     }
     return global;
@@ -3260,7 +3398,7 @@ wasm_loader_resolve_tag(const WASMModule *parent_module, WASMModule *module,
         tag = module->import_tags[index].u.tag.import_tag_linked;
         tag_type = module->import_tags[index].u.tag.tag_type;
         if (!tag) {
-            set_error(error, "unknown import");
+            set_error_no_import(error);
             return NULL;
         }
     }
@@ -3283,7 +3421,7 @@ wasm_loader_resolve_tag(const WASMModule *parent_module, WASMModule *module,
                          module->type_count)) {
 #endif
         LOG_DEBUG("a tag failed the type check");
-        set_error(error, "incompatible import type");
+        set_error_import_type(error);
         return NULL;
     }
 
@@ -3294,7 +3432,7 @@ wasm_loader_resolve_tag(const WASMModule *parent_module, WASMModule *module,
 
 static bool
 load_function_import(const uint8 **p_buf, const uint8 *buf_end,
-                     const WASMModule *parent_module, WASMName sub_module_name,
+                     WASMModule *parent_module, WASMName sub_module_name,
                      WASMName function_name, WASMFunctionImport *function,
                      bool no_resolve, WASMError *error)
 {
@@ -3317,7 +3455,7 @@ load_function_import(const uint8 **p_buf, const uint8 *buf_end,
 #if WASM_ENABLE_GC != 0
     function->linked_func_type = function->func_type;
     function->linked_type_idx = function->type_idx;
-    function->linked_type_module = (WASMModule *)parent_module;
+    function->linked_type_module = parent_module;
 #endif
 
     function->module_name = sub_module_name;
@@ -3325,6 +3463,11 @@ load_function_import(const uint8 **p_buf, const uint8 *buf_end,
     function->attachment = NULL;
     function->signature = NULL;
     function->call_conv_raw = false;
+
+#if WASM_ENABLE_MULTI_MODULE != 0
+    if (parent_module->linker)
+        return link_function_value(parent_module, function, error);
+#endif
 
     /* lookup registered native symbols first */
     if (!no_resolve) {
@@ -3439,6 +3582,8 @@ load_table_import(const uint8 **p_buf, const uint8 *buf_end,
             table->import_index = source.index;
         }
     }
+    if (parent_module->linker && !table->import_module)
+        return false;
 #endif /* WASM_ENABLE_MULTI_MODULE != 0 */
 
     adjust_table_max_size(is_table64, declare_init_size,
@@ -3458,7 +3603,8 @@ load_table_import(const uint8 **p_buf, const uint8 *buf_end,
 
     /* (table (export "table") 10 20 funcref) */
     /* (table (export "table64") 10 20 funcref) */
-    if (wasm_name_is(sub_module_name, "spectest")) {
+    if (wasm_module_has_special_names(parent_module)
+        && wasm_name_is(sub_module_name, "spectest")) {
         const uint32 spectest_table_init_size = 10;
         const uint32 spectest_table_max_size = 20;
 
@@ -3610,10 +3756,13 @@ load_memory_import(const uint8 **p_buf, const uint8 *buf_end,
             declare_max_page_count = linked_memory->max_page_count;
         }
     }
+    if (parent_module->linker && !memory->import_module)
+        return false;
 #endif
 
     /* (memory (export "memory") 1 2) */
-    if (wasm_name_is(sub_module_name, "spectest")) {
+    if (wasm_module_has_special_names(parent_module)
+        && wasm_name_is(sub_module_name, "spectest")) {
         uint32 spectest_memory_init_page = 1;
         uint32 spectest_memory_max_page = 2;
 
@@ -3633,7 +3782,8 @@ load_memory_import(const uint8 **p_buf, const uint8 *buf_end,
     }
 #if WASM_ENABLE_WASI_TEST != 0
     /* a case in wasi-testsuite which imports ("foo" "bar") */
-    else if (wasm_name_is(sub_module_name, "foo")) {
+    else if (wasm_module_has_special_names(parent_module)
+             && wasm_name_is(sub_module_name, "foo")) {
         uint32 spectest_memory_init_page = 1;
         uint32 spectest_memory_max_page = 1;
 
@@ -3723,6 +3873,8 @@ load_tag_import(const uint8 **p_buf, const uint8 *buf_end,
             tag->import_tag_linked = linked_tag;
         }
     }
+    if (parent_module->linker && !tag->import_module)
+        goto fail;
 #endif
     /* store to module tag declarations */
     tag->attribute = declare_tag_attribute;
@@ -3799,8 +3951,9 @@ load_global_import(const uint8 **p_buf, const uint8 *buf_end,
     }
 
 #if WASM_ENABLE_LIBC_BUILTIN != 0
-    ret = wasm_native_lookup_libc_builtin_global(sub_module_name, global_name,
-                                                 global);
+    ret = wasm_module_has_special_names(parent_module)
+          && wasm_native_lookup_libc_builtin_global(sub_module_name,
+                                                    global_name, global);
     if (ret) {
         if (global->type.val_type != declare_type
             || global->type.is_mutable != declare_mutable) {
@@ -3826,6 +3979,8 @@ load_global_import(const uint8 **p_buf, const uint8 *buf_end,
             global->is_linked = true;
         }
     }
+    if (parent_module->linker && !global->import_module)
+        return false;
 #endif
 
     global->module_name = sub_module_name;
@@ -4229,12 +4384,13 @@ load_import_section(const uint8 *buf, const uint8 *buf_end, WASMModule *module,
 
 #if WASM_ENABLE_LIBC_WASI != 0
         import = module->import_functions;
-        for (i = 0; i < module->import_function_count; i++, import++) {
-            if (wasm_name_is(import->u.names.module_name, "wasi_unstable")
-                || wasm_name_is(import->u.names.module_name,
-                                "wasi_snapshot_preview1")) {
-                module->import_wasi_api = true;
-                break;
+        /* of the others, link_wasi_function says it */
+        if (wasm_module_has_special_names(module)) {
+            for (i = 0; i < module->import_function_count; i++, import++) {
+                if (is_wasi_module_name(import->u.names.module_name)) {
+                    module->import_wasi_api = true;
+                    break;
+                }
             }
         }
 #endif
@@ -6457,7 +6613,9 @@ load_from_sections(WASMModule *module, WASMSection *sections,
 
     /* Resolve auxiliary data/stack/heap info and reset memory info */
     export = module->exports;
-    for (i = 0; i < module->export_count; i++, export ++) {
+    for (i = 0;
+         wasm_module_has_special_names(module) && i < module->export_count;
+         i++, export ++) {
         if (export->kind == EXPORT_KIND_GLOBAL) {
             if (wasm_name_is(export->name, "__heap_base")) {
                 if (export->index < module->import_global_count) {
@@ -6993,11 +7151,11 @@ fail:
  * https://github.com/WebAssembly/WASI/blob/main/design/application-abi.md
  */
 static bool
-check_wasi_abi_compatibility(const WASMModule *module,
+check_wasi_entry_points(const WASMModule *module,
 #if WASM_ENABLE_MULTI_MODULE != 0
-                             bool main_module,
+                        bool main_module,
 #endif
-                             WASMError *error)
+                        WASMError *error)
 {
     /**
      * The ABI is only of the modules that import wasi APIs. In the others,
@@ -7025,7 +7183,7 @@ check_wasi_abi_compatibility(const WASMModule *module,
      */
     /* clang-format on */
 
-    WASMExport *initialize = NULL, *memory = NULL, *start = NULL;
+    WASMExport *initialize = NULL, *start = NULL;
     uint32 import_function_count = module->import_function_count;
     WASMFuncType *func_type;
 
@@ -7098,10 +7256,16 @@ check_wasi_abi_compatibility(const WASMModule *module,
      * it is ok a reactor acts as a main module,
      * so skip the check about (with `_initialize`)
      */
+    return true;
+}
 
-    memory = wasm_loader_find_export(module, wasm_name_of(""),
-                                     wasm_name_of("memory"), EXPORT_KIND_MEMORY,
-                                     error);
+/* Whether a module that imports from WASI exports its memory */
+static bool
+check_wasi_memory(const WASMModule *module, WASMError *error)
+{
+    const WASMExport *memory = wasm_loader_find_export(
+        module, wasm_name_of(""), wasm_name_of("memory"), EXPORT_KIND_MEMORY,
+        error);
     if (!memory
 #if WASM_ENABLE_LIB_WASI_THREADS != 0
         /*
@@ -7128,7 +7292,7 @@ check_wasi_abi_compatibility(const WASMModule *module,
 WASMModule *
 wasm_loader_load(uint8 *buf, uint32 size,
 #if WASM_ENABLE_MULTI_MODULE != 0
-                 bool main_module,
+                 bool main_module, struct WASMImportLinker *linker,
 #endif
                  const LoadArgs *args, WASMError *error)
 {
@@ -7142,17 +7306,28 @@ wasm_loader_load(uint8 *buf, uint32 size,
     module->load_size = size;
 #endif
 
+#if WASM_ENABLE_MULTI_MODULE != 0
+    module->is_linked_by_value = linker != NULL;
+    module->linker = linker;
+#endif
     if (!load(buf, size, module, args, error)) {
         goto fail;
     }
+#if WASM_ENABLE_MULTI_MODULE != 0
+    module->linker = NULL;
+#endif
 
 #if WASM_ENABLE_LIBC_WASI != 0
     /* Check the WASI application ABI */
-    if (!check_wasi_abi_compatibility(module,
+    if (wasm_module_has_special_names(module)
+        && !check_wasi_entry_points(module,
 #if WASM_ENABLE_MULTI_MODULE != 0
-                                      main_module,
+                                    main_module,
 #endif
-                                      error)) {
+                                    error)) {
+        goto fail;
+    }
+    if (module->import_wasi_api && !check_wasi_memory(module, error)) {
         goto fail;
     }
 #endif

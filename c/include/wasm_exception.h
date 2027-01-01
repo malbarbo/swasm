@@ -137,7 +137,11 @@ typedef enum WASMErrorKind {
     /* the code of the module stopped, or a segment or a constant before it */
     WASM_ERROR_TRAP,
     /* a valid module that passes a limit of the loader */
-    WASM_ERROR_LIMIT
+    WASM_ERROR_LIMIT,
+    /* there is no value for an import: of wasm_runtime_load_linked */
+    WASM_ERROR_NO_IMPORT,
+    /* the value of an import is not of its type: of wasm_runtime_load_linked */
+    WASM_ERROR_IMPORT_TYPE
 } WASMErrorKind;
 
 /* A limit of the loader, which the specification does not have */

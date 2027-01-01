@@ -563,10 +563,20 @@ wasm_get_func_code_end(WASMFunctionInstance *func)
 #endif
 }
 
+#if WASM_ENABLE_MULTI_MODULE != 0
+/* Who gives the values of the imports of a module */
+typedef struct WASMImportLinker {
+    wasm_link_import_t link;
+    void *data;
+    /* the index of the next import */
+    uint32 index;
+} WASMImportLinker;
+#endif
+
 WASMModule *
 wasm_load(uint8 *buf, uint32 size,
 #if WASM_ENABLE_MULTI_MODULE != 0
-          bool main_module,
+          bool main_module, struct WASMImportLinker *linker,
 #endif
           const LoadArgs *args, WASMError *error);
 
@@ -582,6 +592,13 @@ wasm_resolve_symbols(WASMModule *module);
 bool
 wasm_resolve_import_func(const WASMModule *module,
                          WASMFunctionImport *function);
+
+#if WASM_ENABLE_MULTI_MODULE != 0
+/* Links an import of module to the function `index` of sub_module */
+bool
+wasm_link_import_func(const WASMModule *module, WASMFunctionImport *function,
+                      WASMModule *sub_module, uint32 index, WASMError *error);
+#endif
 
 WASMModuleInstance *
 wasm_instantiate(WASMModule *module, WASMModuleInstance *parent,

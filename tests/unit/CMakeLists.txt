@@ -62,6 +62,7 @@ foreach(_suite
     linear-memory/memory32-hw
     linear-memory/memory32-sw
     linear-memory/memory64-sw
+    link-by-value
     loader-checks
     many-local-copies
     mem-alloc/base

@@ -354,6 +354,8 @@ find_exported_function(const WASMModule *module, const char *name,
 {
     uint32 i;
 
+    if (!wasm_module_has_special_names(module))
+        return (uint32)-1;
     for (i = 0; i < module->export_count; i++) {
         const WASMExport *export = &module->exports[i];
         const WASMFuncType *type;

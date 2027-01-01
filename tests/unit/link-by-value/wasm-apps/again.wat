@@ -1,0 +1,18 @@
+;; Exports again each thing it imports, under another name
+(module
+  (import "x" "x" (global $global (mut i32)))
+  (import "x" "x" (table $table 2 4 funcref))
+  (import "x" "x" (memory $memory 1 2))
+  (import "x" "x" (tag $tag (param i32)))
+  (import "x" "x" (func $seven (result i32)))
+  (import "x" "x" (func $nine (result i32)))
+  (import "x" "x" (func $throw))
+  (import "x" "x" (func $host (result i32)))
+  (export "again global" (global $global))
+  (export "again table" (table $table))
+  (export "again memory" (memory $memory))
+  (export "again tag" (tag $tag))
+  (export "again seven" (func $seven))
+  (export "again nine" (func $nine))
+  (export "again throw" (func $throw))
+  (export "again host" (func $host)))

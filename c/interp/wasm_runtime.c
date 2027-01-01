@@ -50,13 +50,13 @@ set_error_trap(WASMError *error, WASMExceptionId id)
 WASMModule *
 wasm_load(uint8 *buf, uint32 size,
 #if WASM_ENABLE_MULTI_MODULE != 0
-          bool main_module,
+          bool main_module, struct WASMImportLinker *linker,
 #endif
           const LoadArgs *name, WASMError *error)
 {
     return wasm_loader_load(buf, size,
 #if WASM_ENABLE_MULTI_MODULE != 0
-                            main_module,
+                            main_module, linker,
 #endif
                             name, error);
 }
@@ -183,12 +183,14 @@ wasm_resolve_function(const WASMModule *parent_module, WASMModule *module,
                          (WASMType *)target_function_type, module->types,
                          module->type_count)) {
 #endif
-        set_error(error, "incompatible import type");
+        wasm_set_error(error, WASM_ERROR_IMPORT_TYPE, LOAD_FAILED,
+                       "incompatible import type");
         return false;
     }
 
     if (!function && !native) {
-        set_error(error, "unknown import");
+        wasm_set_error(error, WASM_ERROR_NO_IMPORT, LOAD_FAILED,
+                       "unknown import");
         return false;
     }
 
@@ -257,6 +259,16 @@ link_import_func(const WASMModule *module, WASMFunctionImport *function,
     function->linked_type_module = (WASMModule *)defining_module;
 #endif
     return true;
+}
+
+bool
+wasm_link_import_func(const WASMModule *module, WASMFunctionImport *function,
+                      WASMModule *sub_module, uint32 index, WASMError *error)
+{
+    const ResolvingImport resolving = { function, NULL, 1 };
+
+    return link_import_func(module, function, sub_module, index, &resolving,
+                            error);
 }
 
 /* Resolves the import of module, or, with resolving set, the import of a
@@ -2464,6 +2476,9 @@ execute_post_instantiate_functions(WASMModuleInstance *module_inst,
                                    bool is_sub_inst, WASMExecEnv *exec_env_main)
 {
     WASMFunctionInstance *start_func = module_inst->e->start_function;
+    /* whether it also calls some exports by their names */
+    bool calls_exports =
+        !is_sub_inst && wasm_module_has_special_names(module_inst->module);
     WASMFunctionInstance *initialize_func = NULL;
     WASMFunctionInstance *post_inst_func = NULL;
     WASMFunctionInstance *call_ctors_func = NULL;
@@ -2483,7 +2498,7 @@ execute_post_instantiate_functions(WASMModuleInstance *module_inst,
      * the environment at most once, and that none of their other exports
      * are accessed before that call.
      */
-    if (!is_sub_inst && module->import_wasi_api) {
+    if (calls_exports && module->import_wasi_api) {
         initialize_func = lookup_post_instantiate_func(
             module_inst, wasm_name_of("_initialize"));
     }
@@ -2491,7 +2506,7 @@ execute_post_instantiate_functions(WASMModuleInstance *module_inst,
 
     /* Execute possible "__post_instantiate" function if wasm app is
        compiled by emsdk's early version */
-    if (!is_sub_inst) {
+    if (calls_exports) {
         post_inst_func = lookup_post_instantiate_func(
             module_inst, wasm_name_of("__post_instantiate"));
     }
@@ -2499,7 +2514,7 @@ execute_post_instantiate_functions(WASMModuleInstance *module_inst,
 #if WASM_ENABLE_BULK_MEMORY != 0
     /* Only execute the memory init function for main instance since
        the data segments will be dropped once initialized */
-    if (!is_sub_inst
+    if (calls_exports
 #if WASM_ENABLE_LIBC_WASI != 0
         && !module->import_wasi_api
 #endif

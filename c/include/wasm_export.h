@@ -651,6 +651,79 @@ WASM_RUNTIME_API_EXTERN wasm_module_t
 wasm_runtime_load_ex(uint8_t *buf, uint32_t size, const LoadArgs *args,
                      WASMError *error);
 
+/* An import of a module that wasm_runtime_load_linked is loading. The names
+   live as long as the module. */
+typedef struct WASMImportRequest {
+    /* its place among all the imports of the module, which are count */
+    uint32_t index;
+    uint32_t count;
+    WASMName module_name;
+    WASMName name;
+    wasm_import_export_kind_t kind;
+    /* of a function, or NULL */
+    wasm_func_type_t func_type;
+} WASMImportRequest;
+
+typedef enum WASMImportValueKind {
+    /* what another module exports */
+    WASM_VALUE_EXPORT,
+    /* a function of the host */
+    WASM_VALUE_FUNCTION,
+    /* the function of WASI with the two names of the import */
+    WASM_VALUE_WASI
+} WASMImportValueKind;
+
+/* The value of an import */
+typedef struct WASMImportValue {
+    WASMImportValueKind kind;
+    union {
+        struct {
+            /* loaded, and not unloaded before the one that imports */
+            wasm_module_t module;
+            /* not read after the wasm_link_import_t returns */
+            WASMName name;
+        } of_export;
+        struct {
+            /* called as one of wasm_runtime_register_natives_raw. Its type is
+               taken to be the one of the import. */
+            void *function;
+            /* what wasm_runtime_get_function_attachment gives */
+            void *attachment;
+        } of_function;
+    } u;
+} WASMImportValue;
+
+/**
+ * Give the value of an import. The runtime holds no lock when it calls it.
+ *
+ * @param request the import
+ * @param value where the value goes
+ * @param data what wasm_runtime_load_linked got
+ *
+ * @return false if there is none
+ */
+typedef bool (*wasm_link_import_t)(const WASMImportRequest *request,
+                                   WASMImportValue *value, void *data);
+
+/**
+ * Load a WASM module whose imports get the values that `link` gives, and not
+ * what has their names. Only in a build with SWASM_BUILD_MULTI_MODULE.
+ *
+ * `link` is called once for each import, in the order of the module, until one
+ * fails. The load fails with WASM_ERROR_NO_IMPORT if it returns false, or if
+ * WASI does not have the function, and with WASM_ERROR_IMPORT_TYPE if the value
+ * is not of the type of the import.
+ *
+ * No name of an import or of an export of the module has a meaning for the
+ * runtime, such as `_initialize`, `__heap_base` or `malloc`, but for the memory
+ * `memory`, which a module that imports from WASI has to export.
+ *
+ * @param args as for wasm_runtime_load_ex, without no_resolve
+ */
+WASM_RUNTIME_API_EXTERN wasm_module_t
+wasm_runtime_load_linked(uint8_t *buf, uint32_t size, const LoadArgs *args,
+                         wasm_link_import_t link, void *data, WASMError *error);
+
 /**
  * Resolve symbols for a previously loaded WASM module. Only useful when the
  * module was loaded with LoadArgs::no_resolve set to true
