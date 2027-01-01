@@ -182,12 +182,13 @@ has, as today.
 - A module that passes one of the limits gives `Error::Limit`, and one that passes only those of
   wasmparser runs.
 - The text of `Error::Invalid` is that of the C where it was that of wasmparser.
+- A module with a group of imports is refused.
 - The error is of the first import that is refused. Today a missing function of the host comes
   before an export of another type, in any order.
 
 **Groups of imports.** Today `relink.rs` also turns a group of imports of one module, of the
-proposal of compact imports, into single ones, and such a module runs. The C does not read them.
-See the decision.
+proposal of compact imports, into single ones, and such a module runs. The C does not read them,
+so the module is refused (decision 1).
 
 ## Steps
 
@@ -204,8 +205,8 @@ Each is a commit, or more, that passes the checks.
    C, still read by wasmparser. What the tests of `relink.rs` check goes to `tests/api`, over what
    a module sees: each name with a meaning, a wrong count of values, also with no import, and a
    function of the host with another type. New ones: each limit through a `Session`, in place of
-   the test of `process.rs`, two sessions with the same names on two threads, and imports from
-   `env`, `spectest` and the empty name. Two tests of `tests/api/link.rs` change, as they have the
+   the test of `process.rs`, two sessions with the same names on two threads, imports from
+   `env`, `spectest` and the empty name, and a group of imports, which is refused. Two tests of `tests/api/link.rs` change, as they have the
    text of wasmparser: `a_module_that_is_not_valid_is_refused` and
    `bytes_after_the_last_entry_of_a_section_are_refused`.
 4. Crate: the reader of the name section, compared in a test with the one of wasmparser over the
@@ -224,11 +225,9 @@ in the whole list before it adds it, and `get_linked_inst` goes through the inst
 
 ## Decisions
 
-1. Whether a module with a group of imports is still accepted. Such a module runs today, and a
-   test of `relink.rs` has one.
-   - To refuse it, as `invalid import kind` (recommended). The proposal is off by default in
-     wasmparser, and `wat` writes a group only for the syntax of the proposal. The suites of the
-     specification and the programs of the three compilers have none: they load with the C alone,
-     which refuses it.
-   - To teach `load_import_section` to read it, in its two passes, for every build. It is a
-     feature of its own, with its tests, and can come in a later plan.
+1. Decided by the user on 2027-01-01: a module with a group of imports is refused, as `invalid
+   import kind`. The proposal is off by default in wasmparser, and `wat` writes a group only for
+   its syntax. The suites of the specification and the programs of the three compilers have none:
+   they load with the C alone, which refuses it. The other option was to teach
+   `load_import_section` to read it, in its two passes, for every build. It is a feature of its
+   own, with its tests, and can come in a later plan.
