@@ -3293,15 +3293,16 @@ wasm_runtime_init_wasi(WASMModuleInstanceCommon *module_inst,
     addr_pool_inited = true;
 
     /* Prepopulate curfds with stdin, stdout, and stderr file descriptors. */
-    os_file_handle stdio[] = { os_convert_stdin_handle(stdinfd),
-                               os_convert_stdout_handle(stdoutfd),
-                               os_convert_stderr_handle(stderrfd) };
     static const char *const stdio_errors[] = { "cannot use the stdin",
                                                 "cannot use the stdout",
                                                 "cannot use the stderr" };
     for (i = 0; i < 3; i++) {
-        code = os_is_handle_valid(&stdio[i])
-                   ? fd_table_insert_existing(curfds, i, stdio[i], true)
+        /* One at a time: the table owns it before the next one is made */
+        file_handle = i == 0   ? os_convert_stdin_handle(stdinfd)
+                      : i == 1 ? os_convert_stdout_handle(stdoutfd)
+                               : os_convert_stderr_handle(stderrfd);
+        code = os_is_handle_valid(&file_handle)
+                   ? fd_table_insert_existing(curfds, i, file_handle, true)
                    : __WASI_EBADF;
         if (code != __WASI_ESUCCESS) {
             wasm_set_error(error, kind_of_wasi_error(code), "", "%s",

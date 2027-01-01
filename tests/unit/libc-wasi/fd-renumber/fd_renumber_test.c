@@ -29,10 +29,14 @@ static char g_exec_env_storage;
 /* Every fd is a regular file unless a test changes this. */
 static __wasi_filetype_t g_filetype = __WASI_FILETYPE_REGULAR_FILE;
 
+/* The handle that os_fstat refuses */
+static os_file_handle g_broken = -1;
+
 __wasi_errno_t
 __wrap_os_fstat(os_file_handle handle, struct __wasi_filestat_t *buf)
 {
-    (void)handle;
+    if (handle == g_broken)
+        return __WASI_EIO;
     memset(buf, 0, sizeof(*buf));
     buf->st_filetype = g_filetype;
     return __WASI_ESUCCESS;
@@ -59,10 +63,42 @@ __wrap_os_isatty(os_file_handle handle)
 /* The last handle that was closed */
 static os_file_handle g_closed = -1;
 
+/* The handles of the stdio that were made and not closed. On Windows each of
+   them has memory of its own. */
+static int g_open_stdio = 0;
+
+/* The first of them. os_fstat is not asked of 0, 1 and 2. */
+#define STDIO 200
+
+os_file_handle
+__wrap_os_convert_stdin_handle(os_raw_file_handle raw)
+{
+    (void)raw;
+    g_open_stdio++;
+    return STDIO + 0;
+}
+
+os_file_handle
+__wrap_os_convert_stdout_handle(os_raw_file_handle raw)
+{
+    (void)raw;
+    g_open_stdio++;
+    return STDIO + 1;
+}
+
+os_file_handle
+__wrap_os_convert_stderr_handle(os_raw_file_handle raw)
+{
+    (void)raw;
+    g_open_stdio++;
+    return STDIO + 2;
+}
+
 __wasi_errno_t
 __wrap_os_close(os_file_handle handle, bool is_stdio)
 {
-    (void)is_stdio;
+    if (is_stdio)
+        g_open_stdio--;
     g_closed = handle;
     return __WASI_ESUCCESS;
 }
@@ -271,6 +307,47 @@ test_insert_NoRandomNumber_ClosesTheHandle(void **state)
     assert_int_equal(g_closed, 100);
 }
 
+/* A start that one of the stdio stops closes each of them that it made. */
+static void
+test_start_BrokenStdio_ClosesTheStdio(void **state)
+{
+    /* (import "wasi_snapshot_preview1" "fd_close"
+         (func (param i32) (result i32)))
+       (memory (export "memory") 1) */
+    static const uint8_t wasm[] = "\0asm\1\0\0\0"
+                                  "\x01\x06\x01\x60\x01\x7f\x01\x7f"
+                                  "\x02\x23\x01\x16wasi_snapshot_preview1\x08"
+                                  "fd_close\x00\x00"
+                                  "\x05\x03\x01\x00\x01"
+                                  "\x07\x0a\x01\x06memory\x02\x00";
+    static const char *const errors[] = { "cannot use the stdin",
+                                          "cannot use the stdout",
+                                          "cannot use the stderr" };
+    uint8_t buf[sizeof(wasm) - 1];
+    WASMError error = { 0 };
+    wasm_module_t module;
+    wasm_module_inst_t inst;
+
+    (void)state;
+    memcpy(buf, wasm, sizeof(buf));
+    assert_true(wasm_runtime_init());
+    module = wasm_runtime_load(buf, sizeof(buf), &error);
+    assert_non_null(module);
+
+    for (int i = 0; i < 3; i++) {
+        g_broken = STDIO + i;
+        g_open_stdio = 0;
+        inst = wasm_runtime_instantiate(module, 8192, 0, &error);
+        g_broken = -1;
+        assert_null(inst);
+        assert_non_null(strstr(error.text, errors[i]));
+        assert_int_equal(g_open_stdio, 0);
+    }
+
+    wasm_runtime_unload(module);
+    wasm_runtime_destroy();
+}
+
 int
 main(void)
 {
@@ -291,6 +368,7 @@ main(void)
         cmocka_unit_test_setup_teardown(
             test_insert_NoRandomNumber_ClosesTheHandle, fixture_setup,
             fixture_teardown),
+        cmocka_unit_test(test_start_BrokenStdio_ClosesTheStdio),
     };
 
     return cmocka_run_group_tests(tests, NULL, NULL);
