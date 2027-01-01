@@ -1810,16 +1810,7 @@ wasm_runtime_get_export_global_inst(WASMModuleInstanceCommon *const module_inst,
                     &e->globals[wasm_export->index];
                 global_inst->kind = val_type_to_val_kind(global->type);
                 global_inst->is_mutable = global->is_mutable;
-#if WASM_ENABLE_MULTI_MODULE == 0
-                global_inst->global_data =
-                    wasm_module_inst->global_data + global->data_offset;
-#else
-                global_inst->global_data =
-                    global->import_global_inst
-                        ? global->import_module_inst->global_data
-                              + global->import_global_inst->data_offset
-                        : wasm_module_inst->global_data + global->data_offset;
-#endif
+                global_inst->global_data = global->data;
                 return true;
             }
         }
@@ -5934,14 +5925,13 @@ interp_mark_all_externrefs(WASMModuleInstance *module_inst)
 {
     uint32 i, j, externref_idx;
     table_elem_type_t *table_data;
-    uint8 *global_data = module_inst->global_data;
     WASMGlobalInstance *global;
     WASMTableInstance *table;
 
     global = module_inst->e->globals;
     for (i = 0; i < module_inst->e->global_count; i++, global++) {
         if (global->type == VALUE_TYPE_EXTERNREF) {
-            externref_idx = *(uint32 *)(global_data + global->data_offset);
+            externref_idx = *(uint32 *)global->data;
             mark_externref(externref_idx);
         }
     }

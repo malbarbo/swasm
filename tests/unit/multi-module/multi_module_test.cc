@@ -349,3 +349,26 @@ TEST_F(FailingAllocTest, a_sub_module_that_is_no_module)
         "WASM module load failed: the sub module m is not a WASM module");
     wasm_runtime_unload(module);
 }
+
+/* An object of the host in a global of another module */
+class ExternrefTest : public MultiModuleTest
+{
+  protected:
+    void SetUp() override { start("externref"); }
+};
+
+TEST_F(ExternrefTest, the_object_of_a_global_of_another_module)
+{
+    int object;
+    void *given = &object, *found = nullptr;
+    uint32_t args[2], index;
+
+    ASSERT_TRUE(wasm_externref_obj2ref(inst, &object, &index));
+    memcpy(args, &given, sizeof(given));
+    ASSERT_TRUE(wasm_runtime_call_wasm(
+        exec_env, wasm_runtime_lookup_function(inst, wasm_name_of("keep")), 2,
+        args));
+    wasm_externref_reclaim(inst);
+    EXPECT_TRUE(wasm_externref_ref2obj(index, &found));
+    EXPECT_EQ(found, &object);
+}

@@ -979,14 +979,7 @@ lookup_export_global(WASMModuleInstanceCommon *module_inst, WASMName name,
 #if WASM_ENABLE_GC != 0
             *p_ref_type = global->ref_type;
 #endif
-#if WASM_ENABLE_MULTI_MODULE != 0
-            if (global->import_global_inst) {
-                *p_data = (uint32 *)(global->import_module_inst->global_data
-                                     + global->import_global_inst->data_offset);
-                return true;
-            }
-#endif
-            *p_data = (uint32 *)(inst->global_data + global->data_offset);
+            *p_data = (uint32 *)global->data;
             return true;
         }
     }

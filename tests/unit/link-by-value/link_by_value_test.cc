@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "failing_allocator.h"
+#include "gc_export.h"
 #include "loaded_module.h"
 #include "module_bytes.h"
 #include "name_text.h"
@@ -503,4 +504,42 @@ TEST_F(LinkByValueTest, arguments_that_are_refused)
                                        nullptr, link, this, &error),
               nullptr);
     EXPECT_EQ(error.kind, WASM_ERROR_INVALID);
+}
+
+static void
+count_finalizer(const wasm_obj_t, void *count)
+{
+    ++*(int *)count;
+}
+
+static int finalized;
+
+static void
+watch(wasm_exec_env_t exec_env, uint64_t *args)
+{
+    wasm_obj_set_gc_finalizer(exec_env, *(wasm_obj_t *)args, count_finalizer,
+                              &finalized);
+}
+
+/* An object lives for as long as the global has it, and no more, in the
+   instance that imports the global too */
+TEST_F(LinkByValueTest, the_object_of_a_global_of_another_module)
+{
+    wasm_module_t owner = load("object_owner", {});
+    ASSERT_NE(owner, nullptr) << error.text;
+
+    WASMImportValue watcher = host_function();
+    watcher.u.of_function.function = (void *)watch;
+    wasm_module_inst_t user = instantiate(
+        load("object_user", { export_of(owner, "object"),
+                              export_of(owner, "forget"), watcher }));
+    ASSERT_NE(user, nullptr) << error.text;
+
+    finalized = 0;
+    call(user, "watch");
+    call(user, "fill");
+    EXPECT_EQ(finalized, 0);
+    call(user, "forget");
+    call(user, "fill");
+    EXPECT_EQ(finalized, 1);
 }

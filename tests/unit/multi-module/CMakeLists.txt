@@ -46,6 +46,8 @@ unit_test_copy_wasm_files(multi_module_test
         ${CMAKE_CURRENT_SOURCE_DIR}/wasm-apps/cycle_b.wasm
         ${CMAKE_CURRENT_SOURCE_DIR}/wasm-apps/command.wasm
         ${CMAKE_CURRENT_SOURCE_DIR}/wasm-apps/command_user.wasm
+        ${CMAKE_CURRENT_SOURCE_DIR}/wasm-apps/externref_lib.wasm
+        ${CMAKE_CURRENT_SOURCE_DIR}/wasm-apps/externref.wasm
         ${LINKED_TEST_MODULES}
   DEST_DIR ${CMAKE_CURRENT_BINARY_DIR}
 )

@@ -32,4 +32,11 @@ foreach(name lib again user env names wasi wasi_start)
   )
 endforeach()
 
+# wat2wasm does not read the types of the GC
+unit_test_copy_wasm_files(link_by_value_test
+  FILES ${CMAKE_CURRENT_SOURCE_DIR}/wasm-apps/object_owner.wasm
+        ${CMAKE_CURRENT_SOURCE_DIR}/wasm-apps/object_user.wasm
+  DEST_DIR ${CMAKE_CURRENT_BINARY_DIR}
+)
+
 gtest_discover_tests(link_by_value_test)

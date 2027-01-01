@@ -334,7 +334,7 @@ find_fuel(const WASMModuleInstance *instance)
     global = &instance->e->globals[last->index];
     if (global->type != VALUE_TYPE_I32 || !global->is_mutable)
         return NULL;
-    return (uint32 *)(instance->global_data + global->data_offset);
+    return (uint32 *)global->data;
 }
 
 static void
@@ -375,10 +375,7 @@ run_instance(struct Record *record, WASMModuleInstance *instance,
                     &instance->e->globals[export->index];
 
                 write_text(record, "global %u:", i);
-                write_cells(
-                    record,
-                    (uint32 *)(instance->global_data + global->data_offset),
-                    global->type);
+                write_cells(record, (uint32 *)global->data, global->type);
                 break;
             }
             case EXPORT_KIND_MEMORY:

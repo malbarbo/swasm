@@ -501,8 +501,7 @@ memory_instantiate(WASMModuleInstance *module_inst, WASMModuleInstance *parent,
                 global_idx = module->aux_heap_base_global_index;
                 bh_assert(module_inst->e->globals
                           && global_idx < module_inst->e->global_count);
-                global_addr = module_inst->global_data
-                              + module_inst->e->globals[global_idx].data_offset;
+                global_addr = module_inst->e->globals[global_idx].data;
 #if WASM_ENABLE_MEMORY64 != 0
                 if (memory->is_memory64) {
                     /* For memory64, the global value should be i64 */
@@ -2201,7 +2200,7 @@ globals_instantiate(WASMModule *module, WASMModuleInstance *module_inst,
                     const CApiGlobalImport *c_api_imports, WASMError *error)
 {
     WASMImport *import;
-    uint32 global_data_offset = 0;
+    uint8 *data = module_inst->global_data;
     uint32 i, global_count = module->import_global_count + module->global_count;
     uint64 total_size = sizeof(WASMGlobalInstance) * (uint64)global_count;
     WASMGlobalInstance *globals, *global;
@@ -2222,28 +2221,18 @@ globals_instantiate(WASMModule *module, WASMModuleInstance *module_inst,
 #endif
 #if WASM_ENABLE_MULTI_MODULE != 0
         if (global_import->import_module) {
-            if (!(global->import_module_inst = get_sub_module_inst(
-                      module_inst, global_import->import_module))) {
+            WASMModuleInstance *sub_module_inst =
+                get_sub_module_inst(module_inst, global_import->import_module);
+
+            if (!sub_module_inst) {
                 set_error(error, "unknown global");
                 goto fail;
             }
 
-            global->import_global_inst = global->import_module_inst->e->globals
-                                         + global_import->import_index;
-            /* A global the sub module imports and exports again is the one
-               of the module it is defined in */
-            if (global->import_global_inst->import_global_inst) {
-                WASMGlobalInstance *reexported = global->import_global_inst;
-
-                global->import_module_inst = reexported->import_module_inst;
-                global->import_global_inst = reexported->import_global_inst;
-            }
-
-            /* The linked module instance has been initialized, we
-               just need to copy the value. */
-            bh_memcpy_s(&global->initial_value, sizeof(WASMValue),
-                        global->import_module_inst->global_data
-                            + global->import_global_inst->data_offset,
+            /* The linked module instance has been initialized */
+            global->data =
+                sub_module_inst->e->globals[global_import->import_index].data;
+            bh_memcpy_s(&global->initial_value, sizeof(WASMValue), global->data,
                         wasm_value_type_size(global->type));
         }
         else
@@ -2262,9 +2251,10 @@ globals_instantiate(WASMModule *module, WASMModuleInstance *module_inst,
                                           global_import->field_name);
                 goto fail;
             }
+            global->data = data;
         }
-        global->data_offset = global_data_offset;
-        global_data_offset += wasm_value_type_size(global->type);
+        /* a linked one has a place too, which nothing uses */
+        data += wasm_value_type_size(global->type);
 
         global++;
     }
@@ -2275,8 +2265,8 @@ globals_instantiate(WASMModule *module, WASMModuleInstance *module_inst,
 
         global->type = module->globals[i].type.val_type;
         global->is_mutable = module->globals[i].type.is_mutable;
-        global->data_offset = global_data_offset;
-        global_data_offset += wasm_value_type_size(global->type);
+        global->data = data;
+        data += wasm_value_type_size(global->type);
 #if WASM_ENABLE_GC != 0
         global->ref_type = module->globals[i].ref_type;
 #endif
@@ -2300,8 +2290,7 @@ globals_instantiate(WASMModule *module, WASMModuleInstance *module_inst,
     }
 
     bh_assert((uint32)(global - globals) == global_count);
-    bh_assert(global_data_offset <= module->global_data_size);
-    (void)module_inst;
+    bh_assert(data <= module_inst->global_data + module->global_data_size);
     return globals;
 fail:
     wasm_runtime_free(globals);
@@ -2943,13 +2932,11 @@ wasm_global_traverse_gc_rootset(WASMModuleInstance *module_inst, void *heap)
 {
     WASMGlobalInstance *global = module_inst->e->globals;
     WASMGlobalInstance *global_end = global + module_inst->e->global_count;
-    uint8 *global_data = module_inst->global_data;
     WASMObjectRef gc_obj;
 
     while (global < global_end) {
         if (wasm_is_type_reftype(global->type)) {
-            gc_obj = GET_REF_FROM_ADDR(
-                (uint32 *)(global_data + global->data_offset));
+            gc_obj = GET_REF_FROM_ADDR((uint32 *)global->data);
             if (wasm_obj_is_created_from_heap(gc_obj)) {
                 if (0 != mem_allocator_add_root((mem_allocator_t)heap, gc_obj))
                     return false;
@@ -3303,6 +3290,8 @@ wasm_instantiate(WASMModule *module, WASMModuleInstance *parent,
     }
 #endif
 
+    module_inst->global_data = (uint8 *)module_inst + module_inst_struct_size
+                               + module_inst_mem_inst_size;
     /* Instantiate global firstly to get the mutable data size */
     global_count = module->import_global_count + module->global_count;
     if (global_count
@@ -3313,8 +3302,6 @@ wasm_instantiate(WASMModule *module, WASMModuleInstance *parent,
     }
     module_inst->e->global_count = global_count;
     module_inst->e->globals = globals;
-    module_inst->global_data = (uint8 *)module_inst + module_inst_struct_size
-                               + module_inst_mem_inst_size;
     module_inst->global_data_size = module->global_data_size;
     first_table = (WASMTableInstance *)(module_inst->global_data
                                         + module->global_data_size);
@@ -4531,9 +4518,7 @@ wasm_set_aux_stack(WASMExecEnv *exec_env, uint64 start_offset, uint32 size)
     if (stack_top_idx != (uint32)-1) {
         /* The aux stack top is a wasm global,
             set the initial value for the global */
-        uint8 *global_addr =
-            module_inst->global_data
-            + module_inst->e->globals[stack_top_idx].data_offset;
+        uint8 *global_addr = module_inst->e->globals[stack_top_idx].data;
         *(int32 *)global_addr = (uint32)start_offset;
         /* The aux stack boundary is a constant value,
             set the value to exec_env */

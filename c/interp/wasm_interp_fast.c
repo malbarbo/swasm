@@ -1694,19 +1694,6 @@ wasm_interp_dump_op_count()
 static void **global_handle_table;
 #endif
 
-static inline uint8 *
-get_global_addr(uint8 *global_data, WASMGlobalInstance *global)
-{
-#if WASM_ENABLE_MULTI_MODULE == 0
-    return global_data + global->data_offset;
-#else
-    return global->import_global_inst
-               ? global->import_module_inst->global_data
-                     + global->import_global_inst->data_offset
-               : global_data + global->data_offset;
-#endif
-}
-
 /* Copy to lp, and move lp past it, the argument at operand offset off_,
    wide if it has two cells. Each is read with the size it was written with:
    a load of two cells right after a store of one stalls. */
@@ -1888,7 +1875,6 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
 #endif
     WASMGlobalInstance *globals = module->e ? module->e->globals : NULL;
     WASMGlobalInstance *global;
-    uint8 *global_data = module->global_data;
     uint8 opcode_IMPDEP = WASM_OP_IMPDEP;
     WASMInterpFrame *frame = NULL;
     /* Points to this special opcode so as to jump to the
@@ -4044,7 +4030,7 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
                 global_idx = read_uint32(frame_ip);
                 bh_assert(global_idx < module->e->global_count);
                 global = globals + global_idx;
-                global_addr = get_global_addr(global_data, global);
+                global_addr = global->data;
                 addr_ret = GET_OFFSET();
                 /* clang-format off */
 #if WASM_ENABLE_GC == 0
@@ -4066,7 +4052,7 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
                 global_idx = read_uint32(frame_ip);
                 bh_assert(global_idx < module->e->global_count);
                 global = globals + global_idx;
-                global_addr = get_global_addr(global_data, global);
+                global_addr = global->data;
                 addr_ret = GET_OFFSET();
                 PUT_I64_TO_ADDR(frame_lp + addr_ret,
                                 GET_I64_FROM_ADDR((uint32 *)global_addr));
@@ -4078,7 +4064,7 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
                 global_idx = read_uint32(frame_ip);
                 bh_assert(global_idx < module->e->global_count);
                 global = globals + global_idx;
-                global_addr = get_global_addr(global_data, global);
+                global_addr = global->data;
                 addr_ret = GET_OFFSET();
                 PUT_V128_TO_ADDR(frame_lp + addr_ret,
                                  GET_V128_FROM_ADDR((uint32 *)global_addr));
@@ -4090,7 +4076,7 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
                 global_idx = read_uint32(frame_ip);
                 bh_assert(global_idx < module->e->global_count);
                 global = globals + global_idx;
-                global_addr = get_global_addr(global_data, global);
+                global_addr = global->data;
                 addr1 = GET_OFFSET();
                 /* clang-format off */
 #if WASM_ENABLE_GC == 0
@@ -4114,7 +4100,7 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
                 global_idx = read_uint32(frame_ip);
                 bh_assert(global_idx < module->e->global_count);
                 global = globals + global_idx;
-                global_addr = get_global_addr(global_data, global);
+                global_addr = global->data;
                 /* TODO: Memory64 the data type depends on mem idx type */
                 aux_stack_top = (uint64)frame_lp[GET_OFFSET()];
                 if (aux_stack_top <= (uint64)exec_env->aux_stack_boundary) {
@@ -4143,7 +4129,7 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
                 global_idx = read_uint32(frame_ip);
                 bh_assert(global_idx < module->e->global_count);
                 global = globals + global_idx;
-                global_addr = get_global_addr(global_data, global);
+                global_addr = global->data;
                 addr1 = GET_OFFSET();
                 PUT_I64_TO_ADDR((uint32 *)global_addr,
                                 GET_I64_FROM_ADDR(frame_lp + addr1));
@@ -4155,7 +4141,7 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
                 global_idx = read_uint32(frame_ip);
                 bh_assert(global_idx < module->e->global_count);
                 global = globals + global_idx;
-                global_addr = get_global_addr(global_data, global);
+                global_addr = global->data;
                 addr1 = GET_OFFSET();
                 PUT_V128_TO_ADDR((uint32 *)global_addr,
                                  GET_V128_FROM_ADDR(frame_lp + addr1));

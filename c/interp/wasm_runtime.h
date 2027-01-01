@@ -130,18 +130,13 @@ struct WASMGlobalInstance {
     uint8 type;
     /* mutable or constant */
     bool is_mutable;
-    /* data offset to the address of initial_value, started from the end of
-     * WASMMemoryInstance(start of WASMGlobalInstance)*/
-    uint32 data_offset;
-    /* initial value */
+    /* where its value is: in the global_data of its instance, or that of the
+       global that an import is linked to */
+    uint8 *data;
+    /* the value it was made with */
     WASMValue initial_value;
 #if WASM_ENABLE_GC != 0
     WASMRefType *ref_type;
-#endif
-#if WASM_ENABLE_MULTI_MODULE != 0
-    /* just for import, keep the reference here */
-    WASMModuleInstance *import_module_inst;
-    WASMGlobalInstance *import_global_inst;
 #endif
 };
 

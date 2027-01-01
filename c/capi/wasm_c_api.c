@@ -3633,14 +3633,7 @@ interp_global_set(const WASMModuleInstance *inst_interp, uint32 global_idx_rt,
     const WASMGlobalInstance *global_interp =
         inst_interp->e->globals + global_idx_rt;
     uint8 val_type_rt = global_interp->type;
-#if WASM_ENABLE_MULTI_MODULE != 0
-    uint8 *data = global_interp->import_global_inst
-                      ? global_interp->import_module_inst->global_data
-                            + global_interp->import_global_inst->data_offset
-                      : inst_interp->global_data + global_interp->data_offset;
-#else
-    uint8 *data = inst_interp->global_data + global_interp->data_offset;
-#endif
+    uint8 *data = global_interp->data;
 
     return wasm_val_to_rt_val((WASMModuleInstanceCommon *)inst_interp,
                               val_type_rt, v, data);
@@ -3652,14 +3645,7 @@ interp_global_get(const WASMModuleInstance *inst_interp, uint32 global_idx_rt,
 {
     WASMGlobalInstance *global_interp = inst_interp->e->globals + global_idx_rt;
     uint8 val_type_rt = global_interp->type;
-#if WASM_ENABLE_MULTI_MODULE != 0
-    uint8 *data = global_interp->import_global_inst
-                      ? global_interp->import_module_inst->global_data
-                            + global_interp->import_global_inst->data_offset
-                      : inst_interp->global_data + global_interp->data_offset;
-#else
-    uint8 *data = inst_interp->global_data + global_interp->data_offset;
-#endif
+    uint8 *data = global_interp->data;
 
     return rt_val_to_wasm_val(data, val_type_rt, out);
 }

@@ -1494,19 +1494,6 @@ call_tail_callee(WASMModuleInstance *module_inst, WASMExecEnv *exec_env,
 
 #endif /* end of WASM_ENABLE_LABELS_AS_VALUES */
 
-static inline uint8 *
-get_global_addr(uint8 *global_data, WASMGlobalInstance *global)
-{
-#if WASM_ENABLE_MULTI_MODULE == 0
-    return global_data + global->data_offset;
-#else
-    return global->import_global_inst
-               ? global->import_module_inst->global_data
-                     + global->import_global_inst->data_offset
-               : global_data + global->data_offset;
-#endif
-}
-
 #if WASM_ENABLE_INSTRUCTION_METERING != 0
 #define CHECK_INSTRUCTION_LIMIT()                                \
     if (instructions_left == 0) {                                \
@@ -1569,7 +1556,6 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
 #endif
     WASMFuncType **wasm_types = (WASMFuncType **)module->module->types;
     WASMGlobalInstance *globals = module->e->globals, *global;
-    uint8 *global_data = module->global_data;
     uint8 opcode_IMPDEP = WASM_OP_IMPDEP;
     WASMInterpFrame *frame = NULL;
     /* Points to this special opcode so as to jump to the
@@ -4272,7 +4258,7 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
                 read_leb_uint32(frame_ip, frame_ip_end, global_idx);
                 bh_assert(global_idx < module->e->global_count);
                 global = globals + global_idx;
-                global_addr = get_global_addr(global_data, global);
+                global_addr = global->data;
                 /* clang-format off */
 #if WASM_ENABLE_GC == 0
                 PUSH_I32(*(uint32 *)global_addr);
@@ -4293,7 +4279,7 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
                 read_leb_uint32(frame_ip, frame_ip_end, global_idx);
                 bh_assert(global_idx < module->e->global_count);
                 global = globals + global_idx;
-                global_addr = get_global_addr(global_data, global);
+                global_addr = global->data;
                 PUSH_I64(GET_I64_FROM_ADDR((uint32 *)global_addr));
                 HANDLE_OP_END();
             }
@@ -4303,7 +4289,7 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
                 read_leb_uint32(frame_ip, frame_ip_end, global_idx);
                 bh_assert(global_idx < module->e->global_count);
                 global = globals + global_idx;
-                global_addr = get_global_addr(global_data, global);
+                global_addr = global->data;
                 /* clang-format off */
 #if WASM_ENABLE_GC == 0
                 *(int32 *)global_addr = POP_I32();
@@ -4324,7 +4310,7 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
                 read_leb_uint32(frame_ip, frame_ip_end, global_idx);
                 bh_assert(global_idx < module->e->global_count);
                 global = globals + global_idx;
-                global_addr = get_global_addr(global_data, global);
+                global_addr = global->data;
 #if WASM_ENABLE_MEMORY64 != 0
                 if (is_memory64) {
                     aux_stack_top = *(uint64 *)(frame_sp - 2);
@@ -4370,7 +4356,7 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
                 read_leb_uint32(frame_ip, frame_ip_end, global_idx);
                 bh_assert(global_idx < module->e->global_count);
                 global = globals + global_idx;
-                global_addr = get_global_addr(global_data, global);
+                global_addr = global->data;
                 PUT_I64_TO_ADDR((uint32 *)global_addr, POP_I64());
                 HANDLE_OP_END();
             }
