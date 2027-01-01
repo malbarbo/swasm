@@ -861,6 +861,10 @@ TEST_F(LazyTranslationTest, a_module_runs_the_same_without_validation_at_load)
         EXPECT_EQ(result, 9u);
         EXPECT_TRUE(call(exec_env, "results", 0, &result));
         EXPECT_EQ(result, 33u);
+        /* the size before, and the one after */
+        EXPECT_TRUE(call(exec_env, "grow_table", 2, &result))
+            << wasm_runtime_get_exception(inst);
+        EXPECT_EQ(result, 1u + 3u);
 
         wasm_runtime_destroy_exec_env(exec_env);
         wasm_runtime_deinstantiate(inst);

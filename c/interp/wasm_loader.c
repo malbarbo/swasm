@@ -6408,9 +6408,22 @@ prepare_start_callees(WASMModule *module)
 }
 #endif
 
+/* An instance keeps no room for a table that its code does not grow. This is
+   for a module whose code nothing has looked at. */
+static void
+let_tables_grow(WASMModule *module)
+{
+    uint32 i;
+
+    for (i = 0; i < module->import_table_count; i++)
+        module->import_tables[i].u.table.table_type.possible_grow = true;
+
+    for (i = 0; i < module->table_count; i++)
+        module->tables[i].table_type.possible_grow = true;
+}
+
 #if WASM_ENABLE_GC == 0
-/* An instance keeps no room for a table that its code does not grow, and the
-   host may grow the ones that it reaches */
+/* The host may grow the tables that it reaches, which the code may not */
 static void
 let_reachable_tables_grow(WASMModule *module)
 {
@@ -6749,6 +6762,10 @@ load_from_sections(WASMModule *module, WASMSection *sections,
             return false;
         }
     }
+
+    /* nothing has looked for a table.grow */
+    if (!validate_functions)
+        let_tables_grow(module);
 
     /* nothing has looked for a memory.grow, or the host may grow it */
     if (!validate_functions || args->host_may_grow)

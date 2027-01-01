@@ -3,6 +3,7 @@
 (module
   (memory $a 1 3)
   (memory $b 1)
+  (table $t 1 3 funcref)
 
   ;; a module without memory.grow gets a memory that cannot grow
   (func (export "grow") (param i32) (result i64)
@@ -36,4 +37,10 @@
     (return_call $branch (i32.const 33)))
   (func (export "results") (param i32) (result i64)
     (i64.extend_i32_u (struct.get $s 0 (call $tail))))
+
+  ;; an instance keeps no room for a table without table.grow
+  (func (export "grow_table") (param i32) (result i64)
+    (i32.add (table.grow $t (ref.null func) (local.get 0)) (table.size $t))
+    (table.set $t (i32.const 2) (ref.null func))
+    (i64.extend_i32_u))
 )

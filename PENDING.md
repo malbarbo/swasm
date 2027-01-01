@@ -10,8 +10,6 @@ closes an item deletes its line; the commit that opens an item adds it.
   message, as only the exports have it (`check_export_types`).
 - **With the GC, the C API does not reach the elements of a table**: `wasm_table_get`
   gives `NULL`, `wasm_table_set` fails with no message, and `wasm_table_grow` is refused.
-- **With `lazy_validation`, a table does not grow**: the loader does not look for a
-  `table.grow` in the code, so the instance keeps no room and the instruction gives -1.
 - **A start function that deletes an import of the C API leaves `wasm_instance_new` with
   freed memory**, when the import is a function or a placeholder: decision 3 of
   `plans/done/009-globals-of-the-host.md`.
