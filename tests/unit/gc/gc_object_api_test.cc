@@ -83,13 +83,13 @@ class WasmGCObjectApiTest : public testing::Test
 
     wasm_ref_type_t ref_to(bool nullable, int32_t type_idx)
     {
-        wasm_ref_type_t ref_type = { 0 };
+        wasm_ref_type_t ref_type = {};
         wasm_ref_type_set_type_idx(&ref_type, nullable, type_idx);
         return ref_type;
     }
     wasm_ref_type_t ref_heap(bool nullable, int32_t heap_type)
     {
-        wasm_ref_type_t ref_type = { 0 };
+        wasm_ref_type_t ref_type = {};
         wasm_ref_type_set_heap_type(&ref_type, nullable, heap_type);
         return ref_type;
     }
@@ -227,7 +227,7 @@ TEST_F(WasmGCObjectApiTest, reference_types)
     EXPECT_FALSE(subtype(ref_heap(true, HEAP_TYPE_NOFUNC), ref_to(true, VEC)));
 
     /* a byte that is no type */
-    wasm_ref_type_t invalid = { 0 };
+    wasm_ref_type_t invalid = {};
     invalid.value_type = VALUE_TYPE_VOID;
     EXPECT_FALSE(equal(invalid, invalid));
     EXPECT_FALSE(subtype(invalid, invalid));
@@ -286,7 +286,7 @@ TEST_F(WasmGCObjectApiTest, structs_and_arrays)
     EXPECT_FALSE(
         wasm_obj_is_instance_of_defined_type(array.val, type(VEC), module));
 
-    wasm_ref_type_t ref_type = { 0 };
+    wasm_ref_type_t ref_type = {};
     ref_type.heap_type = HEAP_TYPE_STRUCT;
     EXPECT_TRUE(wasm_obj_is_instance_of_ref_type(vec.val, &ref_type));
     EXPECT_FALSE(wasm_obj_is_instance_of_ref_type(array.val, &ref_type));
