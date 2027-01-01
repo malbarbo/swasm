@@ -502,6 +502,7 @@ gc_heap_stats(void *heap_arg, uint32 *stats, int size)
                 break;
 #endif
             default:
+                stats[i] = 0;
                 break;
         }
     }
