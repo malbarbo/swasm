@@ -35,8 +35,11 @@ str_nullterminate(const char *s, size_t len)
     /* Copy string */
     char *ret = bh_strndup(s, len);
 
-    if (ret == NULL)
+    if (ret == NULL) {
+        /* the allocator of the runtime does not set it */
+        errno = ENOMEM;
         return NULL;
+    }
 
     /* Ensure that it contains no null bytes within */
     if (strlen(ret) != len) {

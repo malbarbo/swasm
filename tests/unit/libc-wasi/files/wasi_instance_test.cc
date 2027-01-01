@@ -8,6 +8,8 @@
 
 #include <time.h>
 
+#include <functional>
+
 #include "failing_allocator.h"
 #include "wasi_test_fixture.h"
 
@@ -473,4 +475,73 @@ TEST_F(WasiInstanceTest, AnInstanceOfWasiWithNoMemorySaysSo)
     options.dirs = { { host("missing"), "/data" } };
     ASSERT_NO_FATAL_FAILURE(try_instantiate(options));
     EXPECT_EQ(WASM_ERROR_INVALID, error.kind) << error.text;
+}
+
+/* and so does each function that has a path, or that gives a descriptor */
+TEST_F(WasiInstanceTest, AFunctionWithNoMemorySaysSo)
+{
+    wasm_runtime_destroy();
+    ASSERT_TRUE(failing_alloc_runtime_init());
+    InstanceOptions options;
+    options.dirs = { { box, "/box" } };
+    ASSERT_NO_FATAL_FAILURE(start(options));
+    host_write("box/file", "data");
+    host_mkdir("box/dir");
+    host_symlink("dir", "box/link");
+
+    __wasi_filestat_t stat;
+    std::string target;
+    uint32_t fd = 0;
+    const struct {
+        const char *name;
+        std::function<uint32_t()> call;
+    } functions[] = {
+        { "path_create_directory",
+          [&] { return path_create_directory(BOX, "link/new"); } },
+        { "path_remove_directory",
+          [&] { return path_remove_directory(BOX, "dir/new"); } },
+        { "path_filestat_get",
+          [&] {
+              return path_filestat_get(BOX, __WASI_LOOKUP_SYMLINK_FOLLOW,
+                                       "link", &stat);
+          } },
+        { "path_symlink", [&] { return path_symlink("file", BOX, "other"); } },
+        { "path_readlink",
+          [&] { return path_readlink(BOX, "other", 16, &target); } },
+        { "path_unlink_file", [&] { return path_unlink_file(BOX, "other"); } },
+        { "path_link",
+          [&] { return path_link(BOX, 0, "file", BOX, "dir/file"); } },
+        { "path_rename",
+          [&] { return path_rename(BOX, "dir/file", BOX, "moved"); } },
+        /* some of them make the table of the descriptors grow */
+        { "path_open",
+          [&] {
+              return path_open(BOX, 0, "file", 0, READ_RIGHTS, 0, 0, &fd);
+          } },
+    };
+
+    for (const auto &function : functions) {
+        int calls = strcmp(function.name, "path_open") == 0 ? 20 : 1;
+
+        for (int i = 0; i < calls; i++) {
+            bool failed = true;
+
+            for (int n = 0; failed; n++) {
+                int64_t blocks = failing_alloc_live_blocks;
+                uint32_t result = TRAPPED;
+
+                failed = fails_allocation(n, [&] {
+                    /* what an older failure of the host left */
+                    errno = ERANGE;
+                    result = function.call();
+                });
+                EXPECT_EQ(failed ? __WASI_ENOMEM : __WASI_ESUCCESS, result)
+                    << function.name << " " << n << " " << trap;
+                if (failed) {
+                    EXPECT_EQ(blocks, failing_alloc_live_blocks)
+                        << function.name << " " << n;
+                }
+            }
+        }
+    }
 }

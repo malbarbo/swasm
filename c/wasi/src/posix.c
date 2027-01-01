@@ -646,7 +646,7 @@ fd_table_insert(wasm_exec_env_t exec_env, struct fd_table *ft,
     if (!fd_table_grow(ft, 0, 1)) {
         rwlock_unlock(&ft->lock);
         fd_object_release(exec_env, fo);
-        return convert_errno(errno);
+        return __WASI_ENOMEM;
     }
 
     __wasi_errno_t error = fd_table_unused(ft, out);
