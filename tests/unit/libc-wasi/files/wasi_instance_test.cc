@@ -383,9 +383,20 @@ TEST_F(WasiInstanceTest, ADirectoryThatCannotBeOpenedStopsTheInstance)
     host_write("file", "");
     InstanceOptions options;
 
-    for (const char *name : { "missing", "file" }) {
-        options.dirs = { { box, "/box" }, { host(name), "/data" } };
-        expect_no_instance(options, "pre-opening directory " + host(name));
+    ASSERT_EQ(0, symlink("loop", host("loop").c_str()));
+    const struct {
+        std::string name;
+        std::string reason;
+    } cases[] = { { "missing", "no such file or directory" },
+                  { "file", "not a directory" },
+                  { "file/x", "not a directory" },
+                  { "loop", "too many symbolic links" },
+                  { std::string(300, 'n'), "the name is too long" } };
+    for (const auto &it : cases) {
+        options.dirs = { { box, "/box" }, { host(it.name), "/data" } };
+        std::string message =
+            "cannot open a directory: " + it.reason + ": " + host(it.name);
+        expect_no_instance(options, message.substr(0, sizeof(error) - 1));
     }
 }
 
@@ -399,6 +410,10 @@ TEST_F(WasiInstanceTest, AStdioThatIsNotOpenStopsTheInstance)
     InstanceOptions options;
     options.args = { "program" };
     options.env = { "HOME=/" };
-    options.stdio[1] = fd;
-    expect_no_instance(options, "init fd table failed");
+    const char *const names[] = { "stdin", "stdout", "stderr" };
+    for (int i = 0; i < 3; i++) {
+        options.stdio[i] = fd;
+        expect_no_instance(options, std::string("cannot use the ") + names[i]);
+        options.stdio[i] = -1;
+    }
 }

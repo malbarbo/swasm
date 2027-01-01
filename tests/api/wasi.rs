@@ -74,10 +74,51 @@ fn a_directory_that_is_not_there_is_refused() {
         let options = with_wasi(|wasi| wasi.dirs = vec![dir]);
         Session::new(options).map(drop).unwrap_err().to_string()
     };
-    let message = start("/there/is/no/such", "/");
-    assert!(message.contains("/there/is/no/such"), "{message}");
+    let dir = Temporary::new();
+    let host = |name: &str| dir.path().join(name).to_str().unwrap().to_string();
+    let refused = |why: &str, host: &str| {
+        let text = format!("the interpreter did not start: cannot open a directory: {why}: {host}");
+        assert_eq!(start(host, "/"), text);
+    };
+    refused("no such file or directory", &host("none"));
+    std::fs::write(host("file"), "").unwrap();
+    refused("not a directory", &host("file"));
+    let under = if cfg!(windows) {
+        "no such file or directory"
+    } else {
+        "not a directory"
+    };
+    refused(under, &host("file/x"));
+    // A text that does not fit loses the end of the path, and not the reason.
+    let message = start(&host(&"n/".repeat(200)), "/");
+    assert!(
+        message.contains(": no such file or directory: "),
+        "{message}"
+    );
     let message = start("/", "a\0b");
     assert!(message.contains("nul byte"), "{message}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_directory_that_can_not_be_read_is_refused() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = Temporary::new();
+    let closed = dir.path().join("closed");
+    std::fs::create_dir(&closed).unwrap();
+    let access = |mode| std::fs::set_permissions(&closed, PermissionsExt::from_mode(mode)).unwrap();
+    access(0);
+    // The directory, and what is in it.
+    let messages = [closed.clone(), closed.join("x")].map(|host| {
+        let guest = "/".to_string();
+        let options = with_wasi(|wasi| wasi.dirs = vec![Dir { host, guest }]);
+        Session::new(options).map(drop).unwrap_err().to_string()
+    });
+    access(0o700);
+    for message in messages {
+        assert!(message.contains(": permission denied: "), "{message}");
+    }
 }
 
 #[test]

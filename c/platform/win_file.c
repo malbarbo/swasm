@@ -1578,14 +1578,6 @@ os_is_handle_valid(os_file_handle *handle)
     return *handle != NULL;
 }
 
-char *
-os_realpath(const char *path, char *resolved_path)
-{
-    /* os_open_preopendir makes it whole, with no limit on its size */
-    (void)resolved_path;
-    return (char *)path;
-}
-
 os_raw_file_handle
 os_invalid_raw_handle(void)
 {

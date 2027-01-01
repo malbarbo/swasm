@@ -23,6 +23,9 @@
 #if WASM_ENABLE_SHARED_MEMORY != 0
 #include "runtime/wasm_shared_memory.h"
 #endif
+#if WASM_ENABLE_LIBC_WASI != 0
+#include "platform/libc_errno.h"
+#endif
 #include "capi/wasm_c_api_internal.h"
 #include "version.h"
 
@@ -3145,6 +3148,23 @@ copy_string_array(const char *array[], uint32 array_size, char **buf_ptr,
     return true;
 }
 
+/* The reason comes before the path, which may not fit whole */
+static void
+set_open_dir_error(char *error_buf, uint32 error_buf_size, const char *host,
+                   __wasi_errno_t error)
+{
+    const char *reason = wasi_errno_text(error);
+
+    if (!error_buf)
+        return;
+    if (reason)
+        snprintf(error_buf, error_buf_size, "cannot open a directory: %s: %s",
+                 reason, host);
+    else
+        snprintf(error_buf, error_buf_size,
+                 "cannot open a directory: WASI error %d: %s", error, host);
+}
+
 bool
 wasm_runtime_init_wasi(WASMModuleInstanceCommon *module_inst,
                        const WASIDir *dirs, uint32 dir_count, const char *env[],
@@ -3172,7 +3192,6 @@ wasm_runtime_init_wasi(WASMModuleInstanceCommon *module_inst,
     bool addr_pool_inited = false;
     __wasi_fd_t wasm_fd = 3;
     os_file_handle file_handle;
-    char *path, resolved_path[PATH_MAX];
     uint32 i;
 
     if (!(wasi_ctx = runtime_malloc(sizeof(WASIContext), NULL, error_buf,
@@ -3241,42 +3260,27 @@ wasm_runtime_init_wasi(WASMModuleInstanceCommon *module_inst,
     }
     addr_pool_inited = true;
 
-    os_file_handle stdin_file_handle = os_convert_stdin_handle(stdinfd);
-    os_file_handle stdout_file_handle = os_convert_stdout_handle(stdoutfd);
-    os_file_handle stderr_file_handle = os_convert_stderr_handle(stderrfd);
-
-    if (!os_is_handle_valid(&stdin_file_handle)
-        || !os_is_handle_valid(&stdout_file_handle)
-        || !os_is_handle_valid(&stderr_file_handle))
-        goto fail;
-
     /* Prepopulate curfds with stdin, stdout, and stderr file descriptors. */
-    if (!fd_table_insert_existing(curfds, 0, stdin_file_handle, true)
-        || !fd_table_insert_existing(curfds, 1, stdout_file_handle, true)
-        || !fd_table_insert_existing(curfds, 2, stderr_file_handle, true)) {
-        set_error_buf(error_buf, error_buf_size,
-                      "Init wasi environment failed: init fd table failed");
-        goto fail;
+    os_file_handle stdio[] = { os_convert_stdin_handle(stdinfd),
+                               os_convert_stdout_handle(stdoutfd),
+                               os_convert_stderr_handle(stderrfd) };
+    static const char *const stdio_errors[] = { "cannot use the stdin",
+                                                "cannot use the stdout",
+                                                "cannot use the stderr" };
+    for (i = 0; i < 3; i++) {
+        if (!os_is_handle_valid(&stdio[i])
+            || !fd_table_insert_existing(curfds, i, stdio[i], true)) {
+            set_error_buf(error_buf, error_buf_size, stdio_errors[i]);
+            goto fail;
+        }
     }
 
     wasm_fd = 3;
     for (i = 0; i < dir_count; i++, wasm_fd++) {
-        path = os_realpath(dirs[i].host, resolved_path);
-        if (!path) {
-            if (error_buf)
-                snprintf(error_buf, error_buf_size,
-                         "error while pre-opening directory %s: %d\n",
-                         dirs[i].host, errno);
-            goto fail;
-        }
-
-        __wasi_errno_t error = os_open_preopendir(path, &file_handle);
+        __wasi_errno_t error = os_open_preopendir(dirs[i].host, &file_handle);
 
         if (error != __WASI_ESUCCESS) {
-            if (error_buf)
-                snprintf(error_buf, error_buf_size,
-                         "error while pre-opening directory %s: %d\n",
-                         dirs[i].host, error);
+            set_open_dir_error(error_buf, error_buf_size, dirs[i].host, error);
             goto fail;
         }
 

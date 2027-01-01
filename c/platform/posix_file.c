@@ -1141,12 +1141,6 @@ os_is_handle_valid(os_file_handle *handle)
     return *handle > -1;
 }
 
-char *
-os_realpath(const char *path, char *resolved_path)
-{
-    return realpath(path, resolved_path);
-}
-
 os_raw_file_handle
 os_invalid_raw_handle(void)
 {

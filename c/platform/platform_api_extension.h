@@ -1635,18 +1635,6 @@ os_invalid_raw_handle(void);
 bool
 os_is_handle_valid(os_file_handle *handle);
 
-/**
- * Resolve a pathname. The generated pathname will be stored as a
- * null-terminated string, with a maximum length of PATH_MAX bytes.
- *
- * @param path the path to resolve
- * @param resolved_path the buffer to store the resolved path in
- *
- * @return the resolved path if success, NULL otherwise
- */
-char *
-os_realpath(const char *path, char *resolved_path);
-
 /****************************************************
  *                     Section 4                    *
  *                  Clock functions                 *

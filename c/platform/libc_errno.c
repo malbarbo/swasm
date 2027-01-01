@@ -255,3 +255,36 @@ convert_errno(int error)
 #undef X
     return code;
 }
+
+const char *
+wasi_errno_text(__wasi_errno_t error)
+{
+    switch (error) {
+        case __WASI_EACCES:
+        case __WASI_EPERM:
+            return "permission denied";
+        case __WASI_EBUSY:
+            return "in use by another program";
+        case __WASI_EILSEQ:
+            return "the path is not valid UTF-8";
+        case __WASI_EINVAL:
+            return "the path is not valid";
+        case __WASI_EIO:
+            return "input/output error";
+        case __WASI_ELOOP:
+            return "too many symbolic links";
+        case __WASI_EMFILE:
+        case __WASI_ENFILE:
+            return "too many open files";
+        case __WASI_ENAMETOOLONG:
+            return "the name is too long";
+        case __WASI_ENOENT:
+            return "no such file or directory";
+        case __WASI_ENOMEM:
+            return "out of memory";
+        case __WASI_ENOTDIR:
+            return "not a directory";
+        default:
+            return NULL;
+    }
+}

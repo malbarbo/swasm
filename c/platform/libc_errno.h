@@ -13,4 +13,9 @@
 __wasi_errno_t
 convert_errno(int error);
 
+// Says in words an error of the opening of a directory of the host. NULL for an
+// error that it is not known to give.
+const char *
+wasi_errno_text(__wasi_errno_t error);
+
 #endif /* end of WASI_ERRNO_H */
