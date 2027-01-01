@@ -4,7 +4,7 @@ Status: reviewed, by a subagent, which checked each claim against the code and r
 over the C of the crate, with no prototype of the change. It found that the trap of the C API
 and a wasm exception that a host sets again need their number, and that a full memory at the
 first call of a function, and not at load, is what the crate gets wrong today. It made the
-Rust change with the C in step 3, and added step 5 and the second open decision.
+Rust change with the C in step 3, and added step 5 and the second decision.
 
 On 2026-12-31 the user decided that swasm can not depend on the text of a failure.
 
@@ -248,13 +248,14 @@ crate, and no prototype of the change:
   In the C API, a trap of the host with "uncaught wasm exception" in it, after a call that
   threw, is caught too.
 
-## Open decisions
+## Decisions
 
-1. The public functions of the C that have an error take a `WASMError *` in place of the
-   buffer and its size (recommended), or keep them, with functions of another name for who
-   wants the kind. They are nine: three that load, three that instantiate,
+1. Decided by the user on 2026-12-31: the public functions of the C that have an error take a
+   `WASMError *` in place of the buffer and its size, so that there is one way to get an
+   error. The other option was to keep them, with functions of another name for who wants the
+   kind. They are nine: three that load, three that instantiate,
    `wasm_runtime_register_module`, `wasm_runtime_set_module_name` and `wasm_copy_callstack`.
-2. The limits of the loader, such as "too many locals" and "operand stack depth limit
+2. Open: the limits of the loader, such as "too many locals" and "operand stack depth limit
    exceeded", stay `WASM_ERROR_INVALID`, and `Error::Invalid` in the crate, as today
    (recommended here, as this plan changes no such result), or are no memory, as the comment of
    `Error::Full` says of "a limit of its own".
