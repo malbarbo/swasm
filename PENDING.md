@@ -10,8 +10,6 @@ closes an item deletes its line; the commit that opens an item adds it.
   message, as only the exports have it (`check_export_types`).
 - **`wasm_instance_delete` reads a `NULL` instance**, which the other functions that
   delete ignore.
-- **A warning of GCC in `wasm_loader.c`**: with the GC, the assignment of
-  `linked_type_module` discards a `const`.
 - **With the GC, the C API does not reach the elements of a table**: `wasm_table_get`
   gives `NULL`, `wasm_table_set` fails with no message, and `wasm_table_grow` is refused.
 - **The loader cuts a memory that its module may still read** (`WASM_ENABLE_SHRUNK_MEMORY`):
