@@ -38,7 +38,7 @@ closes an item deletes its line; the commit that opens an item adds it.
   fuzzed.
 - **`accept.py build sgleam` fails with the branch of today**: sgleam runs its modules on swasm
   and has no wasmtime, which `sgleam_keep_wasm.patch` changes and whose output is the
-  reference. Until then, with `SGLEAM_BRANCH=075023491`, the last commit that it fits.
+  reference. It needs another reference, for the sgleam of today and not an old commit.
 - **AOT**: a compiler apart from the runtime.
 - **`memory64_test_suite.memory_8GB` depends on the free memory of the machine**: it
   touches each page of 8 GB, which took 37 s alone and more than the 120 s that
