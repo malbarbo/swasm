@@ -44,6 +44,14 @@ INTERPRETERS = ["classic", "fast", "crate"]
 
 TIMEOUT = "timeout"
 
+# the snapshots of sgleam's cli/build.rs that run a program: the name, the command,
+# and the files
+SGLEAM_TESTS = [
+    ("run_file", ["run", "-d", "none"], "inputs/*.gleam"),
+    ("run_tests", ["test", "-d", "none", "--no-coverage"], "inputs/check*.gleam"),
+    ("run_images", ["run", "-d", "none"], "images/*.gleam"),
+]
+
 # what the host of sgleam prints when a stack overflow ends the program
 SGLEAM_OVERFLOW = re.compile(r"Stack overflow\n(  at .*\n)*(  \.\.\.\n)?\Z")
 
@@ -141,8 +149,25 @@ def build_spython(out, pool):
     return collect([pool.submit(build, source) for source in sources])
 
 
+def read_snapshot(path):
+    """What is after the header of a snapshot, as execute gives the output."""
+    return path.read_bytes().decode("latin-1").split("\n---\n", 1)[1]
+
+
+def is_snapshot(snapshot, expected, stdout, stderr):
+    """If sgleam printed the snapshot, which has no line ends at its end."""
+    if snapshot == "run_images":
+        return expected.rstrip("\n") == stdout.rstrip("\n")
+    if snapshot == "run_tests":
+        # the coverage comes after what the program prints
+        return expected.startswith(f"STDOUT\n{stdout}")
+    both = f"STDOUT\n{stdout}STDERR\n{stderr}"
+    return expected.rstrip("\n") == both.rstrip("\n")
+
+
 def build_sgleam(out, pool):
-    """The reference is sgleam itself, which runs the module in wasmtime."""
+    """The reference is the snapshots of sgleam, which runs the module in a swasm of
+    its own."""
     repo = out / "repo"
     repo.mkdir()
     archive = subprocess.run(
@@ -168,16 +193,22 @@ def build_sgleam(out, pool):
         check=True,
     )
 
-    def build(command, source):
-        name = f"{command}.{source.stem}"
+    tests = repo / "cli/tests"
+
+    def build(snapshot, command, source):
+        name = f"{snapshot}.{source.stem}"
         wasm = out / f"{name}.wasm"
-        status, stdout, _ = execute(
-            [target / "release/sgleam", command, source.name],
+        status, stdout, stderr = execute(
+            [target / "release/sgleam", *command, source.name],
             cwd=source.parent,
-            env=dict(os.environ, KEEP_WASM=str(wasm)),
+            # the clock that the snapshots are made with
+            env=dict(os.environ, KEEP_WASM=str(wasm), SGLEAM_STEPPED_CLOCK="1"),
         )
         if not wasm.exists():
             return None
+        path = tests / f"snapshots/integration__{snapshot}@{source.name}.snap"
+        if not is_snapshot(snapshot, read_snapshot(path), stdout, stderr):
+            sys.exit(f"sgleam: {name} does not print its snapshot")
         # sgleam's stderr has the warnings of the compiler
         result = case(name, wasm.name, [], status, stdout)
         report = SGLEAM_OVERFLOW.search(stdout)
@@ -187,9 +218,12 @@ def build_sgleam(out, pool):
             result["stderr"] = "Exception: wasm operand stack overflow\n"
         return result
 
-    sources = sorted((repo / "cli/tests/inputs").glob("*.gleam"))
     return collect(
-        [pool.submit(build, c, s) for c in ("wasm", "wasm-test") for s in sources]
+        [
+            pool.submit(build, snapshot, command, source)
+            for snapshot, command, sources in SGLEAM_TESTS
+            for source in sorted(tests.glob(sources))
+        ]
     )
 
 

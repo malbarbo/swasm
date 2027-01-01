@@ -43,17 +43,19 @@ compares what each program prints and its exit code with a reference:
   tests leave in `target/e2e`;
 - spython: `compiler/tests/probes`, with wasmtime as the reference (its stderr
   is compared too, and a trap by its message);
-- sgleam: `cli/tests/inputs` of the branch `wasm-gleam`, with sgleam as the
-  reference. `sgleam_keep_wasm.patch`, applied to a copy of the branch, makes
-  it keep the module, and the calls that the program makes to the host in a
-  file beside it, `.calls`. `wasm_try.c` has the functions that sgleam gives to
-  its programs: `wasm_try`, for `failure.isolate`, and the ones that draw images
-  and show worlds, which only give again what is in that file. So they do the
-  same as in sgleam without its code, and so do the arguments, the clock and the
-  random numbers of WASI. A call that is not the next one of the file, with the
-  same arguments and the same memory, ends the program and fails the test. A
-  stack overflow that ends the program is reported by sgleam, so there only the
-  exit code and what came before are compared.
+- sgleam: `cli/tests/inputs` and `cli/tests/images` of the branch `wasm-gleam`,
+  with the snapshots that sgleam keeps of them as the reference. sgleam runs
+  its programs on a swasm of its own, so the build stops if it does not print
+  the snapshot. `sgleam_keep_wasm.patch`, applied to a copy of the branch,
+  makes it keep the module, and the calls that the program makes to the host in
+  a file beside it, `.calls`. `wasm_try.c` has the functions that sgleam gives
+  to its programs: `wasm_try`, for `failure.isolate`, and the ones that draw
+  images and show worlds, which only give again what is in that file. So they
+  do the same as in sgleam without its code, and so do the arguments, the clock
+  and the random numbers of WASI. A call that is not the next one of the file,
+  with the same arguments and the same memory, ends the program and fails the
+  test. A stack overflow that ends the program is reported by sgleam, so there
+  only the exit code and what came before are compared.
 
 `build` keeps the programs and the references, and `run` builds the runner from
 this tree and fails if any program differs:

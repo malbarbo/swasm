@@ -1,35 +1,41 @@
---- a/engine/src/webassembly/wasmtime.rs
-+++ b/engine/src/webassembly/wasmtime.rs
-@@ -61,6 +61,10 @@
-         }
-     });
-     let module = Module::new(&engine, program).map_err(cannot_run)?;
-+    if let Ok(path) = std::env::var("KEEP_WASM") {
-+        std::fs::write(&path, program).expect("KEEP_WASM can be written");
-+        std::fs::write(path + ".calls", "").expect("the calls can be written");
-+    }
-     let mut linker = Linker::new(&engine);
-     add_functions(&mut linker, program).map_err(cannot_run)?;
-     let instance = linker.instantiate_pre(&module).map_err(|err| {
-@@ -167,6 +171,50 @@
-     StackOverflow(calls)
+--- a/engine/src/webassembly/swasm.rs
++++ b/engine/src/webassembly/swasm.rs
+@@ -35,8 +35,73 @@ fn caught(state: &mut State, trap: &Trap) -> Result<(), Exit> {
+     state.caught(&trap.frames).map_err(|InvalidLines| Exit(1))
  }
  
++/// An argument, as the 64 bits that the wasm_try.c of swasm compares.
++trait Bits {
++    fn bits(self) -> u64;
++}
++
++impl Bits for i32 {
++    fn bits(self) -> u64 {
++        u64::from(self as u32)
++    }
++}
++
++impl Bits for i64 {
++    fn bits(self) -> u64 {
++        self as u64
++    }
++}
++
++impl Bits for f64 {
++    fn bits(self) -> u64 {
++        self.to_bits()
++    }
++}
++
 +/// Writes a call of a function of the host in `$KEEP_WASM.calls`, as the
 +/// wasm_try.c of swasm reads it.
-+fn keep_call(name: &str, args: &[Val], before: &[u8], status: i32, after: &[u8]) {
++fn keep_call(name: &str, args: &[u64], before: &[u8], status: i32, after: &[u8]) {
 +    let Ok(path) = std::env::var("KEEP_WASM") else {
 +        return;
 +    };
 +    let mut call = [name.as_bytes(), &[0]].concat();
 +    for arg in args {
-+        let bits = match arg {
-+            Val::I32(value) => u64::from(*value as u32),
-+            Val::I64(value) => *value as u64,
-+            Val::F64(bits) => *bits,
-+            _ => unreachable!("no function has another type"),
-+        };
-+        call.extend(bits.to_le_bytes());
++        call.extend(arg.to_le_bytes());
 +    }
 +    // FNV-1a over the words of the memory
 +    let hash = before.chunks_exact(8).fold(0xcbf29ce484222325, |hash: u64, word| {
@@ -55,27 +61,32 @@
 +    let mut calls = std::fs::OpenOptions::new()
 +        .append(true)
 +        .open(path + ".calls")
-+        .expect("run_here made the file");
++        .expect("run made the file");
 +    std::io::Write::write_all(&mut calls, &call).expect("the calls can be written");
 +}
 +
- /// Adds every function that `program` can import.
- fn add_functions(linker: &mut Linker<ProgramState>, program: &[u8]) -> wasmtime::Result<()> {
-     macro_rules! add {
-@@ -176,7 +224,15 @@
-                 stringify!($name),
-                 |caller: Caller<'_, ProgramState>, $($param: $type),*| {
-                     call_with_memory(caller, |memory, state| {
--                        imports::$name(memory, state, $($param),*).status(state)
-+                        let before = memory.to_vec();
-+                        let status = imports::$name(memory, state, $($param),*).status(state);
-+                        // What WASI gives here may differ in the runner, but for
-+                        // the files
-+                        if !["fd_read", "fd_write"].contains(&stringify!($name)) {
-+                            let args = [$(Val::from($param)),*];
-+                            keep_call(stringify!($name), &args, &before, status, memory);
-+                        }
-+                        status
-                     })
+ /// Runs `program` over `state`.
+ pub(super) fn run(program: &[u8], state: ProgramState) -> Result<Ran, SgleamError> {
++    if let Ok(path) = std::env::var("KEEP_WASM") {
++        std::fs::write(&path, program).expect("KEEP_WASM can be written");
++        std::fs::write(path + ".calls", "").expect("the calls can be written");
++    }
+     let mut end_if_stuck = end_if_stuck(state.host.displaying());
+     run_alone(program, state, |runtime| {
+         let mut stop_if_interrupted = stop_if_interrupted(runtime);
+@@ -87,7 +152,14 @@ fn functions() -> Vec<HostFunction<State>> {
+                 $import,
+                 |memory, state: &mut State, ($($param,)*): ($($type,)*)| {
+                     let state = &mut state.program;
+-                    Ok(imports::$name(memory, state, $($param),*).status(state))
++                    let before = memory.to_vec();
++                    let status = imports::$name(memory, state, $($param),*).status(state);
++                    // What WASI gives here may differ in the runner, but for
++                    // the files
++                    if !["fd_read", "fd_write"].contains(&$import) {
++                        keep_call($import, &[$($param.bits()),*], &before, status, memory);
++                    }
++                    Ok(status)
                  },
-             )?;)*
+             )),*]
+         };
