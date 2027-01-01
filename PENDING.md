@@ -101,6 +101,9 @@ closes an item deletes its line; the commit that opens an item adds it.
   `WASM_EXCEPTIONS`, and in `TrapKind::of`. A class for each one in the list would do.
 - **`is_aot` of the functions of `wasm_loader_common.c` is always false.**
 
+- **What an import is linked to is two fields in five structs** (`import_module` and
+  `import_index` in `wasm.h`): `ImportSource` of `wasm_loader.c` is the same pair, and one
+  field of this type could not have the module without the index.
 - **The exception is of the instance and the flags that end the code are of the
   `ExecEnv`**: with the thread manager and two exec_envs that the host made for one
   instance, the trap of one fails the call of the other, and a function of the runtime

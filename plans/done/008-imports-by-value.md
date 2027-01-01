@@ -1,6 +1,6 @@
 # Imports by value
 
-Status: in progress, from `e0eaf0d`
+Status: done, on 2027-01-01, from `e0eaf0d` to `3d1c5f1`
 
 Reviewed, by a subagent, which checked each claim against the code and ran a prototype of steps 1
 to 3, with wasmparser still on the name section: of the 112 tests of the API, the two that have
@@ -232,3 +232,31 @@ in the whole list before it adds it, and `get_linked_inst` goes through the inst
    they load with the C alone, which refuses it. The other option was to teach
    `load_import_section` to read it, in its two passes, for every build. It is a feature of its
    own, with its tests, and can come in a later plan.
+
+## What landed
+
+The four steps, as designed, but for these details:
+
+- The C gets a pointer to the `Provided` of the session, which has the function and its types, and
+  there is no `Attachment` in a `Box`. The list of a session does not change after it starts, and it
+  goes after the modules.
+- The type of an imported function is compared in the C's own type, in `process.rs`, so nothing
+  copies the types of the imports that the host does not give.
+- The reader of the name section does not check the subsections that it skips, as wasmparser does.
+  The test compares the two over the whole section, each cut of it, and each change of a bit in
+  the two subsections that the crate reads.
+- `wasm_resolve_function` is gone: `link_import_func` was its only caller.
+- The exports that only the link by name read left the instance: `export_globals`, `export_tags`
+  and `export_tables`.
+
+`/code-review medium` found nothing. `check.py --slow`, `--coverage` (96.3% of `src/`, 81.7% of `c/`)
+and `--sanitize` pass, and so does `accept.py run` on its three interpreters, and on two of them with
+`--test-gc 97`. The crate passes on Windows, under Wine. On AArch64, under qemu, only
+`a_call_with_no_buffer_checks_its_other_arguments` fails, which `PENDING.md` has.
+
+The programs of `tests/programs/run.py` run the same instructions as before, within 0.2%, and the
+cycles are within 2.2%. In three runs of `examples/speed.rs`, an instantiation went from 2.2-2.3 us to
+1.9-2.0 us, and a call of the session stayed at 3.0-3.2 us. The machine was not quiet.
+
+Left out: the pair of the module and the index that an import is linked to is two fields in five
+structs (`PENDING.md`).
