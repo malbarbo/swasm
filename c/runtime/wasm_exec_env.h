@@ -89,6 +89,8 @@ typedef struct WASMExecEnv {
 
     /* pointer to the cluster */
     WASMCluster *cluster;
+    /* its number in the cluster, from 1, which no other one has or had */
+    uint64 cluster_number;
 
     /* The instance that it was created for: module_inst is another one during
        a call to a function of that one */

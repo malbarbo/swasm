@@ -24,6 +24,8 @@ struct WASMCluster {
 
     korp_mutex lock;
     bh_list exec_env_list;
+    /* The number of the last exec_env that came into the list */
+    uint64 last_number;
 
 #if WASM_ENABLE_HEAP_AUX_STACK_ALLOCATION == 0
     /* The aux stack of a module with shared memory will be

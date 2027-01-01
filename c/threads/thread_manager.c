@@ -69,57 +69,38 @@ traverse_list(bh_list *l, list_visitor visitor, void *user_data)
     }
 }
 
-/* Assumes cluster->lock is locked */
-static bool
+/* The first exec_env that came into the cluster after the one of the number.
+   Assumes cluster->lock is locked */
+static WASMExecEnv *
+next_exec_env(WASMCluster *cluster, uint64 number)
+{
+    WASMExecEnv *next = NULL, *node;
+
+    for (node = bh_list_first_elem(&cluster->exec_env_list); node;
+         node = bh_list_elem_next(node)) {
+        if (node->cluster_number > number
+            && (!next || node->cluster_number < next->cluster_number))
+            next = node;
+    }
+    return next;
+}
+
+/* Visits each exec_env with no lock, so that a thread can end and delete its
+   own meanwhile. It can not fail, as who waits for the threads goes on to free
+   what they use. Assumes cluster->lock is locked */
+static void
 safe_traverse_exec_env_list(WASMCluster *cluster, list_visitor visitor,
                             void *user_data)
 {
-    Vector proc_nodes;
-    void *node;
-    bool ret = true;
+    WASMExecEnv *node;
+    uint64 number = 0;
 
-    if (!bh_vector_init(&proc_nodes, cluster->exec_env_list.len, sizeof(void *),
-                        false)) {
-        ret = false;
-        goto final;
-    }
-
-    node = bh_list_first_elem(&cluster->exec_env_list);
-
-    while (node) {
-        bool already_processed = false;
-        void *proc_node;
-        uint32 i;
-        for (i = 0; i < (uint32)bh_vector_size(&proc_nodes); i++) {
-            if (!bh_vector_get(&proc_nodes, i, &proc_node)) {
-                ret = false;
-                goto final;
-            }
-            if (proc_node == node) {
-                already_processed = true;
-                break;
-            }
-        }
-        if (already_processed) {
-            node = bh_list_elem_next(node);
-            continue;
-        }
-
+    while ((node = next_exec_env(cluster, number))) {
+        number = node->cluster_number;
         os_mutex_unlock(&cluster->lock);
         visitor(node, user_data);
         os_mutex_lock(&cluster->lock);
-        if (!bh_vector_append(&proc_nodes, &node)) {
-            ret = false;
-            goto final;
-        }
-
-        node = bh_list_first_elem(&cluster->exec_env_list);
     }
-
-final:
-    bh_vector_destroy(&proc_nodes);
-
-    return ret;
 }
 
 /* The caller must not have any locks */
@@ -222,6 +203,7 @@ wasm_cluster_create(WASMExecEnv *exec_env)
 
     bh_list_init(&cluster->exec_env_list);
     bh_list_insert(&cluster->exec_env_list, exec_env);
+    exec_env->cluster_number = ++cluster->last_number;
     if (os_mutex_init(&cluster->lock) != 0) {
         wasm_runtime_free(cluster);
         LOG_ERROR("thread manager error: failed to init mutex");
@@ -370,6 +352,7 @@ wasm_cluster_add_exec_env(WASMCluster *cluster, WASMExecEnv *exec_env)
     bool ret = true;
 
     exec_env->cluster = cluster;
+    exec_env->cluster_number = ++cluster->last_number;
 
     if (cluster->exec_env_list.len == cluster_max_thread_num + 1) {
         LOG_ERROR("thread manager error: "

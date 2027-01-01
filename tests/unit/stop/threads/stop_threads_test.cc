@@ -8,6 +8,7 @@
 #include "gtest/gtest.h"
 
 #include <atomic>
+#include <chrono>
 #include <functional>
 #include <future>
 #include <memory>
@@ -15,6 +16,7 @@
 #include <thread>
 #include <vector>
 
+#include "failing_allocator.h"
 #include "linked_modules.h"
 #include "loaded_module.h"
 #include "thread_manager.h"
@@ -518,4 +520,100 @@ TEST_F(StopThreadsTest, ATerminateHasItsNumber)
         exec_env, wasm_runtime_lookup_function(inst, wasm_name_of("seven")), 0,
         &result);
     EXPECT_EQ(WASM_EXCE_TERMINATED, wasm_runtime_get_exception_id(inst));
+}
+
+/* Threads of the cluster of an instance, which end when they are told to */
+class ClusterThreadsTest : public FailingAllocTest
+{
+  protected:
+    enum { THREADS = 2 };
+
+    static void *run(void *arg)
+    {
+        WASMExecEnv *env = (WASMExecEnv *)arg;
+        ClusterThreadsTest *test = (ClusterThreadsTest *)env->thread_arg;
+
+        while (!test->may_end && !wasm_cluster_is_thread_terminated(env))
+            std::this_thread::yield();
+        if (wasm_cluster_is_thread_terminated(env))
+            test->stopped++;
+        /* who does not wait for the thread goes on before this */
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        test->ended++;
+        return nullptr;
+    }
+
+    void start(wasm_module_t module, wasm_exec_env_t exec_env)
+    {
+        ended = stopped = 0;
+        for (int i = 0; i < THREADS; i++) {
+            WASMError error = {};
+            /* the thread deletes its instance */
+            wasm_module_inst_t of_thread =
+                wasm_runtime_instantiate(module, STACK_SIZE, 0, &error);
+
+            ASSERT_NE(nullptr, of_thread) << error.text;
+            ASSERT_EQ(0, wasm_cluster_create_thread(exec_env, of_thread, false,
+                                                    0, 0, run, this));
+        }
+    }
+
+    /* Runs call, which deletes the exec_env that it sets to null, with each of
+       its allocations failing, in turn: at the end of each one, all the threads
+       did. told says that they end with no stop. */
+    void expect_all_end(bool told, std::function<void(wasm_exec_env_t &)> call)
+    {
+        LoadedModule loaded({ 0x00, 'a', 's', 'm', 0x01, 0x00, 0x00, 0x00 });
+        bool failed = true;
+
+        ASSERT_TRUE(loaded.instantiate(STACK_SIZE));
+        for (int n = 0; failed; n++) {
+            int64_t blocks = failing_alloc_live_blocks;
+            wasm_exec_env_t exec_env =
+                wasm_runtime_create_exec_env(loaded.inst, STACK_SIZE);
+
+            ASSERT_NE(nullptr, exec_env);
+            may_end = false;
+            ASSERT_NO_FATAL_FAILURE(start(loaded.module, exec_env));
+            may_end = told;
+            failed = fails_allocation(n, [&] { call(exec_env); });
+            EXPECT_EQ(THREADS, ended) << n;
+            EXPECT_EQ(told ? 0 : THREADS, stopped) << n;
+            /* so that a failure of the test does not wait for ever */
+            may_end = true;
+            while (ended < THREADS)
+                std::this_thread::yield();
+            if (exec_env)
+                wasm_runtime_destroy_exec_env(exec_env);
+            EXPECT_EQ(blocks, failing_alloc_live_blocks) << n;
+        }
+    }
+
+    std::atomic<bool> may_end{ false };
+    std::atomic<int> ended{ 0 }, stopped{ 0 };
+};
+
+TEST_F(ClusterThreadsTest, AWaitNeedsNoMemory)
+{
+    expect_all_end(true, [](wasm_exec_env_t &exec_env) {
+        wasm_cluster_wait_for_all_except_self(
+            wasm_exec_env_get_cluster(exec_env), exec_env);
+    });
+}
+
+TEST_F(ClusterThreadsTest, AStopOfTheOthersNeedsNoMemory)
+{
+    expect_all_end(false, [](wasm_exec_env_t &exec_env) {
+        wasm_cluster_terminate_all_except_self(
+            wasm_exec_env_get_cluster(exec_env), exec_env);
+    });
+}
+
+/* What the threads use is there until they end */
+TEST_F(ClusterThreadsTest, TheEndOfAnExecEnvWaitsWithNoMemory)
+{
+    expect_all_end(true, [](wasm_exec_env_t &exec_env) {
+        wasm_runtime_destroy_exec_env(exec_env);
+        exec_env = nullptr;
+    });
 }
