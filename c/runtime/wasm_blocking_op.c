@@ -51,31 +51,22 @@ wasm_runtime_end_blocking_op(wasm_exec_env_t env)
     errno = saved_errno;
 }
 
-void
+bool
 wasm_runtime_interrupt_blocking_op(wasm_exec_env_t env)
 {
     /*
      * ISSET(BLOCKING) here means that the target thread
      * is in somewhere between wasm_begin_blocking_op and
      * wasm_end_blocking_op.
-     * keep waking it up until it reaches wasm_end_blocking_op,
-     * which clears the BLOCKING bit.
-     *
-     * this dumb loop is necessary because posix doesn't provide
-     * a way to unmask signal and block atomically.
      */
+    bool blocked;
 
     LOCK(env);
-    bh_assert(ISSET(env, END_MASK));
-    while (ISSET(env, BLOCKING)) {
-        UNLOCK(env);
-        os_wakeup_blocking_op(env->handle);
-
-        /* relax a bit */
-        os_usleep(50 * 1000);
-        LOCK(env);
-    }
+    blocked = ISSET(env, END_MASK) && ISSET(env, BLOCKING);
     UNLOCK(env);
+    if (blocked)
+        os_wakeup_blocking_op(env->handle);
+    return blocked;
 }
 
 #else /* WASM_ENABLE_THREAD_MGR && OS_ENABLE_WAKEUP_BLOCKING_OP */

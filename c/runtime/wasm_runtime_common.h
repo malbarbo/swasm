@@ -1493,7 +1493,9 @@ wasm_runtime_begin_blocking_op(WASMExecEnv *exec_env);
 WASM_RUNTIME_API_EXTERN void
 wasm_runtime_end_blocking_op(WASMExecEnv *exec_env);
 
-void
+/* Wake the thread of exec_env once, if it has to end and is in a blocking
+   operation, and return whether it was. Its thread must not exit meanwhile. */
+bool
 wasm_runtime_interrupt_blocking_op(WASMExecEnv *exec_env);
 
 WASM_RUNTIME_API_EXTERN bool

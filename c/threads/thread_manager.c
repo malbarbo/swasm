@@ -961,10 +961,64 @@ set_thread_end_flags(WASMExecEnv *exec_env, uint32 flags)
     WASM_SUSPEND_FLAGS_FETCH_OR(exec_env->suspend_flags, flags);
 
     os_mutex_unlock(&exec_env->wait_lock);
+}
+
+/* Whether exec_env is one that `ended` names. It may have been freed, so it
+   serves only to compare. Assumes that the lock of its cluster is locked */
+typedef bool (*ended_test)(const WASMExecEnv *exec_env, const void *ended);
 
 #ifdef OS_ENABLE_WAKEUP_BLOCKING_OP
-    wasm_runtime_interrupt_blocking_op(exec_env);
+static bool
+interrupt_blocked_threads(ended_test test, const void *ended)
+{
+    WASMCluster *cluster;
+    WASMExecEnv *exec_env;
+    bool any = false;
+
+    os_mutex_lock(&cluster_list_lock);
+    for (cluster = bh_list_first_elem(cluster_list); cluster;
+         cluster = bh_list_elem_next(cluster)) {
+        os_mutex_lock(&cluster->lock);
+        for (exec_env = bh_list_first_elem(&cluster->exec_env_list); exec_env;
+             exec_env = bh_list_elem_next(exec_env)) {
+            if (test(exec_env, ended)
+                && wasm_runtime_interrupt_blocking_op(exec_env))
+                any = true;
+        }
+        os_mutex_unlock(&cluster->lock);
+    }
+    os_mutex_unlock(&cluster_list_lock);
+    return any;
+}
 #endif
+
+/* Wait until the threads whose end flags were set leave their blocking
+   operations. One may take long to leave, so the caller must not have any
+   locks: the other threads need them. */
+static void
+wake_ended_threads(ended_test test, const void *ended)
+{
+#ifdef OS_ENABLE_WAKEUP_BLOCKING_OP
+    /* POSIX has no way to unmask a signal and block atomically, so one that
+       comes between the two is lost, and it is sent again */
+    while (interrupt_blocked_threads(test, ended))
+        os_usleep(50 * 1000);
+#else
+    (void)test;
+    (void)ended;
+#endif
+}
+
+static bool
+is_exec_env(const WASMExecEnv *exec_env, const void *ended)
+{
+    return exec_env == ended;
+}
+
+static bool
+is_in_cluster(const WASMExecEnv *exec_env, const void *ended)
+{
+    return exec_env->cluster == ended;
 }
 
 static void
@@ -995,6 +1049,7 @@ wasm_cluster_cancel_thread(WASMExecEnv *exec_env)
 
 final:
     os_mutex_unlock(&cluster_list_lock);
+    wake_ended_threads(is_exec_env, exec_env);
 
     return 0;
 }
@@ -1199,6 +1254,8 @@ wasm_cluster_set_exception(WASMExecEnv *exec_env,
 #endif
     spread_exception(cluster, exception, WASM_SUSPEND_FLAG_TRAP);
     os_mutex_unlock(&cluster->lock);
+    if (exception->id != WASM_EXCE_NONE)
+        wake_ended_threads(is_in_cluster, cluster);
 }
 
 typedef bool (*exec_env_test)(const WASMExecEnv *exec_env,
@@ -1230,6 +1287,13 @@ any_exec_env(WASMCluster *cluster, exec_env_test test,
     return exec_env != NULL;
 }
 
+static bool
+is_in_cluster_of_instance(const WASMExecEnv *exec_env, const void *ended)
+{
+    return any_exec_env(exec_env->cluster, is_owned, ended)
+           || any_exec_env(exec_env->cluster, runs_in, ended);
+}
+
 void
 wasm_clusters_stop(WASMModuleInstanceCommon *module_inst, WASMExceptionId id)
 {
@@ -1257,6 +1321,7 @@ wasm_clusters_stop(WASMModuleInstanceCommon *module_inst, WASMExceptionId id)
         os_mutex_unlock(&cluster->lock);
     }
     os_mutex_unlock(&cluster_list_lock);
+    wake_ended_threads(is_in_cluster_of_instance, module_inst);
 }
 
 void

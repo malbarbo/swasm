@@ -10,10 +10,6 @@ closes an item deletes its line; the commit that opens an item adds it.
   message, as only the exports have it (`check_export_types`).
 - **With the GC, the C API does not reach the elements of a table**: `wasm_table_get`
   gives `NULL`, `wasm_table_set` fails with no message, and `wasm_table_grow` is refused.
-- **To end a blocked thread stalls the others**: `set_thread_end_flags` waits, with the
-  locks of the clusters, until the thread leaves its blocking operation, and one that no
-  signal ends, such as `getaddrinfo` of glibc, keeps every user of the thread manager
-  waiting. To set the flags with the locks, and to wake the threads without them.
 - **The fuzzer has only the features of `c/crate.txt`**: the branch hints, the
   custom name section, SIMD, threads, memory64, multi-memory and stringref are not
   fuzzed.

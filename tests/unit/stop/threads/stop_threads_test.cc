@@ -522,6 +522,70 @@ TEST_F(StopThreadsTest, ATerminateHasItsNumber)
     EXPECT_EQ(WASM_EXCE_TERMINATED, wasm_runtime_get_exception_id(inst));
 }
 
+/* A thread in an operation that no signal ends, as getaddrinfo of glibc, keeps
+   waiting who ends it, and not who uses another instance */
+TEST_F(StopThreadsTest, TheEndOfABlockedThreadLeavesTheOthers)
+{
+    const std::pair<const char *, std::function<void()>> ends[] = {
+        { "terminate", [this] { wasm_runtime_terminate(inst); } },
+        { "cancel", [this] { wasm_cluster_cancel_thread(exec_env); } },
+        { "trap", [this] { wasm_runtime_set_exception(inst, "of a test"); } },
+    };
+    const std::chrono::seconds LONG(5);
+
+    for (const auto &end : ends) {
+        SCOPED_TRACE(end.first);
+        ASSERT_NO_FATAL_FAILURE(start(module_bytes()));
+        LoadedModule healthy(module_bytes());
+        std::promise<void> blocked, unblock;
+        bool began = false;
+
+        ASSERT_TRUE(healthy.instantiate(STACK_SIZE));
+        on_host = [&](wasm_exec_env_t env) {
+            began = wasm_runtime_begin_blocking_op(env);
+            blocked.set_value();
+            unblock.get_future().wait();
+            if (began)
+                wasm_runtime_end_blocking_op(env);
+        };
+        std::thread thread([this] {
+            uint32_t cells[1];
+
+            ASSERT_TRUE(wasm_runtime_init_thread_env());
+            EXPECT_FALSE(wasm_runtime_call_wasm(
+                exec_env,
+                wasm_runtime_lookup_function(inst, wasm_name_of("after_host")),
+                0, cells));
+            wasm_runtime_destroy_thread_env();
+        });
+        blocked.get_future().wait();
+        std::future<void> ender = std::async(std::launch::async, end.second);
+        while (!wasm_cluster_is_thread_terminated(exec_env))
+            std::this_thread::yield();
+
+        std::future<void> user = std::async(std::launch::async, [&healthy] {
+            /* looks at each cluster */
+            EXPECT_EQ(nullptr, wasm_clusters_search_exec_env(nullptr));
+            wasm_exec_env_t other =
+                wasm_runtime_create_exec_env(healthy.inst, STACK_SIZE);
+            EXPECT_NE(nullptr, other);
+            wasm_runtime_destroy_exec_env(other);
+        });
+        EXPECT_EQ(std::future_status::ready, user.wait_for(LONG));
+#ifdef OS_ENABLE_WAKEUP_BLOCKING_OP
+        EXPECT_EQ(std::future_status::timeout,
+                  ender.wait_for(std::chrono::seconds(0)));
+#endif
+
+        unblock.set_value();
+        thread.join();
+        ender.get();
+        user.get();
+        EXPECT_TRUE(began);
+        EXPECT_EQ("", healthy.exception());
+    }
+}
+
 /* Threads of the cluster of an instance, which end when they are told to */
 class ClusterThreadsTest : public FailingAllocTest
 {
