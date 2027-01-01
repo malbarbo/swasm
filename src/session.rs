@@ -219,6 +219,7 @@ impl<T: 'static> Session<T> {
                     Failure::Ran(exception) => Error::Invalid(exception.text),
                     Failure::Invalid(message) => Error::Invalid(message),
                     Failure::NoMemory(message) => Error::Full(message),
+                    Failure::Limit(limit) => Error::Limit(limit),
                 },
             )?;
         check_linked(&loaded, &imports)?;
@@ -240,6 +241,7 @@ impl<T: 'static> Session<T> {
         let instance = result.map_err(|failure| match failure {
             Failure::Ran(exception) => state.ended(exception),
             Failure::NoMemory(message) => Error::Full(message),
+            Failure::Limit(limit) => Error::Limit(limit),
             Failure::Invalid(message) => Error::Invalid(message),
         })?;
         self.modules[index].instance = Some(instance);

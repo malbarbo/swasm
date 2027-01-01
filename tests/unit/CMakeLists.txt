@@ -56,6 +56,8 @@ foreach(_suite
     libc-wasi/files
     libc-wasi/poll-single
     libc-wasi/sockets
+    limits
+    limits/no-gc
     linear-memory-wasm
     linear-memory/memory32-hw
     linear-memory/memory32-sw

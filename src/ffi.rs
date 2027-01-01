@@ -186,6 +186,7 @@ impl CException {
 /// `WASMErrorKind`, but for `WASM_ERROR_INVALID`, which is any other.
 pub(crate) const ERROR_NO_MEMORY: u32 = 1;
 pub(crate) const ERROR_TRAP: u32 = 2;
+pub(crate) const ERROR_LIMIT: u32 = 3;
 
 /// `WASMError` of `wasm_exception.h`.
 #[repr(C)]
@@ -193,6 +194,8 @@ pub(crate) struct CError {
     pub kind: u32,
     /// Of an [`ERROR_TRAP`].
     pub exception: ExceptionId,
+    /// `WASMLimit`, of an [`ERROR_LIMIT`].
+    pub limit: u32,
     /// Where the reason begins in the text.
     pub reason: u32,
     pub text: [u8; 256],
@@ -203,6 +206,7 @@ impl CError {
         CError {
             kind: 0,
             exception: ExceptionId::NONE,
+            limit: 0,
             reason: 0,
             text: [0; 256],
         }

@@ -67,6 +67,14 @@ set_error_no_memory(WASMError *error, const char *text)
     wasm_set_error(error, WASM_ERROR_NO_MEMORY, LOAD_FAILED, "%s", text);
 }
 
+static void
+set_error_limit(WASMError *error, WASMLimit limit, const char *text)
+{
+    wasm_set_error(error, WASM_ERROR_LIMIT, LOAD_FAILED, "%s", text);
+    if (error)
+        error->limit = limit;
+}
+
 __attribute__((format(printf, 2, 3))) static void
 set_error_v(WASMError *error, const char *format, ...)
 {
@@ -2091,7 +2099,8 @@ resolve_func_type(const uint8 **p_buf, const uint8 *buf_end, WASMModule *module,
     }
     if (ref_type_map_count > 0) {
         if (ref_type_map_count > UINT16_MAX) {
-            set_error(error, "ref type count too large");
+            set_error_limit(error, WASM_LIMIT_TYPE_REFERENCES,
+                            "ref type count too large");
             goto fail;
         }
         total_size = sizeof(WASMRefTypeMap) * (uint64)ref_type_map_count;
@@ -2149,7 +2158,10 @@ resolve_func_type(const uint8 **p_buf, const uint8 *buf_end, WASMModule *module,
     param_cell_num = wasm_get_cell_num(type->types, param_count);
     ret_cell_num = wasm_get_cell_num(type->types + param_count, result_count);
     if (param_cell_num > UINT16_MAX || ret_cell_num > UINT16_MAX) {
-        set_error(error, "param count or result count too large");
+        set_error_limit(error,
+                        param_cell_num > UINT16_MAX ? WASM_LIMIT_PARAMETERS
+                                                    : WASM_LIMIT_RESULTS,
+                        "param count or result count too large");
         goto fail;
     }
     type->param_cell_num = (uint16)param_cell_num;
@@ -2186,7 +2198,8 @@ resolve_struct_type(const uint8 **p_buf, const uint8 *buf_end,
     /* WASMStructType counts its fields, and those with a reference type, in 16
        bits */
     if (field_count > UINT16_MAX) {
-        set_error(error, "struct field count too large");
+        set_error_limit(error, WASM_LIMIT_FIELDS,
+                        "struct field count too large");
         return false;
     }
     p_org = p;
@@ -2616,7 +2629,8 @@ canonicalize_type_group(WASMModule *module, TypeGroupTable *table, uint32 begin,
 
         for (k = 0; k < rec_count; k++) {
             if (module->types[src_begin + k]->ref_count == UINT16_MAX) {
-                set_error(error, "wasm type's ref count too large");
+                set_error_limit(error, WASM_LIMIT_EQUAL_TYPES,
+                                "wasm type's ref count too large");
                 return false;
             }
             destroy_wasm_type(module->types[begin + k]);
@@ -2730,7 +2744,10 @@ load_types(const uint8 *buf, const uint8 *buf_end, WASMModule *module,
             p = p_org;
 
             if (param_count > UINT16_MAX || result_count > UINT16_MAX) {
-                set_error(error, "param count or result count too large");
+                set_error_limit(error,
+                                param_count > UINT16_MAX ? WASM_LIMIT_PARAMETERS
+                                                         : WASM_LIMIT_RESULTS,
+                                "param count or result count too large");
                 return false;
             }
 
@@ -2764,7 +2781,11 @@ load_types(const uint8 *buf, const uint8 *buf_end, WASMModule *module,
             ret_cell_num =
                 wasm_get_cell_num(type->types + param_count, result_count);
             if (param_cell_num > UINT16_MAX || ret_cell_num > UINT16_MAX) {
-                set_error(error, "param count or result count too large");
+                set_error_limit(error,
+                                param_cell_num > UINT16_MAX
+                                    ? WASM_LIMIT_PARAMETERS
+                                    : WASM_LIMIT_RESULTS,
+                                "param count or result count too large");
                 return false;
             }
             type->param_cell_num = (uint16)param_cell_num;
@@ -2774,7 +2795,8 @@ load_types(const uint8 *buf, const uint8 *buf_end, WASMModule *module,
             for (j = 0; j < i; j++) {
                 if (wasm_type_equal(type, module->types[j], module->types, i)) {
                     if (module->types[j]->ref_count == UINT16_MAX) {
-                        set_error(error, "wasm type's ref count too large");
+                        set_error_limit(error, WASM_LIMIT_EQUAL_TYPES,
+                                        "wasm type's ref count too large");
                         return false;
                     }
                     destroy_wasm_type(type);
@@ -2802,7 +2824,8 @@ load_types(const uint8 *buf, const uint8 *buf_end, WASMModule *module,
                        types has 32 */
                     if (rec_count > UINT16_MAX
                         || rec_count - 1 > UINT32_MAX - module->type_count) {
-                        set_error(error, "recursive type count too large");
+                        set_error_limit(error, WASM_LIMIT_GROUP_TYPES,
+                                        "recursive type count too large");
                         return false;
                     }
                     new_total_size =
@@ -2918,8 +2941,9 @@ load_types(const uint8 *buf, const uint8 *buf_end, WASMModule *module,
                     cur_type->parent_type = parent_type;
                     cur_type->root_type = parent_type->root_type;
                     if (parent_type->inherit_depth == UINT16_MAX) {
-                        set_error(error,
-                                  "parent type's inherit depth too large");
+                        set_error_limit(
+                            error, WASM_LIMIT_TYPE_DEPTH,
+                            "parent type's inherit depth too large");
                         return false;
                     }
                     cur_type->inherit_depth = parent_type->inherit_depth + 1;
@@ -4473,7 +4497,8 @@ load_function_section(const uint8 *buf, const uint8 *buf_end,
             /* Each local takes a cell or more. Checked before the room for them
                is allocated, as their count is not bound by the bytes. */
             if (local_count > UINT16_MAX) {
-                set_error(error, "local count too large");
+                set_error_limit(error, WASM_LIMIT_LOCALS,
+                                "local count too large");
                 return false;
             }
 
@@ -4622,7 +4647,8 @@ load_function_section(const uint8 *buf, const uint8 *buf_end,
             /* the offsets of the locals, after the params, have 16 bits */
             if (local_cell_num > UINT16_MAX
                 || func->param_cell_num + local_cell_num > UINT16_MAX) {
-                set_error(error, "local count too large");
+                set_error_limit(error, WASM_LIMIT_LOCALS,
+                                "local count too large");
                 return false;
             }
 
@@ -9026,7 +9052,8 @@ wasm_loader_ctx_init(WASMLoaderContext *loader_ctx, WASMFunction *func,
     }
 
     if (func->param_cell_num >= (int32)INT16_MAX - func->local_cell_num) {
-        set_error(error, "fast interpreter offset overflow");
+        set_error_limit(error, WASM_LIMIT_FUNCTION_SIZE,
+                        "fast interpreter offset overflow");
         return false;
     }
 
@@ -9204,7 +9231,8 @@ push_frame_ref_slow(WASMLoaderContext *ctx, uint8 type,
     if (ctx->stack_cell_num > ctx->max_stack_cell_num) {
         ctx->max_stack_cell_num = ctx->stack_cell_num;
         if (ctx->max_stack_cell_num > UINT16_MAX) {
-            set_error(error, "operand stack depth limit exceeded");
+            set_error_limit(error, WASM_LIMIT_OPERAND_STACK,
+                            "operand stack depth limit exceeded");
             return false;
         }
     }
@@ -9632,7 +9660,8 @@ wasm_loader_push_frame_csp(WASMLoaderContext *ctx, uint8 label_type,
     if (ctx->csp_num > ctx->max_csp_num) {
         ctx->max_csp_num = ctx->csp_num;
         if (ctx->max_csp_num > UINT16_MAX) {
-            set_error(error, "label stack depth limit exceeded");
+            set_error_limit(error, WASM_LIMIT_BLOCKS,
+                            "label stack depth limit exceeded");
             return false;
         }
     }
@@ -11014,7 +11043,8 @@ reserve_dynamic_cells(WASMLoaderContext *ctx, uint32 end, WASMError *error)
         }
         /* they may not reach the preserved locals */
         if (end >= (uint32)ctx->preserved_local_offset) {
-            set_error(error, "fast interpreter offset overflow");
+            set_error_limit(error, WASM_LIMIT_FUNCTION_SIZE,
+                            "fast interpreter offset overflow");
             return false;
         }
         ctx->max_dynamic_offset = (int16)end;

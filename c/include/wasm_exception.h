@@ -135,14 +135,46 @@ typedef enum WASMErrorKind {
     /* no memory, or no room for more functions */
     WASM_ERROR_NO_MEMORY,
     /* the code of the module stopped, or a segment or a constant before it */
-    WASM_ERROR_TRAP
+    WASM_ERROR_TRAP,
+    /* a valid module that passes a limit of the loader */
+    WASM_ERROR_LIMIT
 } WASMErrorKind;
+
+/* A limit of the loader, which the specification does not have */
+typedef enum WASMLimit {
+    WASM_LIMIT_NONE = 0,
+    /* the cells of 32 bits that the parameters of a function take */
+    WASM_LIMIT_PARAMETERS,
+    /* and its results */
+    WASM_LIMIT_RESULTS,
+    /* the fields of a struct */
+    WASM_LIMIT_FIELDS,
+    /* the parameters and the results of a function with the index of a type */
+    WASM_LIMIT_TYPE_REFERENCES,
+    /* the types that are equal */
+    WASM_LIMIT_EQUAL_TYPES,
+    /* the types of a recursive group */
+    WASM_LIMIT_GROUP_TYPES,
+    /* the types over a type */
+    WASM_LIMIT_TYPE_DEPTH,
+    /* the cells that the parameters and the locals of a function take */
+    WASM_LIMIT_LOCALS,
+    /* the cells of the operands of a function at one time */
+    WASM_LIMIT_OPERAND_STACK,
+    /* the blocks inside one another */
+    WASM_LIMIT_BLOCKS,
+    /* the cells of a function in the fast interpreter: of its parameters, its
+       locals and its operands */
+    WASM_LIMIT_FUNCTION_SIZE
+} WASMLimit;
 
 /* Why a module was not loaded or instantiated */
 typedef struct WASMError {
     WASMErrorKind kind;
     /* of a WASM_ERROR_TRAP, or WASM_EXCE_NONE */
     WASMExceptionId exception;
+    /* of a WASM_ERROR_LIMIT, or WASM_LIMIT_NONE */
+    WASMLimit limit;
     /* where the reason begins in the text, after what failed */
     uint32_t reason;
     /* only for who reads it, and cut if it does not fit */

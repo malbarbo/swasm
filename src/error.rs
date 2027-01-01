@@ -36,10 +36,85 @@ pub enum Error {
         /// Its name.
         name: String,
     },
-    /// The interpreter had no memory for the module, or reached a limit of its own.
-    /// Nothing of the module ran. A smaller one can still fit. The text says what
-    /// was full.
+    /// The interpreter had no memory for the module, or no number for its functions
+    /// or its types, which it gives to those of all the modules. Nothing of the
+    /// module ran. A smaller one can still fit. The text says what was full.
     Full(String),
+    /// A valid module that passes a limit of the interpreter. Nothing of it ran.
+    Limit(Limit),
+}
+
+/// A limit of the interpreter, which the specification does not have. A cell has 32
+/// bits: an `i64` takes two of them, and so does a reference where a pointer has 64
+/// bits.
+///
+/// A function type with more than 1,000 parameters or 1,000 results, and a struct
+/// with more than 10,000 fields, are [`Error::Invalid`] before they get to these.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Limit {
+    /// The parameters of a function take more than 65,535 cells.
+    Parameters,
+    /// The results of a function take more than 65,535 cells.
+    Results,
+    /// A struct has more than 65,535 fields.
+    Fields,
+    /// More than 65,535 of the parameters and the results of a function are
+    /// references with the index of a type.
+    TypeReferences,
+    /// More than 65,535 types are equal.
+    EqualTypes,
+    /// A recursive group has more than 65,535 types.
+    GroupTypes,
+    /// A type has more than 65,535 types over it.
+    TypeDepth,
+    /// The parameters and the locals of a function take more than 65,535 cells.
+    Locals,
+    /// The operands of a function take more than 65,535 cells at one time.
+    OperandStack,
+    /// A function has more than 65,535 blocks inside one another, with its own.
+    Blocks,
+    /// The parameters, the locals and the operands of a function take more than
+    /// about 32,767 cells. A function that no start function calls is only refused
+    /// when it is called, with a [`Trap`].
+    FunctionSize,
+}
+
+impl Limit {
+    /// The `WASMLimit` of the C.
+    fn of(limit: u32) -> Limit {
+        match limit {
+            1 => Limit::Parameters,
+            2 => Limit::Results,
+            3 => Limit::Fields,
+            4 => Limit::TypeReferences,
+            5 => Limit::EqualTypes,
+            6 => Limit::GroupTypes,
+            7 => Limit::TypeDepth,
+            8 => Limit::Locals,
+            9 => Limit::OperandStack,
+            10 => Limit::Blocks,
+            11 => Limit::FunctionSize,
+            _ => unreachable!("the C has no limit {limit}"),
+        }
+    }
+}
+
+impl fmt::Display for Limit {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Limit::Parameters => "the parameters of a function",
+            Limit::Results => "the results of a function",
+            Limit::Fields => "the fields of a struct",
+            Limit::TypeReferences => "the references to types in a function type",
+            Limit::EqualTypes => "the types that are equal",
+            Limit::GroupTypes => "the types of a recursive group",
+            Limit::TypeDepth => "the types over a type",
+            Limit::Locals => "the locals of a function",
+            Limit::OperandStack => "the operands of a function",
+            Limit::Blocks => "the blocks inside one another",
+            Limit::FunctionSize => "the locals and the operands of a function",
+        })
+    }
 }
 
 impl fmt::Display for Error {
@@ -50,6 +125,9 @@ impl fmt::Display for Error {
             Error::Invalid(message) => f.write_str(message),
             Error::NoImport { module, name } => write!(f, "the host has no `{module}.{name}`"),
             Error::Full(limit) => write!(f, "the interpreter has no room for the module: {limit}"),
+            Error::Limit(limit) => {
+                write!(f, "the module passes a limit of the interpreter: {limit}")
+            }
         }
     }
 }
@@ -184,6 +262,7 @@ pub(crate) enum Failure {
     /// of a global.
     Ran(Exception),
     NoMemory(String),
+    Limit(Limit),
     /// It is not valid, or does not link.
     Invalid(String),
 }
@@ -193,6 +272,7 @@ impl Failure {
         match error.kind {
             ffi::ERROR_TRAP => Failure::Ran(Exception::new(error.exception, &error.reason())),
             ffi::ERROR_NO_MEMORY => Failure::NoMemory(error.reason()),
+            ffi::ERROR_LIMIT => Failure::Limit(Limit::of(error.limit)),
             _ => Failure::Invalid(error.text()),
         }
     }
@@ -202,6 +282,7 @@ impl Failure {
         match self {
             Failure::Ran(exception) => exception.text,
             Failure::NoMemory(text) | Failure::Invalid(text) => text,
+            Failure::Limit(limit) => limit.to_string(),
         }
     }
 }
@@ -280,6 +361,10 @@ mod tests {
             (
                 Error::Full("no memory".to_string()),
                 "the interpreter has no room for the module: no memory",
+            ),
+            (
+                Error::Limit(Limit::Fields),
+                "the module passes a limit of the interpreter: the fields of a struct",
             ),
         ] {
             assert_eq!(error.to_string(), text);

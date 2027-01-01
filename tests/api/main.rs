@@ -3,6 +3,7 @@
 mod files;
 mod guest;
 mod host;
+mod limits;
 mod link;
 mod overflow;
 mod program;

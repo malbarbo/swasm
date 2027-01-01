@@ -32,6 +32,10 @@ closes an item deletes its line; the commit that opens an item adds it.
 - **`wasm_extern_as_func` and the three like it do not look at the kind**: they cast an
   extern of any kind, so the host that does not call `wasm_extern_kind` gets, from a
   memory, a function that does not work, and not NULL.
+- **The crate refuses as invalid a function type with more than 1,000 parameters or
+  results, and a struct with more than 10,000 fields**: `read_types` of `relink.rs` uses
+  wasmparser, which has these limits. So `Limit::Parameters`, `Results`, `Fields` and
+  `TypeReferences` come only from the C, and no `Session` gives them.
 - **The fuzzer has only the features of `c/crate.txt`**: the branch hints, the
   custom name section, SIMD, threads, memory64, multi-memory and stringref are not
   fuzzed.

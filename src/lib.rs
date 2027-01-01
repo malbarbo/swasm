@@ -43,7 +43,7 @@ mod run;
 mod session;
 mod stdio;
 
-pub use error::{Error, Frame, StartError, Trap, TrapKind};
+pub use error::{Error, Frame, Limit, StartError, Trap, TrapKind};
 pub use host::{Exit, HostFunction, HostResult, Number, Params};
 pub use options::{Dir, Options, Wasi};
 pub use program::Program;
