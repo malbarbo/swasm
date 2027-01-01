@@ -8,10 +8,8 @@
 #include "util/bh_platform.h"
 #include "include/wasm_export.h"
 #include "runtime/wasm_runtime_common.h"
+#include "interp/wasm_runtime.h"
 #include "wasi/include/wasmtime_ssp.h"
-
-void
-wasm_runtime_set_exception(wasm_module_inst_t module, const char *exception);
 
 /* clang-format off */
 #define get_module_inst(exec_env) \
@@ -1023,7 +1021,7 @@ wasi_proc_exit(wasm_exec_env_t exec_env, wasi_exitcode_t rval)
     /* Here throwing exception is just to let wasm app exit,
        the upper layer should clear the exception and return
        as normal */
-    wasm_runtime_set_exception(module_inst, "wasi proc exit");
+    wasm_set_exception((WASMModuleInstance *)module_inst, WASM_EXCE_PROC_EXIT);
     wasi_ctx->exit_code = rval;
 }
 
@@ -1033,7 +1031,8 @@ wasi_proc_raise(wasm_exec_env_t exec_env, uint32 sig)
     wasm_module_inst_t module_inst = get_module_inst(exec_env);
     char buf[32];
     snprintf(buf, sizeof(buf), "%s%d", "wasi proc raise ", (wasi_signal_t)sig);
-    wasm_runtime_set_exception(module_inst, buf);
+    wasm_set_exception_text((WASMModuleInstance *)module_inst,
+                            WASM_EXCE_PROC_RAISE, buf);
 
     return 0;
 }

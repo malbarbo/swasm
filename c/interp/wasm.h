@@ -7,6 +7,7 @@
 #ifndef _WASM_H_
 #define _WASM_H_
 
+#include "include/wasm_exception.h"
 #include "include/wasm_name.h"
 #include "util/bh_platform.h"
 #include "util/bh_hashmap.h"

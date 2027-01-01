@@ -262,7 +262,8 @@ wasm_runtime_atomic_wait(WASMExecEnv *exec_env,
 
     /* Currently we have only one memory instance */
     if (!shared_memory_is_shared(module_inst->memories[0])) {
-        wasm_runtime_set_exception(module, "expected shared memory");
+        wasm_set_exception((WASMModuleInstance *)module,
+                           WASM_EXCE_NOT_SHARED_MEMORY);
         return -1;
     }
 
@@ -273,7 +274,8 @@ wasm_runtime_atomic_wait(WASMExecEnv *exec_env,
          || (uint8 *)address + (wait64 ? 8 : 4)
                 > module_inst->memories[0]->memory_data_end)) {
         shared_memory_unlock(module_inst->memories[0]);
-        wasm_runtime_set_exception(module, "out of bounds memory access");
+        wasm_set_exception((WASMModuleInstance *)module,
+                           WASM_EXCE_MEMORY_OUT_OF_BOUNDS);
         return -1;
     }
     shared_memory_unlock(module_inst->memories[0]);
@@ -294,7 +296,7 @@ wasm_runtime_atomic_wait(WASMExecEnv *exec_env,
 
     if (!(wait_node = wasm_runtime_malloc(sizeof(AtomicWaitNode)))) {
         os_mutex_unlock(lock);
-        wasm_runtime_set_exception(module, "failed to create wait node");
+        wasm_set_exception((WASMModuleInstance *)module, WASM_EXCE_WAIT_NODE);
         return -1;
     }
     memset(wait_node, 0, sizeof(AtomicWaitNode));
@@ -302,7 +304,7 @@ wasm_runtime_atomic_wait(WASMExecEnv *exec_env,
     if (0 != os_cond_init(&wait_node->wait_cond)) {
         os_mutex_unlock(lock);
         wasm_runtime_free(wait_node);
-        wasm_runtime_set_exception(module, "failed to init wait cond");
+        wasm_set_exception((WASMModuleInstance *)module, WASM_EXCE_WAIT_COND);
         return -1;
     }
 
@@ -315,7 +317,7 @@ wasm_runtime_atomic_wait(WASMExecEnv *exec_env,
         os_mutex_unlock(lock);
         os_cond_destroy(&wait_node->wait_cond);
         wasm_runtime_free(wait_node);
-        wasm_runtime_set_exception(module, "failed to acquire wait_info");
+        wasm_set_exception((WASMModuleInstance *)module, WASM_EXCE_WAIT_INFO);
         return -1;
     }
 
@@ -395,7 +397,8 @@ wasm_runtime_atomic_notify(WASMModuleInstanceCommon *module, void *address,
     shared_memory_unlock(module_inst->memories[0]);
 
     if (out_of_bounds) {
-        wasm_runtime_set_exception(module, "out of bounds memory access");
+        wasm_set_exception((WASMModuleInstance *)module,
+                           WASM_EXCE_MEMORY_OUT_OF_BOUNDS);
         return -1;
     }
 

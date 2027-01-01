@@ -16,6 +16,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include "lib_export.h"
+#include "wasm_exception.h"
 
 #ifndef WASM_RUNTIME_API_EXTERN
 #if defined(__GNUC__) || defined(__clang__)
@@ -1398,15 +1399,49 @@ WASM_RUNTIME_API_EXTERN const char *
 wasm_runtime_get_exception(wasm_module_inst_t module_inst);
 
 /**
+ * Get what the exception of the WASM module instance is.
+ *
+ * @param module_inst the WASM module instance
+ *
+ * @return the number of the exception, or WASM_EXCE_NONE if there is none. The
+ *   text of wasm_runtime_get_exception is only for who reads it, and can
+ * change.
+ */
+WASM_RUNTIME_API_EXTERN WASMExceptionId
+wasm_runtime_get_exception_id(wasm_module_inst_t module_inst);
+
+/**
+ * Get the name of the number of an exception, such as
+ * "WASM_EXCE_UNREACHABLE".
+ *
+ * @return the name, or NULL if no exception has the number
+ */
+WASM_RUNTIME_API_EXTERN const char *
+wasm_exception_name(WASMExceptionId id);
+
+/**
  * Set exception info of the WASM module instance.
  *
  * @param module_inst the WASM module instance
  *
- * @param exception the exception string
+ * @param exception the exception string, or NULL to clear the exception. The
+ *   exception is WASM_EXCE_HOST whatever the string, also if it is the one of
+ *   another.
  */
 WASM_RUNTIME_API_EXTERN void
 wasm_runtime_set_exception(wasm_module_inst_t module_inst,
                            const char *exception);
+
+/**
+ * Set an exception of the runtime, with its text, in the WASM module instance.
+ *
+ * @param module_inst the WASM module instance
+ *
+ * @param id the number of the exception, which is not WASM_EXCE_NONE
+ */
+WASM_RUNTIME_API_EXTERN void
+wasm_runtime_set_exception_id(wasm_module_inst_t module_inst,
+                              WASMExceptionId id);
 
 /**
  * Clear exception info of the WASM module instance.

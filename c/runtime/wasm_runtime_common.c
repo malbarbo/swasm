@@ -108,7 +108,8 @@ runtime_malloc(uint64 size, WASMModuleInstanceCommon *module_inst,
 
     if (size >= UINT32_MAX || !(mem = wasm_runtime_malloc((uint32)size))) {
         if (module_inst != NULL) {
-            wasm_runtime_set_exception(module_inst, "allocate memory failed");
+            wasm_set_exception((WASMModuleInstance *)module_inst,
+                               WASM_EXCE_ALLOCATE_MEMORY);
         }
         else if (error_buf != NULL) {
             set_error_buf(error_buf, error_buf_size, "allocate memory failed");
@@ -239,7 +240,7 @@ runtime_signal_handler(void *sig_addr)
 #endif
 
         if (is_sig_addr_in_guard_pages(sig_addr, module_inst)) {
-            wasm_set_exception(module_inst, "out of bounds memory access");
+            wasm_set_exception(module_inst, WASM_EXCE_MEMORY_OUT_OF_BOUNDS);
             os_longjmp(jmpbuf_node->jmpbuf, 1);
         }
 #if WASM_DISABLE_STACK_HW_BOUND_CHECK == 0
@@ -248,7 +249,7 @@ runtime_signal_handler(void *sig_addr)
                         < stack_min_addr + page_size * guard_page_count) {
             /* The address which causes segmentation fault is inside
                native thread's guard page */
-            wasm_set_exception(module_inst, "native stack overflow");
+            wasm_set_exception(module_inst, WASM_EXCE_NATIVE_STACK_OVERFLOW);
             os_longjmp(jmpbuf_node->jmpbuf, 1);
         }
 #endif
@@ -2300,8 +2301,8 @@ wasm_runtime_call_wasm(WASMExecEnv *exec_env,
     if (!wasm_runtime_prepare_call_function(exec_env, function, argv, argc,
                                             &new_argv, &param_argc,
                                             &result_argc)) {
-        wasm_runtime_set_exception(exec_env->module_inst,
-                                   "the arguments conversion is failed");
+        wasm_set_exception((WASMModuleInstance *)exec_env->module_inst,
+                           WASM_EXCE_CONVERT_ARGUMENTS);
         return false;
     }
 #else
@@ -2322,8 +2323,8 @@ wasm_runtime_call_wasm(WASMExecEnv *exec_env,
 #if WASM_ENABLE_GC == 0 && WASM_ENABLE_REF_TYPES != 0
     if (!wasm_runtime_finalize_call_function(exec_env, function, new_argv,
                                              result_argc, argv)) {
-        wasm_runtime_set_exception(exec_env->module_inst,
-                                   "the result conversion is failed");
+        wasm_set_exception((WASMModuleInstance *)exec_env->module_inst,
+                           WASM_EXCE_CONVERT_RESULTS);
         return false;
     }
 #endif
@@ -2710,121 +2711,121 @@ wasm_runtime_get_exec_env_singleton(WASMModuleInstanceCommon *module_inst_comm)
     return module_inst->exec_env_singleton;
 }
 
+static const struct {
+    const char *name;
+    const char *text;
+} exceptions[] = { { "WASM_EXCE_NONE", "" },
+#define EXCEPTION_NAME_AND_TEXT(id, text) { #id, text },
+                   WASM_EXCEPTIONS(EXCEPTION_NAME_AND_TEXT)
+#undef EXCEPTION_NAME_AND_TEXT
+};
+
+const char *
+wasm_exception_name(WASMExceptionId id)
+{
+    return (uint32)id < WASM_EXCE_COUNT ? exceptions[id].name : NULL;
+}
+
+WASMException
+wasm_make_exception(WASMExceptionId id, const char *text)
+{
+    WASMException exception = { .id = id };
+
+    bh_assert(id > WASM_EXCE_NONE && id < WASM_EXCE_COUNT);
+    snprintf(exception.text, sizeof(exception.text), "Exception: %s",
+             text ? text : exceptions[id].text);
+    return exception;
+}
+
 void
-wasm_set_exception_local(WASMModuleInstance *module_inst, const char *exception)
+wasm_store_exception(WASMModuleInstance *module_inst,
+                     const WASMException *exception)
 {
     exception_lock(module_inst);
-    if (exception) {
-        snprintf(module_inst->cur_exception, sizeof(module_inst->cur_exception),
-                 "Exception: %s", exception);
-    }
-    else {
-        module_inst->cur_exception[0] = '\0';
-    }
+    module_inst->cur_exception = *exception;
     exception_unlock(module_inst);
+}
+
+void
+wasm_set_exception_local(WASMModuleInstance *module_inst, WASMExceptionId id)
+{
+    const WASMException exception = wasm_make_exception(id, NULL);
+
+    wasm_store_exception(module_inst, &exception);
+}
+
+void
+wasm_clear_exception_local(WASMModuleInstance *module_inst)
+{
+    const WASMException none = { .id = WASM_EXCE_NONE };
+
+    wasm_store_exception(module_inst, &none);
 }
 
 void
 wasm_explain_failed_call(WASMModuleInstance *module_inst)
 {
     if (!wasm_copy_exception(module_inst, NULL))
-        wasm_set_exception_local(module_inst,
-                                 "the call ended before its results");
+        wasm_set_exception_local(module_inst, WASM_EXCE_CALL_ENDED);
 }
 
-void
-wasm_set_exception(WASMModuleInstance *module_inst, const char *exception)
+/* Give exception, or none, to the instance and to the other threads of its
+   cluster */
+static void
+spread_exception(WASMModuleInstance *module_inst,
+                 const WASMException *exception)
 {
 #if WASM_ENABLE_THREAD_MGR != 0
     WASMExecEnv *exec_env =
         wasm_clusters_search_exec_env((WASMModuleInstanceCommon *)module_inst);
     if (exec_env) {
         wasm_cluster_set_exception(exec_env, exception);
+        return;
     }
-    else {
-        wasm_set_exception_local(module_inst, exception);
-    }
-#else
-    wasm_set_exception_local(module_inst, exception);
 #endif
+    wasm_store_exception(module_inst, exception);
 }
 
-/* clang-format off */
-static const char *exception_msgs[] = {
-    "unreachable",                    /* EXCE_UNREACHABLE */
-    "allocate memory failed",         /* EXCE_OUT_OF_MEMORY */
-    "out of bounds memory access",    /* EXCE_OUT_OF_BOUNDS_MEMORY_ACCESS */
-    "integer overflow",               /* EXCE_INTEGER_OVERFLOW */
-    "integer divide by zero",         /* EXCE_INTEGER_DIVIDE_BY_ZERO */
-    "invalid conversion to integer",  /* EXCE_INVALID_CONVERSION_TO_INTEGER */
-    "indirect call type mismatch",    /* EXCE_INVALID_FUNCTION_TYPE_INDEX */
-    "invalid function index",         /* EXCE_INVALID_FUNCTION_INDEX */
-    "undefined element",              /* EXCE_UNDEFINED_ELEMENT */
-    "uninitialized element",          /* EXCE_UNINITIALIZED_ELEMENT */
-    "failed to call unlinked import function", /* EXCE_CALL_UNLINKED_IMPORT_FUNC */
-    "native stack overflow",          /* EXCE_NATIVE_STACK_OVERFLOW */
-    "unaligned atomic",               /* EXCE_UNALIGNED_ATOMIC */
-    "wasm auxiliary stack overflow",  /* EXCE_AUX_STACK_OVERFLOW */
-    "wasm auxiliary stack underflow", /* EXCE_AUX_STACK_UNDERFLOW */
-    "out of bounds table access",     /* EXCE_OUT_OF_BOUNDS_TABLE_ACCESS */
-    "wasm operand stack overflow",    /* EXCE_OPERAND_STACK_OVERFLOW */
-    "failed to compile fast jit function", /* EXCE_FAILED_TO_COMPILE_FAST_JIT_FUNC */
-    /* GC related exceptions */
-    "null function reference",        /* EXCE_NULL_FUNC_OBJ */
-    "null structure reference",       /* EXCE_NULL_STRUCT_OBJ */
-    "null array reference",           /* EXCE_NULL_ARRAY_OBJ */
-    "null i31 reference",             /* EXCE_NULL_I31_OBJ */
-    "null reference",                 /* EXCE_NULL_REFERENCE */
-    "create rtt type failed",         /* EXCE_FAILED_TO_CREATE_RTT_TYPE */
-    "create struct object failed",    /* EXCE_FAILED_TO_CREATE_STRUCT_OBJ */
-    "create array object failed",     /* EXCE_FAILED_TO_CREATE_ARRAY_OBJ */
-    "create externref object failed", /* EXCE_FAILED_TO_CREATE_EXTERNREF_OBJ */
-    "cast failure",                   /* EXCE_CAST_FAILURE */
-    "out of bounds array access",     /* EXCE_ARRAY_IDX_OOB */
-    /* stringref related exceptions */
-    "create string object failed",    /* EXCE_FAILED_TO_CREATE_STRING */
-    "create stringref failed",        /* EXCE_FAILED_TO_CREATE_STRINGREF */
-    "create stringview failed",       /* EXCE_FAILED_TO_CREATE_STRINGVIEW */
-    "encode failed",                  /* EXCE_FAILED_TO_ENCODE_STRING */
-    "",                               /* EXCE_ALREADY_THROWN */
-};
-/* clang-format on */
+void
+wasm_set_exception(WASMModuleInstance *module_inst, WASMExceptionId id)
+{
+    wasm_set_exception_text(module_inst, id, NULL);
+}
 
 void
-wasm_set_exception_with_id(WASMModuleInstance *module_inst, uint32 id)
+wasm_set_exception_text(WASMModuleInstance *module_inst, WASMExceptionId id,
+                        const char *text)
 {
-    if (id < EXCE_NUM)
-        wasm_set_exception(module_inst, exception_msgs[id]);
-    else
-        wasm_set_exception(module_inst, "unknown exception");
+    const WASMException exception = wasm_make_exception(id, text);
+
+    spread_exception(module_inst, &exception);
+}
+
+void
+wasm_clear_exception(WASMModuleInstance *module_inst)
+{
+    const WASMException none = { .id = WASM_EXCE_NONE };
+
+    spread_exception(module_inst, &none);
 }
 
 const char *
 wasm_get_exception(WASMModuleInstance *module_inst)
 {
-    if (module_inst->cur_exception[0] == '\0')
+    if (module_inst->cur_exception.id == WASM_EXCE_NONE)
         return NULL;
-    else
-        return module_inst->cur_exception;
+    return module_inst->cur_exception.text;
 }
 
 bool
-wasm_copy_exception(WASMModuleInstance *module_inst, char *exception_buf)
+wasm_copy_exception(WASMModuleInstance *module_inst, WASMException *exception)
 {
-    bool has_exception = false;
+    bool has_exception;
 
     exception_lock(module_inst);
-    if (module_inst->cur_exception[0] != '\0') {
-        /* NULL is passed if the caller is not interested in getting the
-         * exception content, but only in knowing if an exception has been
-         * raised
-         */
-        if (exception_buf != NULL)
-            bh_memcpy_s(exception_buf, sizeof(module_inst->cur_exception),
-                        module_inst->cur_exception,
-                        sizeof(module_inst->cur_exception));
-        has_exception = true;
-    }
+    has_exception = module_inst->cur_exception.id != WASM_EXCE_NONE;
+    if (has_exception && exception)
+        *exception = module_inst->cur_exception;
     exception_unlock(module_inst);
 
     return has_exception;
@@ -2838,7 +2839,28 @@ wasm_runtime_set_exception(WASMModuleInstanceCommon *module_inst_comm,
 
     bh_assert(module_inst_comm->module_type == Wasm_Module_Bytecode
               || module_inst_comm->module_type == Wasm_Module_AoT);
-    wasm_set_exception(module_inst, exception);
+    if (exception)
+        wasm_set_exception_text(module_inst, WASM_EXCE_HOST, exception);
+    else
+        wasm_clear_exception(module_inst);
+}
+
+void
+wasm_runtime_set_exception_id(WASMModuleInstanceCommon *module_inst_comm,
+                              WASMExceptionId id)
+{
+    wasm_set_exception((WASMModuleInstance *)module_inst_comm, id);
+}
+
+WASMExceptionId
+wasm_runtime_get_exception_id(WASMModuleInstanceCommon *module_inst_comm)
+{
+    WASMException exception;
+
+    return wasm_copy_exception((WASMModuleInstance *)module_inst_comm,
+                               &exception)
+               ? exception.id
+               : WASM_EXCE_NONE;
 }
 
 const char *
@@ -2859,7 +2881,13 @@ wasm_runtime_copy_exception(WASMModuleInstanceCommon *module_inst_comm,
 
     bh_assert(module_inst_comm->module_type == Wasm_Module_Bytecode
               || module_inst_comm->module_type == Wasm_Module_AoT);
-    return wasm_copy_exception(module_inst, exception_buf);
+    WASMException exception;
+    bool has_exception = wasm_copy_exception(module_inst, &exception);
+
+    if (has_exception && exception_buf)
+        bh_memcpy_s(exception_buf, sizeof(exception.text), exception.text,
+                    sizeof(exception.text));
+    return has_exception;
 }
 
 void
@@ -2867,7 +2895,7 @@ wasm_runtime_clear_exception(WASMModuleInstanceCommon *module_inst_comm)
 {
     bh_assert(module_inst_comm->module_type == Wasm_Module_Bytecode
               || module_inst_comm->module_type == Wasm_Module_AoT);
-    wasm_runtime_set_exception(module_inst_comm, NULL);
+    wasm_clear_exception((WASMModuleInstance *)module_inst_comm);
 #if WASM_ENABLE_THREAD_MGR != 0
     /* The exec_envs that the host made for the instance have a cluster each */
     wasm_clusters_clear_trap(module_inst_comm);
@@ -2881,9 +2909,9 @@ wasm_runtime_terminate(WASMModuleInstanceCommon *module_inst_comm)
 
     bh_assert(module_inst_comm->module_type == Wasm_Module_Bytecode
               || module_inst_comm->module_type == Wasm_Module_AoT);
-    wasm_set_exception_local(module_inst, "terminated by user");
+    wasm_set_exception_local(module_inst, WASM_EXCE_TERMINATED);
 #if WASM_ENABLE_THREAD_MGR != 0
-    wasm_clusters_stop(module_inst_comm, WASM_STOP_MESSAGE);
+    wasm_clusters_stop(module_inst_comm, WASM_STOP_EXCEPTION);
 #endif
 }
 
@@ -3954,11 +3982,6 @@ wasm_runtime_unregister_natives(WASMName module_name,
     return wasm_native_unregister_natives(module_name, native_symbols);
 }
 
-#if WASM_ENABLE_SIMD != 0
-static const char raw_native_v128_error[] =
-    "v128 is not supported in a raw native function";
-#endif
-
 bool
 wasm_runtime_invoke_native_raw(WASMExecEnv *exec_env, void *func_ptr,
                                const WASMFuncType *func_type,
@@ -3984,7 +4007,7 @@ wasm_runtime_invoke_native_raw(WASMExecEnv *exec_env, void *func_ptr,
     /* the loop below refuses a param */
     if (func_type->result_count > 0
         && func_type->types[argc1] == VALUE_TYPE_V128) {
-        wasm_runtime_set_exception(module, raw_native_v128_error);
+        wasm_set_exception((WASMModuleInstance *)module, WASM_EXCE_NATIVE_V128);
         return false;
     }
 #endif
@@ -4137,7 +4160,8 @@ wasm_runtime_invoke_native_raw(WASMExecEnv *exec_env, void *func_ptr,
 #endif
 #if WASM_ENABLE_SIMD != 0
             case VALUE_TYPE_V128:
-                wasm_runtime_set_exception(module, raw_native_v128_error);
+                wasm_set_exception((WASMModuleInstance *)module,
+                                   WASM_EXCE_NATIVE_V128);
                 goto fail;
 #endif
             default:
@@ -6307,13 +6331,15 @@ wasm_runtime_invoke_c_api_native(WASMModuleInstanceCommon *module_inst,
         if (!(params =
                   runtime_malloc(sizeof(wasm_val_t) * func_type->param_count,
                                  module_inst, NULL, 0))) {
-            wasm_runtime_set_exception(module_inst, "allocate memory failed");
+            wasm_set_exception((WASMModuleInstance *)module_inst,
+                               WASM_EXCE_ALLOCATE_MEMORY);
             return false;
         }
     }
 
     if (!argv_to_params(params, argv, func_type)) {
-        wasm_runtime_set_exception(module_inst, "unsupported param type");
+        wasm_set_exception((WASMModuleInstance *)module_inst,
+                           WASM_EXCE_NATIVE_PARAM_TYPE);
         goto fail;
     }
 
@@ -6321,7 +6347,8 @@ wasm_runtime_invoke_c_api_native(WASMModuleInstanceCommon *module_inst,
         if (!(results =
                   runtime_malloc(sizeof(wasm_val_t) * func_type->result_count,
                                  module_inst, NULL, 0))) {
-            wasm_runtime_set_exception(module_inst, "allocate memory failed");
+            wasm_set_exception((WASMModuleInstance *)module_inst,
+                               WASM_EXCE_ALLOCATE_MEMORY);
             goto fail;
         }
     }
@@ -6354,18 +6381,20 @@ wasm_runtime_invoke_c_api_native(WASMModuleInstanceCommon *module_inst,
                                       : max_size_to_copy;
             bh_memcpy_s(trap_message, (uint32)sizeof(trap_message),
                         trap->message->data, size_to_copy);
-            wasm_runtime_set_exception(module_inst, trap_message);
+            wasm_set_exception_text((WASMModuleInstance *)module_inst,
+                                    WASM_EXCE_HOST, trap_message);
         }
         else {
-            wasm_runtime_set_exception(
-                module_inst, "native function throw unknown exception");
+            wasm_set_exception((WASMModuleInstance *)module_inst,
+                               WASM_EXCE_HOST_UNKNOWN);
         }
         wasm_trap_delete(trap);
         goto fail;
     }
 
     if (!results_to_argv(module_inst, argv, results, func_type)) {
-        wasm_runtime_set_exception(module_inst, "unsupported result type");
+        wasm_set_exception((WASMModuleInstance *)module_inst,
+                           WASM_EXCE_NATIVE_RESULT_TYPE);
         goto fail;
     }
     ret = true;
@@ -6399,7 +6428,7 @@ wasm_runtime_quick_invoke_c_api_native(WASMModuleInstanceCommon *inst_comm,
     results_vec.size = result_count;
 
     if (!func_ptr) {
-        wasm_set_exception_with_id(module_inst, EXCE_CALL_UNLINKED_IMPORT_FUNC);
+        wasm_set_exception(module_inst, WASM_EXCE_UNLINKED_FUNCTION);
         ret = false;
         goto fail;
     }
@@ -6425,11 +6454,10 @@ wasm_runtime_quick_invoke_c_api_native(WASMModuleInstanceCommon *inst_comm,
                                       : max_size_to_copy;
             bh_memcpy_s(trap_message, (uint32)sizeof(trap_message),
                         trap->message->data, size_to_copy);
-            wasm_set_exception(module_inst, trap_message);
+            wasm_set_exception_text(module_inst, WASM_EXCE_HOST, trap_message);
         }
         else {
-            wasm_set_exception(module_inst,
-                               "native function throw unknown exception");
+            wasm_set_exception(module_inst, WASM_EXCE_HOST_UNKNOWN);
         }
         wasm_trap_delete(trap);
         ret = false;
@@ -6984,8 +7012,9 @@ wasm_runtime_detect_native_stack_overflow(WASMExecEnv *exec_env)
     boundary = boundary + page_size * guard_page_count;
 #endif
     if ((uint8 *)&boundary < boundary) {
-        wasm_runtime_set_exception(wasm_runtime_get_module_inst(exec_env),
-                                   "native stack overflow");
+        wasm_set_exception(
+            (WASMModuleInstance *)wasm_runtime_get_module_inst(exec_env),
+            WASM_EXCE_NATIVE_STACK_OVERFLOW);
         return false;
     }
     return true;
@@ -7010,8 +7039,9 @@ wasm_runtime_detect_native_stack_overflow_size(WASMExecEnv *exec_env,
     /* adjust the boundary for the requested size */
     boundary = boundary - WASM_STACK_GUARD_SIZE + requested_size;
     if ((uint8 *)&boundary < boundary) {
-        wasm_runtime_set_exception(wasm_runtime_get_module_inst(exec_env),
-                                   "native stack overflow");
+        wasm_set_exception(
+            (WASMModuleInstance *)wasm_runtime_get_module_inst(exec_env),
+            WASM_EXCE_NATIVE_STACK_OVERFLOW);
         return false;
     }
     return true;

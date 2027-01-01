@@ -312,9 +312,9 @@ wasm_exec_env_restore_module_inst(
 
 /* The exception of the code that the host stopped */
 #if WASM_ENABLE_THREAD_MGR != 0
-#define WASM_STOP_MESSAGE "terminated by user"
+#define WASM_STOP_EXCEPTION WASM_EXCE_TERMINATED
 #else
-#define WASM_STOP_MESSAGE "stopped"
+#define WASM_STOP_EXCEPTION WASM_EXCE_STOPPED
 #endif
 
 #if WASM_ENABLE_STOP != 0 && WASM_ENABLE_THREAD_MGR == 0

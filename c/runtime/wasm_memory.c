@@ -418,7 +418,7 @@ wasm_runtime_validate_app_addr(WASMModuleInstanceCommon *module_inst_comm,
     SHARED_MEMORY_UNLOCK(memory_inst);
 
 fail:
-    wasm_set_exception(module_inst, "out of bounds memory access");
+    wasm_set_exception(module_inst, WASM_EXCE_MEMORY_OUT_OF_BOUNDS);
     return false;
 }
 
@@ -469,7 +469,7 @@ wasm_runtime_validate_app_str_addr(WASMModuleInstanceCommon *module_inst_comm,
 
     return true;
 fail:
-    wasm_set_exception(module_inst, "out of bounds memory access");
+    wasm_set_exception(module_inst, WASM_EXCE_MEMORY_OUT_OF_BOUNDS);
     return false;
 }
 
@@ -514,7 +514,7 @@ wasm_runtime_validate_native_addr(WASMModuleInstanceCommon *module_inst_comm,
     SHARED_MEMORY_UNLOCK(memory_inst);
 
 fail:
-    wasm_set_exception(module_inst, "out of bounds memory access");
+    wasm_set_exception(module_inst, WASM_EXCE_MEMORY_OUT_OF_BOUNDS);
     return false;
 }
 
@@ -677,7 +677,7 @@ wasm_check_app_addr_and_convert(WASMModuleInstance *module_inst, bool is_str,
     bh_assert(app_buf_addr <= UINTPTR_MAX && app_buf_size <= UINTPTR_MAX);
 
     if (!memory_inst) {
-        wasm_set_exception(module_inst, "out of bounds memory access");
+        wasm_set_exception(module_inst, WASM_EXCE_MEMORY_OUT_OF_BOUNDS);
         return false;
     }
 
@@ -728,7 +728,7 @@ success:
 #ifndef OS_ENABLE_HW_BOUND_CHECK
 fail:
     SHARED_MEMORY_UNLOCK(memory_inst);
-    wasm_set_exception(module_inst, "out of bounds memory access");
+    wasm_set_exception(module_inst, WASM_EXCE_MEMORY_OUT_OF_BOUNDS);
     return false;
 #endif
 }

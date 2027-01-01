@@ -1032,7 +1032,7 @@ wasm_hold_exception(WASMModuleInstance *module_inst, WASMExecEnv *exec_env,
         uint32 *cells = wasm_runtime_malloc(sizeof(uint32) * cell_num);
 
         if (!cells) {
-            wasm_set_exception(module_inst, "allocate memory failed");
+            wasm_set_exception(module_inst, WASM_EXCE_ALLOCATE_MEMORY);
             return false;
         }
         if (exec_env->exception_cells)
@@ -1049,23 +1049,23 @@ wasm_hold_exception(WASMModuleInstance *module_inst, WASMExecEnv *exec_env,
 static bool
 has_uncaught_wasm_exception(WASMModuleInstance *module_inst)
 {
-    char exception[EXCEPTION_BUF_LEN];
+    WASMException exception;
 
-    return wasm_copy_exception(module_inst, exception)
-           && strstr(exception, "uncaught wasm exception");
+    return wasm_copy_exception(module_inst, &exception)
+           && strstr(exception.text, "uncaught wasm exception");
 }
 
 bool
 wasm_take_exception(WASMModuleInstance *module_inst, WASMExecEnv *exec_env)
 {
-    char exception[EXCEPTION_BUF_LEN];
+    WASMException exception;
 
     if (exec_env->exception_tag && has_uncaught_wasm_exception(module_inst)) {
-        wasm_set_exception_local(module_inst, NULL);
+        wasm_clear_exception_local(module_inst);
         return true;
     }
-    wasm_copy_exception(module_inst, exception);
-    if (strstr(exception, "exception thrown by stdc++")
+    if (wasm_copy_exception(module_inst, &exception)
+        && strstr(exception.text, "exception thrown by stdc++")
         && module_inst->module->import_tag_count
                    + module_inst->module->tag_count
                > 0) {
@@ -1074,7 +1074,7 @@ wasm_take_exception(WASMModuleInstance *module_inst, WASMExecEnv *exec_env)
         if (!wasm_hold_exception(module_inst, exec_env, tag))
             return false;
         wasm_tag_default_values(tag, exec_env->exception_cells);
-        wasm_set_exception(module_inst, NULL);
+        wasm_clear_exception(module_inst);
         return true;
     }
     return false;
@@ -1091,7 +1091,7 @@ wasm_trap_held_exception(WASMModuleInstance *module_inst, WASMExecEnv *exec_env)
     exec_env->exception_tag = NULL;
     /* a trap now, which the other threads see too */
     if (has_uncaught_wasm_exception(module_inst))
-        wasm_set_exception(module_inst, "uncaught wasm exception");
+        wasm_set_exception(module_inst, WASM_EXCE_UNCAUGHT);
 }
 
 void
@@ -1160,11 +1160,11 @@ wasm_save_caught_exception(WASMModuleInstance *module_inst,
     size += (uint32)sizeof(uint32) * type->param_count;
 #endif
     if (size > exec_env->wasm_stack_size - exec_env->caught_exceptions_size) {
-        wasm_set_exception(module_inst, "wasm operand stack overflow");
+        wasm_set_exception(module_inst, WASM_EXCE_OPERAND_STACK_OVERFLOW);
         return false;
     }
     if (!(caught = wasm_runtime_malloc(size))) {
-        wasm_set_exception(module_inst, "allocate memory failed");
+        wasm_set_exception(module_inst, WASM_EXCE_ALLOCATE_MEMORY);
         return false;
     }
     caught->block = block;
@@ -1239,7 +1239,7 @@ wasm_create_exn_obj(WASMModuleInstance *module_inst, WASMExecEnv *exec_env)
        object */
     if (!is_tag_of_heap(module_inst, tag)) {
         exec_env->exception_tag = NULL;
-        wasm_set_exception(module_inst, "exception of another GC heap");
+        wasm_set_exception(module_inst, WASM_EXCE_UNCAUGHT_OF_OTHER_HEAP);
         return NULL_REF;
     }
 
@@ -1249,7 +1249,7 @@ wasm_create_exn_obj(WASMModuleInstance *module_inst, WASMExecEnv *exec_env)
                                exec_env->exception_cells);
     if (!exn_obj) {
         exec_env->exception_tag = NULL;
-        wasm_set_exception(module_inst, "create exception object failed");
+        wasm_set_exception(module_inst, WASM_EXCE_CREATE_EXCEPTION);
     }
     return (WASMObjectRef)exn_obj;
 }
@@ -1262,7 +1262,7 @@ wasm_hold_exn_obj(WASMModuleInstance *module_inst, WASMExecEnv *exec_env,
     uint32 size;
 
     if (obj == NULL_REF) {
-        wasm_set_exception(module_inst, "null exception reference");
+        wasm_set_exception(module_inst, WASM_EXCE_NULL_EXCEPTION);
         return false;
     }
     if (!wasm_hold_exception(module_inst, exec_env, exn_obj->tag))
@@ -1605,7 +1605,7 @@ link_func(WASMModuleInstance *module_inst, WASMModuleInstance *func_inst,
 
         if (!is_func_type_expected(module_inst->module, expected_type,
                                    type_module, type)) {
-            wasm_set_exception(module_inst, "indirect call type mismatch");
+            wasm_set_exception(module_inst, WASM_EXCE_CALL_TYPE_MISMATCH);
             return NULL;
         }
     }
@@ -1680,7 +1680,7 @@ wasm_link_table_elem(WASMModuleInstance *module_inst, table_elem_type_t elem,
     while (func_inst && wasm_table_elem_is_of_other_inst(func_inst, elem))
         func_inst = (WASMModuleInstance *)func_inst->e->common.next_linked_inst;
     if (!func_inst) {
-        wasm_set_exception(module_inst, "unknown function");
+        wasm_set_exception(module_inst, WASM_EXCE_UNKNOWN_FUNCTION);
         return NULL;
     }
 
@@ -2682,7 +2682,7 @@ execute_post_instantiate_functions(WASMModuleInstance *module_inst,
         if (!(exec_env =
                   wasm_exec_env_create((WASMModuleInstanceCommon *)module_inst,
                                        module_inst->default_wasm_stack_size))) {
-            wasm_set_exception(module_inst, "allocate memory failed");
+            wasm_set_exception(module_inst, WASM_EXCE_ALLOCATE_MEMORY);
             return false;
         }
 #ifdef OS_ENABLE_HW_BOUND_CHECK
@@ -2752,7 +2752,7 @@ restore_module_inst(WASMExecEnv *exec_env, WASMModuleInstance *module_inst,
 #if WASM_ENABLE_THREAD_MGR != 0
     /* The stop came during the call, and its exception is of the other one */
     if (is_ended_elsewhere(exec_env, module_inst))
-        wasm_set_exception_local(module_inst, NULL);
+        wasm_clear_exception_local(module_inst);
 #endif
 }
 
@@ -2821,7 +2821,7 @@ execute_malloc_function(WASMModuleInstance *module_inst, WASMExecEnv *exec_env,
             if (!(exec_env = exec_env_created = wasm_exec_env_create(
                       (WASMModuleInstanceCommon *)module_inst,
                       module_inst->default_wasm_stack_size))) {
-                wasm_set_exception(module_inst, "allocate memory failed");
+                wasm_set_exception(module_inst, WASM_EXCE_ALLOCATE_MEMORY);
                 return false;
             }
         }
@@ -2914,7 +2914,7 @@ execute_free_function(WASMModuleInstance *module_inst, WASMExecEnv *exec_env,
             if (!(exec_env = exec_env_created = wasm_exec_env_create(
                       (WASMModuleInstanceCommon *)module_inst,
                       module_inst->default_wasm_stack_size))) {
-                wasm_set_exception(module_inst, "allocate memory failed");
+                wasm_set_exception(module_inst, WASM_EXCE_ALLOCATE_MEMORY);
                 return false;
             }
         }
@@ -3033,7 +3033,7 @@ set_func_obj_error(WASMModuleInstance *module_inst, bool throw_exce,
     va_end(args);
 
     if (throw_exce)
-        wasm_set_exception(module_inst, buf);
+        wasm_set_exception_text(module_inst, WASM_EXCE_FUNCTION_OBJECT, buf);
     else
         set_error_buf(error_buf, error_buf_size, buf);
 }
@@ -3969,7 +3969,8 @@ wasm_instantiate(WASMModule *module, WASMModuleInstance *parent,
     if (!execute_post_instantiate_functions(module_inst, is_sub_inst,
                                             exec_env_main)) {
         wasm_explain_failed_call(module_inst);
-        set_error_buf(error_buf, error_buf_size, module_inst->cur_exception);
+        set_error_buf(error_buf, error_buf_size,
+                      module_inst->cur_exception.text);
         goto fail;
     }
 
@@ -3992,7 +3993,7 @@ fail:
         && wasm_runtime_keep_failed_inst(
             (WASMModuleInstanceCommon *)module_inst)) {
         /* the host has no instance to clear it in */
-        wasm_set_exception(module_inst, NULL);
+        wasm_clear_exception(module_inst);
         return NULL;
     }
 #endif
@@ -4202,7 +4203,7 @@ call_wasm_with_hw_bound_check(WASMModuleInstance *module_inst,
 
     if (!exec_env_tls) {
         if (!os_thread_signal_inited()) {
-            wasm_set_exception(module_inst, "thread signal env not inited");
+            wasm_set_exception(module_inst, WASM_EXCE_THREAD_SIGNAL);
             return;
         }
 
@@ -4213,7 +4214,7 @@ call_wasm_with_hw_bound_check(WASMModuleInstance *module_inst,
     }
     else {
         if (exec_env_tls != exec_env) {
-            wasm_set_exception(module_inst, "invalid exec env");
+            wasm_set_exception(module_inst, WASM_EXCE_EXEC_ENV);
             return;
         }
     }
@@ -4251,7 +4252,7 @@ call_wasm_with_hw_bound_check(WASMModuleInstance *module_inst,
         if (cur_inst != module_inst) {
             wasm_exec_env_restore_module_inst(
                 exec_env, (WASMModuleInstanceCommon *)module_inst);
-            wasm_set_exception_local(cur_inst, NULL);
+            wasm_clear_exception_local(cur_inst);
         }
 #endif
 #if WASM_ENABLE_DUMP_CALL_STACK != 0
@@ -4454,7 +4455,7 @@ wasm_module_malloc_internal(WASMModuleInstance *module_inst,
     bh_assert(size <= UINT32_MAX);
 
     if (!memory) {
-        wasm_set_exception(module_inst, "uninitialized memory");
+        wasm_set_exception(module_inst, WASM_EXCE_UNINITIALIZED_MEMORY);
         return 0;
     }
 
@@ -4471,7 +4472,7 @@ wasm_module_malloc_internal(WASMModuleInstance *module_inst,
         if (!offset) {
             LOG_WARNING("warning: allocate %" PRIu64 " bytes memory failed",
                         size);
-            wasm_set_exception_with_id(module_inst, EXCE_OUT_OF_MEMORY);
+            wasm_set_exception(module_inst, WASM_EXCE_ALLOCATE_MEMORY);
             return 0;
         }
 
@@ -4483,7 +4484,7 @@ wasm_module_malloc_internal(WASMModuleInstance *module_inst,
             LOG_ERROR("error: malloc returned offset %" PRIu64
                       " out of linear memory of size %" PRIu64,
                       offset, memory->memory_data_size);
-            wasm_set_exception_with_id(module_inst, EXCE_OUT_OF_MEMORY);
+            wasm_set_exception(module_inst, WASM_EXCE_ALLOCATE_MEMORY);
             return 0;
         }
         addr = memory->memory_data + offset;
@@ -4493,7 +4494,7 @@ wasm_module_malloc_internal(WASMModuleInstance *module_inst,
         if (memory->heap_handle
             && mem_allocator_is_heap_corrupted(memory->heap_handle)) {
             wasm_runtime_show_app_heap_corrupted_prompt();
-            wasm_set_exception(module_inst, "app heap corrupted");
+            wasm_set_exception(module_inst, WASM_EXCE_APP_HEAP_CORRUPTED);
         }
         else {
             LOG_WARNING("warning: allocate %" PRIu64 " bytes memory failed",
@@ -4520,7 +4521,7 @@ wasm_module_realloc_internal(WASMModuleInstance *module_inst,
     bh_assert(size <= UINT32_MAX);
 
     if (!memory) {
-        wasm_set_exception(module_inst, "uninitialized memory");
+        wasm_set_exception(module_inst, WASM_EXCE_UNINITIALIZED_MEMORY);
         return 0;
     }
 
@@ -4550,10 +4551,10 @@ wasm_module_realloc_internal(WASMModuleInstance *module_inst,
     if (!addr) {
         if (memory->heap_handle
             && mem_allocator_is_heap_corrupted(memory->heap_handle)) {
-            wasm_set_exception(module_inst, "app heap corrupted");
+            wasm_set_exception(module_inst, WASM_EXCE_APP_HEAP_CORRUPTED);
         }
         else {
-            wasm_set_exception(module_inst, "out of memory");
+            wasm_set_exception(module_inst, WASM_EXCE_OUT_OF_MEMORY);
         }
         return 0;
     }
@@ -4694,18 +4695,18 @@ call_indirect(WASMExecEnv *exec_env, uint32 tbl_idx, uint32 tbl_elem_idx,
 
     table_inst = module_inst->tables[tbl_idx];
     if (!table_inst) {
-        wasm_set_exception(module_inst, "unknown table");
+        wasm_set_exception(module_inst, WASM_EXCE_UNKNOWN_TABLE);
         goto got_exception;
     }
 
     if (tbl_elem_idx >= table_inst->cur_size) {
-        wasm_set_exception(module_inst, "undefined element");
+        wasm_set_exception(module_inst, WASM_EXCE_UNDEFINED_ELEMENT);
         goto got_exception;
     }
 
     tbl_elem_val = ((table_elem_type_t *)table_inst->elems)[tbl_elem_idx];
     if (is_table_elem_null(tbl_elem_val)) {
-        wasm_set_exception(module_inst, "uninitialized element");
+        wasm_set_exception(module_inst, WASM_EXCE_UNINITIALIZED_ELEMENT);
         goto got_exception;
     }
 
@@ -4714,7 +4715,7 @@ call_indirect(WASMExecEnv *exec_env, uint32 tbl_idx, uint32 tbl_elem_idx,
 #else
     /* the table may hold i31ref/anyref/..., check before dereferencing */
     if (!wasm_obj_is_func_obj((WASMObjectRef)tbl_elem_val)) {
-        wasm_set_exception(module_inst, "indirect call type mismatch");
+        wasm_set_exception(module_inst, WASM_EXCE_CALL_TYPE_MISMATCH);
         goto got_exception;
     }
     func_idx =
@@ -4737,7 +4738,7 @@ call_indirect(WASMExecEnv *exec_env, uint32 tbl_idx, uint32 tbl_elem_idx,
      * we insist to call functions owned by the module itself
      **/
     if (func_idx >= module_inst->e->function_count) {
-        wasm_set_exception(module_inst, "unknown function");
+        wasm_set_exception(module_inst, WASM_EXCE_UNKNOWN_FUNCTION);
         goto got_exception;
     }
 
@@ -4753,7 +4754,7 @@ call_indirect(WASMExecEnv *exec_env, uint32 tbl_idx, uint32 tbl_elem_idx,
             cur_func_type = (WASMType *)func_inst->u.func->func_type;
 
         if (cur_type != cur_func_type) {
-            wasm_set_exception(module_inst, "indirect call type mismatch");
+            wasm_set_exception(module_inst, WASM_EXCE_CALL_TYPE_MISMATCH);
             goto got_exception;
         }
     }
@@ -5315,7 +5316,7 @@ wasm_interp_report_stop(WASMModuleInstance *module_inst,
         && !wasm_copy_exception(module_inst, NULL))
         /* only here: the other threads that have to end have the flag, and
            the instance may have an exec_env that goes on */
-        wasm_set_exception_local(module_inst, WASM_STOP_MESSAGE);
+        wasm_set_exception_local(module_inst, WASM_STOP_EXCEPTION);
 #endif
 }
 
@@ -5330,7 +5331,7 @@ wasm_array_init_data(WASMModuleInstance *module_inst, uint32 seg_index,
     uint64 total_size = (uint64)elem_size * len;
 
     if (!array_obj) {
-        wasm_set_exception(module_inst, "null array reference");
+        wasm_set_exception(module_inst, WASM_EXCE_NULL_ARRAY);
         return false;
     }
 
@@ -5338,13 +5339,13 @@ wasm_array_init_data(WASMModuleInstance *module_inst, uint32 seg_index,
 
     if (offset_len_out_of_bounds(array_offset, len,
                                  wasm_array_obj_length(array_obj))) {
-        wasm_set_exception(module_inst, "out of bounds array access");
+        wasm_set_exception(module_inst, WASM_EXCE_ARRAY_OUT_OF_BOUNDS);
         return false;
     }
 
     /* the segment offset counts bytes, not elements */
     if ((uint64)data_seg_offset + total_size > (uint64)seg_len) {
-        wasm_set_exception(module_inst, "out of bounds memory access");
+        wasm_set_exception(module_inst, WASM_EXCE_MEMORY_OUT_OF_BOUNDS);
         return false;
     }
 
@@ -5365,7 +5366,7 @@ wasm_array_init_elem(WASMModuleInstance *module_inst, uint32 seg_index,
     uint32 seg_len;
 
     if (!array_obj) {
-        wasm_set_exception(module_inst, "null array reference");
+        wasm_set_exception(module_inst, WASM_EXCE_NULL_ARRAY);
         return false;
     }
 
@@ -5373,11 +5374,11 @@ wasm_array_init_elem(WASMModuleInstance *module_inst, uint32 seg_index,
 
     if (offset_len_out_of_bounds(array_offset, len,
                                  wasm_array_obj_length(array_obj))) {
-        wasm_set_exception(module_inst, "out of bounds array access");
+        wasm_set_exception(module_inst, WASM_EXCE_ARRAY_OUT_OF_BOUNDS);
         return false;
     }
     if (offset_len_out_of_bounds(elem_seg_offset, len, seg_len)) {
-        wasm_set_exception(module_inst, "out of bounds table access");
+        wasm_set_exception(module_inst, WASM_EXCE_TABLE_OUT_OF_BOUNDS);
         return false;
     }
 
@@ -5428,13 +5429,13 @@ wasm_string_memory_range(WASMModuleInstance *module_inst, uint32 mem_idx,
 
     {
         if ((uint64)addr + bytes > GET_LINEAR_MEMORY_SIZE(memory)) {
-            wasm_set_exception(module_inst, "out of bounds memory access");
+            wasm_set_exception(module_inst, WASM_EXCE_MEMORY_OUT_OF_BOUNDS);
             return false;
         }
         *p_addr = memory->memory_data + addr;
     }
     if (unit_size == 2 && (addr & 1) != 0) {
-        wasm_set_exception(module_inst, "unaligned memory access");
+        wasm_set_exception(module_inst, WASM_EXCE_UNALIGNED_MEMORY);
         return false;
     }
     return true;

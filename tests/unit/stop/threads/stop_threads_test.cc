@@ -475,3 +475,47 @@ TEST_F(StopThreadsTest, TheTrapOfAnotherThreadGoesWithItsException)
     EXPECT_FALSE(wasm_cluster_is_thread_terminated(exec_env));
     expect_runs(exec_env);
 }
+
+TEST_F(StopThreadsTest, TheTrapOfAThreadGivesItsNumberToTheOthers)
+{
+    ASSERT_NO_FATAL_FAILURE(start(module_bytes({ 0x00 })));
+    LoadedModule of_thread(module_bytes({ 0x00 }));
+    ASSERT_TRUE(of_thread.instantiate(STACK_SIZE));
+    /* the thread is in the cluster of exec_env, and not in one of its own */
+    wasm_runtime_destroy_exec_env(of_thread.exec_env);
+    of_thread.exec_env = nullptr;
+    wasm_module_inst_t other_inst = of_thread.inst;
+    WASMExecEnv *other = wasm_exec_env_create_internal(other_inst, STACK_SIZE);
+    ASSERT_NE(nullptr, other);
+    WASMCluster *cluster = wasm_exec_env_get_cluster(exec_env);
+    other->cluster = cluster;
+    ASSERT_EQ(BH_LIST_SUCCESS, bh_list_insert(&cluster->exec_env_list, other));
+
+    std::thread([&] {
+        uint32_t cells[1] = { 0 };
+
+        ASSERT_TRUE(wasm_runtime_init_thread_env());
+        EXPECT_FALSE(wasm_runtime_call_wasm(
+            other,
+            wasm_runtime_lookup_function(other_inst, wasm_name_of("malloc")), 1,
+            cells));
+        wasm_runtime_destroy_thread_env();
+    }).join();
+    EXPECT_EQ(WASM_EXCE_UNREACHABLE, wasm_runtime_get_exception_id(other_inst));
+    EXPECT_EQ(WASM_EXCE_UNREACHABLE, wasm_runtime_get_exception_id(inst));
+    wasm_runtime_clear_exception(inst);
+    EXPECT_EQ(WASM_EXCE_NONE, wasm_runtime_get_exception_id(other_inst));
+    wasm_cluster_del_exec_env(cluster, other);
+    wasm_exec_env_destroy_internal(other);
+}
+
+TEST_F(StopThreadsTest, ATerminateHasItsNumber)
+{
+    wasm_runtime_terminate(inst);
+    EXPECT_EQ(WASM_EXCE_TERMINATED, wasm_runtime_get_exception_id(inst));
+    wasm_runtime_clear_exception(inst);
+    wasm_runtime_call_wasm(
+        exec_env, wasm_runtime_lookup_function(inst, wasm_name_of("seven")), 0,
+        &result);
+    EXPECT_EQ(WASM_EXCE_TERMINATED, wasm_runtime_get_exception_id(inst));
+}

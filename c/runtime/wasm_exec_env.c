@@ -253,7 +253,8 @@ wasm_exec_env_restore_module_inst(
     WASMModuleInstance *old_module_inst =
         (WASMModuleInstance *)old_module_inst_common;
     WASMModuleInstance *module_inst = (WASMModuleInstance *)module_inst_common;
-    char cur_exception[EXCEPTION_BUF_LEN];
+    WASMException exception;
+    bool has_exception;
 
 #if WASM_ENABLE_THREAD_MGR != 0
     wasm_cluster_traverse_lock(exec_env);
@@ -262,26 +263,12 @@ wasm_exec_env_restore_module_inst(
     /*
      * propagate an exception if any.
      */
-    exception_lock(old_module_inst);
-    if (old_module_inst->cur_exception[0] != '\0') {
-        bh_memcpy_s(cur_exception, sizeof(cur_exception),
-                    old_module_inst->cur_exception,
-                    sizeof(old_module_inst->cur_exception));
-    }
-    else {
-        cur_exception[0] = '\0';
-    }
-    exception_unlock(old_module_inst);
+    has_exception = wasm_copy_exception(old_module_inst, &exception);
 #if WASM_ENABLE_THREAD_MGR != 0
     wasm_cluster_traverse_unlock(exec_env);
 #endif
-    if (cur_exception[0] != '\0') {
-        exception_lock(module_inst);
-        bh_memcpy_s(module_inst->cur_exception,
-                    sizeof(module_inst->cur_exception), cur_exception,
-                    sizeof(cur_exception));
-        exception_unlock(module_inst);
-    }
+    if (has_exception)
+        wasm_store_exception(module_inst, &exception);
 }
 
 void

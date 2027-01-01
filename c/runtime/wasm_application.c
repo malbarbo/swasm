@@ -34,7 +34,8 @@ runtime_malloc(uint64 size, WASMModuleInstanceCommon *module_inst,
 
     if (size >= UINT32_MAX || !(mem = wasm_runtime_malloc((uint32)size))) {
         if (module_inst != NULL) {
-            wasm_runtime_set_exception(module_inst, "allocate memory failed");
+            wasm_set_exception((WASMModuleInstance *)module_inst,
+                               WASM_EXCE_ALLOCATE_MEMORY);
         }
         else if (error_buf != NULL) {
             set_error_buf(error_buf, error_buf_size, "allocate memory failed");
@@ -107,8 +108,8 @@ execute_main(WASMModuleInstanceCommon *module_inst, int32 argc, char *argv[])
 
     exec_env = wasm_runtime_get_exec_env_singleton(module_inst);
     if (!exec_env) {
-        wasm_runtime_set_exception(module_inst,
-                                   "create singleton exec_env failed");
+        wasm_set_exception((WASMModuleInstance *)module_inst,
+                           WASM_EXCE_CREATE_EXEC_ENV);
         return false;
     }
 
@@ -136,15 +137,17 @@ execute_main(WASMModuleInstanceCommon *module_inst, int32 argc, char *argv[])
                - A process termination should terminate threads in
                  the process. */
 
-            wasm_runtime_set_exception(module_inst, wasi_proc_exit_exception);
+            wasm_set_exception((WASMModuleInstance *)module_inst,
+                               WASM_EXCE_PROC_EXIT);
             /* exit_code is zero-initialized */
             ret = false;
         }
 #endif
         /* report wasm proc exit as a success */
         WASMModuleInstance *inst = (WASMModuleInstance *)module_inst;
-        if (!ret && strstr(inst->cur_exception, wasi_proc_exit_exception)) {
-            inst->cur_exception[0] = 0;
+        if (!ret
+            && strstr(inst->cur_exception.text, wasi_proc_exit_exception)) {
+            wasm_clear_exception_local(inst);
             ret = true;
         }
         return ret;
@@ -158,13 +161,11 @@ execute_main(WASMModuleInstanceCommon *module_inst, int32 argc, char *argv[])
         && !(func = wasm_runtime_lookup_function(module_inst,
                                                  wasm_name_of("_main")))) {
 #if WASM_ENABLE_LIBC_WASI != 0
-        wasm_runtime_set_exception(
-            module_inst, "lookup the entry point symbol (like _start, main, "
-                         "_main, __main_argc_argv) failed");
+        wasm_set_exception((WASMModuleInstance *)module_inst,
+                           WASM_EXCE_LOOKUP_WASI_ENTRY);
 #else
-        wasm_runtime_set_exception(module_inst,
-                                   "lookup the entry point symbol (like main, "
-                                   "_main, __main_argc_argv) failed");
+        wasm_set_exception((WASMModuleInstance *)module_inst,
+                           WASM_EXCE_LOOKUP_ENTRY);
 #endif
         return false;
     }
@@ -174,7 +175,8 @@ execute_main(WASMModuleInstanceCommon *module_inst, int32 argc, char *argv[])
     }
 
     if (is_import_func) {
-        wasm_runtime_set_exception(module_inst, "lookup main function failed");
+        wasm_set_exception((WASMModuleInstance *)module_inst,
+                           WASM_EXCE_LOOKUP_MAIN);
         return false;
     }
 
@@ -187,8 +189,8 @@ execute_main(WASMModuleInstanceCommon *module_inst, int32 argc, char *argv[])
     }
 
     if (!check_main_func_type(func_type, is_memory64)) {
-        wasm_runtime_set_exception(module_inst,
-                                   "invalid function type of main function");
+        wasm_set_exception((WASMModuleInstance *)module_inst,
+                           WASM_EXCE_MAIN_TYPE);
         return false;
     }
 
@@ -216,7 +218,8 @@ execute_main(WASMModuleInstanceCommon *module_inst, int32 argc, char *argv[])
         if (total_size >= UINT32_MAX
             || !(argv_buf_offset = wasm_runtime_module_malloc(
                      module_inst, total_size, (void **)&argv_buf))) {
-            wasm_runtime_set_exception(module_inst, "allocate memory failed");
+            wasm_set_exception((WASMModuleInstance *)module_inst,
+                               WASM_EXCE_ALLOCATE_MEMORY);
             return false;
         }
 
@@ -576,7 +579,8 @@ execute_func(WASMModuleInstanceCommon *module_inst, WASMName name, int32 argc,
     if (!(target_func = wasm_runtime_lookup_function(module_inst, name))) {
         snprintf(buf, sizeof(buf), "lookup function %.*s failed",
                  WASM_NAME_ARGS(name));
-        wasm_runtime_set_exception(module_inst, buf);
+        wasm_set_exception_text((WASMModuleInstance *)module_inst,
+                                WASM_EXCE_LOOKUP_FUNCTION, buf);
         goto fail;
     }
 
@@ -589,14 +593,15 @@ execute_func(WASMModuleInstanceCommon *module_inst, WASMName name, int32 argc,
     }
 
     if (type->param_count != (uint32)argc) {
-        wasm_runtime_set_exception(module_inst, "invalid input argument count");
+        wasm_set_exception((WASMModuleInstance *)module_inst,
+                           WASM_EXCE_INPUT_COUNT);
         goto fail;
     }
 
     exec_env = wasm_runtime_get_exec_env_singleton(module_inst);
     if (!exec_env) {
-        wasm_runtime_set_exception(module_inst,
-                                   "create singleton exec_env failed");
+        wasm_set_exception((WASMModuleInstance *)module_inst,
+                           WASM_EXCE_CREATE_EXEC_ENV);
         goto fail;
     }
 
@@ -632,7 +637,8 @@ execute_func(WASMModuleInstanceCommon *module_inst, WASMName name, int32 argc,
         bh_assert(argv[i] != NULL);
         if (argv[i][0] == '\0') {
             snprintf(buf, sizeof(buf), "invalid input argument %" PRId32, i);
-            wasm_runtime_set_exception(module_inst, buf);
+            wasm_set_exception_text((WASMModuleInstance *)module_inst,
+                                    WASM_EXCE_ARGUMENT, buf);
             goto fail;
         }
         switch (type->types[i]) {
@@ -807,8 +813,9 @@ execute_func(WASMModuleInstanceCommon *module_inst, WASMName name, int32 argc,
                             (void *)(uintptr_t)strtoull(argv[i], &endptr, 0);
                         gc_obj = wasm_externref_obj_new(exec_env, extern_obj);
                         if (!gc_obj) {
-                            wasm_runtime_set_exception(
-                                module_inst, "create extern object failed");
+                            wasm_set_exception(
+                                (WASMModuleInstance *)module_inst,
+                                WASM_EXCE_CREATE_EXTERN);
                             goto fail;
                         }
                         if (!(local_ref =
@@ -830,8 +837,9 @@ execute_func(WASMModuleInstanceCommon *module_inst, WASMName name, int32 argc,
                             (void *)(uintptr_t)strtoull(argv[i], &endptr, 0);
                         gc_obj = wasm_anyref_obj_new(exec_env, host_obj);
                         if (!gc_obj) {
-                            wasm_runtime_set_exception(
-                                module_inst, "create anyref object failed");
+                            wasm_set_exception(
+                                (WASMModuleInstance *)module_inst,
+                                WASM_EXCE_CREATE_ANYREF);
                             goto fail;
                         }
                         if (!(local_ref =
@@ -856,12 +864,13 @@ execute_func(WASMModuleInstanceCommon *module_inst, WASMName name, int32 argc,
         if (endptr && *endptr != '\0' && *endptr != '_') {
             snprintf(buf, sizeof(buf), "invalid input argument %" PRId32 ": %s",
                      i, argv[i]);
-            wasm_runtime_set_exception(module_inst, buf);
+            wasm_set_exception_text((WASMModuleInstance *)module_inst,
+                                    WASM_EXCE_ARGUMENT, buf);
             goto fail;
         }
     }
 
-    wasm_runtime_set_exception(module_inst, NULL);
+    wasm_clear_exception((WASMModuleInstance *)module_inst);
 #if WASM_ENABLE_REF_TYPES == 0 && WASM_ENABLE_GC == 0
     bh_assert(p == (int32)argc1);
 #endif
@@ -1020,11 +1029,12 @@ wasm_application_get_global(WASMModuleInstanceCommon *module_inst,
                               &data)) {
         snprintf(buf, sizeof(buf), "lookup global %.*s failed",
                  WASM_NAME_ARGS(name));
-        wasm_runtime_set_exception(module_inst, buf);
+        wasm_set_exception_text((WASMModuleInstance *)module_inst,
+                                WASM_EXCE_LOOKUP_GLOBAL, buf);
         return false;
     }
 
-    wasm_runtime_set_exception(module_inst, NULL);
+    wasm_clear_exception((WASMModuleInstance *)module_inst);
 
 #if WASM_ENABLE_GC == 0 && WASM_ENABLE_REF_TYPES != 0
     /* A reference in global data is the four byte value `wasm_value_type_size`

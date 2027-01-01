@@ -59,19 +59,19 @@ typedef float64 CellType_F64;
 #if WASM_ENABLE_STRINGREF != 0
 /* Pop a string, a view or an array that a stringref instruction uses: a
    null one is a trap */
-#define POP_STRING_REF(obj)                                      \
-    do {                                                         \
-        if (!(obj = POP_REF())) {                                \
-            wasm_set_exception(module, "null string reference"); \
-            goto got_exception;                                  \
-        }                                                        \
+#define POP_STRING_REF(obj)                                    \
+    do {                                                       \
+        if (!(obj = POP_REF())) {                              \
+            wasm_set_exception(module, WASM_EXCE_NULL_STRING); \
+            goto got_exception;                                \
+        }                                                      \
     } while (0)
-#define POP_ARRAY_REF(obj)                                      \
-    do {                                                        \
-        if (!(obj = POP_REF())) {                               \
-            wasm_set_exception(module, "null array reference"); \
-            goto got_exception;                                 \
-        }                                                       \
+#define POP_ARRAY_REF(obj)                                    \
+    do {                                                      \
+        if (!(obj = POP_REF())) {                             \
+            wasm_set_exception(module, WASM_EXCE_NULL_ARRAY); \
+            goto got_exception;                               \
+        }                                                     \
     } while (0)
 #endif
 
@@ -861,11 +861,11 @@ trunc_f32_to_int(WASMModuleInstance *module, uint32 *frame_sp, float32 src_min,
 
     if (!saturating) {
         if (isnan(src_value)) {
-            wasm_set_exception(module, "invalid conversion to integer");
+            wasm_set_exception(module, WASM_EXCE_INVALID_CONVERSION);
             return false;
         }
         else if (src_value <= src_min || src_value >= src_max) {
-            wasm_set_exception(module, "integer overflow");
+            wasm_set_exception(module, WASM_EXCE_INTEGER_OVERFLOW);
             return false;
         }
     }
@@ -897,11 +897,11 @@ trunc_f64_to_int(WASMModuleInstance *module, uint32 *frame_sp, float64 src_min,
 
     if (!saturating) {
         if (isnan(src_value)) {
-            wasm_set_exception(module, "invalid conversion to integer");
+            wasm_set_exception(module, WASM_EXCE_INVALID_CONVERSION);
             return false;
         }
         else if (src_value <= src_min || src_value >= src_max) {
-            wasm_set_exception(module, "integer overflow");
+            wasm_set_exception(module, WASM_EXCE_INTEGER_OVERFLOW);
             return false;
         }
     }
@@ -1165,7 +1165,7 @@ ALLOC_FRAME(WASMExecEnv *exec_env, uint32 size, WASMInterpFrame *prev_frame)
     }
     else {
         wasm_set_exception((WASMModuleInstance *)exec_env->module_inst,
-                           "wasm operand stack overflow");
+                           WASM_EXCE_OPERAND_STACK_OVERFLOW);
     }
 
     return frame;
@@ -1247,16 +1247,14 @@ wasm_interp_call_func_native(WASMModuleInstance *module_inst,
                  "failed to call unlinked import function (%.*s, %.*s)",
                  WASM_NAME_ARGS(func_import->module_name),
                  WASM_NAME_ARGS(func_import->field_name));
-        wasm_set_exception(module_inst, buf);
+        wasm_set_exception_text(module_inst, WASM_EXCE_UNLINKED_FUNCTION, buf);
         return;
     }
 
     if (!func_import->call_conv_wasm_c_api
         && func_import->func_type->result_count > 1) {
         /* the signature of a native function has one result */
-        wasm_set_exception(
-            module_inst,
-            "native function with several results is not supported");
+        wasm_set_exception(module_inst, WASM_EXCE_NATIVE_RESULTS);
         return;
     }
 
@@ -1355,7 +1353,7 @@ call_func_of_other_inst(WASMModuleInstance *module_inst, WASMExecEnv *exec_env,
             (WASMModuleInstanceCommon *)callee_inst);
 
         if (!callee_exec_env) {
-            wasm_set_exception(module_inst, "create singleton exec_env failed");
+            wasm_set_exception(module_inst, WASM_EXCE_CREATE_EXEC_ENV);
             break;
         }
         wasm_exec_env_set_module_inst(exec_env,
@@ -1390,7 +1388,7 @@ call_func_of_other_inst(WASMModuleInstance *module_inst, WASMExecEnv *exec_env,
        callee's module too, it would come back with the next call into it, even
        one that returns normally */
     if (callee_inst != module_inst && wasm_get_exception(callee_inst))
-        wasm_set_exception_local(callee_inst, NULL);
+        wasm_clear_exception_local(callee_inst);
 }
 
 static void
@@ -1407,7 +1405,7 @@ wasm_interp_call_func_import(WASMModuleInstance *module_inst,
                  "failed to call unlinked import function (%.*s, %.*s)",
                  WASM_NAME_ARGS(func_import->module_name),
                  WASM_NAME_ARGS(func_import->field_name));
-        wasm_set_exception(module_inst, buf);
+        wasm_set_exception_text(module_inst, WASM_EXCE_UNLINKED_FUNCTION, buf);
         return;
     }
     call_func_of_other_inst(module_inst, exec_env, cur_func->import_module_inst,
@@ -1510,12 +1508,12 @@ get_global_addr(uint8 *global_data, WASMGlobalInstance *global)
 }
 
 #if WASM_ENABLE_INSTRUCTION_METERING != 0
-#define CHECK_INSTRUCTION_LIMIT()                                 \
-    if (instructions_left == 0) {                                 \
-        wasm_set_exception(module, "instruction limit exceeded"); \
-        goto got_exception;                                       \
-    }                                                             \
-    else if (instructions_left > 0)                               \
+#define CHECK_INSTRUCTION_LIMIT()                                \
+    if (instructions_left == 0) {                                \
+        wasm_set_exception(module, WASM_EXCE_INSTRUCTION_LIMIT); \
+        goto got_exception;                                      \
+    }                                                            \
+    else if (instructions_left > 0)                              \
         instructions_left--;
 #else
 #define CHECK_INSTRUCTION_LIMIT() (void)0
@@ -1659,7 +1657,7 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
             /* control instructions */
             HANDLE_OP(WASM_OP_UNREACHABLE)
             {
-                wasm_set_exception(module, "unreachable");
+                wasm_set_exception(module, WASM_EXCE_UNREACHABLE);
                 goto got_exception;
             }
 
@@ -1809,8 +1807,8 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
                                 if (!(clause = find_try_clause(
                                           exec_env, cur_func->u.func,
                                           tgtframe->begin_addr, clause))) {
-                                    wasm_set_exception(
-                                        module, "find block address failed");
+                                    wasm_set_exception(module,
+                                                       WASM_EXCE_BLOCK_ADDRESS);
                                     goto got_exception;
                                 }
                                 /* the first instruction, or the immediate,
@@ -1864,8 +1862,7 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
                                         break;
                                     default:
                                         wasm_set_exception(
-                                            module, "WASM_OP_THROW found "
-                                                    "unexpected handler type");
+                                            module, WASM_EXCE_THROW_HANDLER);
                                         goto got_exception;
                                 }
                             } while (*clause != WASM_OP_END);
@@ -1884,18 +1881,15 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
                                    module's call, which sees the exception
                                    still pending in exec_env; no trap yet,
                                    so not one for the other threads */
-                                wasm_set_exception_local(
-                                    module, "uncaught wasm exception");
+                                wasm_set_exception_local(module,
+                                                         WASM_EXCE_UNCAUGHT);
                                 return;
                             }
                             RECOVER_CONTEXT(prev_frame);
                             goto find_a_catch_handler;
                         }
                         default:
-                            wasm_set_exception(
-                                module,
-                                "unexpected or invalid label in THROW or "
-                                "RETHROW when searching a catch handler");
+                            wasm_set_exception(module, WASM_EXCE_THROW_LABEL);
                             goto got_exception;
                     }
 
@@ -1928,7 +1922,7 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
                 do {
                     if (!(end_addr = find_try_clause(exec_env, cur_func->u.func,
                                                      frame_ip, end_addr))) {
-                        wasm_set_exception(module, "find block address failed");
+                        wasm_set_exception(module, WASM_EXCE_BLOCK_ADDRESS);
                         goto got_exception;
                     }
                 } while (*end_addr == WASM_OP_CATCH
@@ -2107,7 +2101,7 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
                              exec_env, (BlockAddr *)exec_env->block_addr_cache,
                              cur_func->u.func, frame_ip, (uint8 *)-1,
                              LABEL_TYPE_IF, &else_addr, &end_addr)) {
-                    wasm_set_exception(module, "find block address failed");
+                    wasm_set_exception(module, WASM_EXCE_BLOCK_ADDRESS);
                     goto got_exception;
                 }
 
@@ -2171,7 +2165,7 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
                             cur_func->u.func, (frame_csp - 1)->begin_addr,
                             (uint8 *)-1, LABEL_TYPE_BLOCK, &else_addr,
                             &end_addr)) {
-                        wasm_set_exception(module, "find block address failed");
+                        wasm_set_exception(module, WASM_EXCE_BLOCK_ADDRESS);
                         goto got_exception;
                     }
                     frame_ip = end_addr;
@@ -2238,7 +2232,7 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
                 read_leb_uint32(frame_ip, frame_ip_end, fidx);
 #if WASM_ENABLE_MULTI_MODULE != 0
                 if (fidx >= module->e->function_count) {
-                    wasm_set_exception(module, "unknown function");
+                    wasm_set_exception(module, WASM_EXCE_UNKNOWN_FUNCTION);
                     goto got_exception;
                 }
 #endif
@@ -2254,7 +2248,7 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
                 read_leb_uint32(frame_ip, frame_ip_end, fidx);
 #if WASM_ENABLE_MULTI_MODULE != 0
                 if (fidx >= module->e->function_count) {
-                    wasm_set_exception(module, "unknown function");
+                    wasm_set_exception(module, WASM_EXCE_UNKNOWN_FUNCTION);
                     goto got_exception;
                 }
 #endif
@@ -2305,7 +2299,7 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
 
                 val = POP_TBL_ELEM_IDX();
                 if (val >= tbl_inst->cur_size) {
-                    wasm_set_exception(module, "undefined element");
+                    wasm_set_exception(module, WASM_EXCE_UNDEFINED_ELEMENT);
                     goto got_exception;
                 }
 
@@ -2313,13 +2307,13 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
 #if WASM_ENABLE_GC == 0
                 fidx = tbl_inst->elems[val];
                 if (fidx == (uint32)-1) {
-                    wasm_set_exception(module, "uninitialized element");
+                    wasm_set_exception(module, WASM_EXCE_UNINITIALIZED_ELEMENT);
                     goto got_exception;
                 }
 #else
                 func_obj = (WASMFuncObjectRef)tbl_inst->elems[val];
                 if (!func_obj) {
-                    wasm_set_exception(module, "uninitialized element");
+                    wasm_set_exception(module, WASM_EXCE_UNINITIALIZED_ELEMENT);
                     goto got_exception;
                 }
 #endif
@@ -2350,7 +2344,7 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
                  * the elem value while loading
                  */
                 if (fidx >= module->e->function_count) {
-                    wasm_set_exception(module, "unknown function");
+                    wasm_set_exception(module, WASM_EXCE_UNKNOWN_FUNCTION);
                     goto got_exception;
                 }
 
@@ -2371,12 +2365,12 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
                 /* clang-format off */
 #if WASM_ENABLE_GC == 0
                 if (cur_type != cur_func_type) {
-                    wasm_set_exception(module, "indirect call type mismatch");
+                    wasm_set_exception(module, WASM_EXCE_CALL_TYPE_MISMATCH);
                     goto got_exception;
                 }
 #else
                 if (!wasm_func_type_is_super_of(cur_type, cur_func_type)) {
-                    wasm_set_exception(module, "indirect call type mismatch");
+                    wasm_set_exception(module, WASM_EXCE_CALL_TYPE_MISMATCH);
                     goto got_exception;
                 }
 #endif
@@ -2469,7 +2463,7 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
 
                 elem_idx = POP_TBL_ELEM_IDX();
                 if (elem_idx >= tbl_inst->cur_size) {
-                    wasm_set_exception(module, "out of bounds table access");
+                    wasm_set_exception(module, WASM_EXCE_TABLE_OUT_OF_BOUNDS);
                     goto got_exception;
                 }
 
@@ -2503,7 +2497,7 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
 #endif
                 elem_idx = POP_TBL_ELEM_IDX();
                 if (elem_idx >= tbl_inst->cur_size) {
-                    wasm_set_exception(module, "out of bounds table access");
+                    wasm_set_exception(module, WASM_EXCE_TABLE_OUT_OF_BOUNDS);
                     goto got_exception;
                 }
 
@@ -2575,7 +2569,7 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
                 read_leb_uint32(frame_ip, frame_ip_end, type_index);
                 func_obj = POP_REF();
                 if (!func_obj) {
-                    wasm_set_exception(module, "null function reference");
+                    wasm_set_exception(module, WASM_EXCE_NULL_FUNCTION);
                     goto got_exception;
                 }
 
@@ -2591,7 +2585,7 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
                 read_leb_uint32(frame_ip, frame_ip_end, type_index);
                 func_obj = POP_REF();
                 if (!func_obj) {
-                    wasm_set_exception(module, "null function reference");
+                    wasm_set_exception(module, WASM_EXCE_NULL_FUNCTION);
                     goto got_exception;
                 }
 
@@ -2615,7 +2609,7 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
             {
                 gc_obj = POP_REF();
                 if (gc_obj == NULL_REF) {
-                    wasm_set_exception(module, "null reference");
+                    wasm_set_exception(module, WASM_EXCE_NULL_REFERENCE);
                     goto got_exception;
                 }
                 PUSH_REF(gc_obj);
@@ -2675,15 +2669,14 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
                                   wasm_module->type_count,
                                   &wasm_module->rtt_type_lock))) {
                             wasm_set_exception(module,
-                                               "create rtt type failed");
+                                               WASM_EXCE_CREATE_RTT_TYPE);
                             goto got_exception;
                         }
 
                         SYNC_ALL_TO_FRAME();
                         struct_obj = wasm_struct_obj_new(exec_env, rtt_type);
                         if (!struct_obj) {
-                            wasm_set_exception(module,
-                                               "create struct object failed");
+                            wasm_set_exception(module, WASM_EXCE_CREATE_STRUCT);
                             goto got_exception;
                         }
 
@@ -2725,8 +2718,7 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
                         struct_obj = POP_REF();
 
                         if (!struct_obj) {
-                            wasm_set_exception(module,
-                                               "null structure reference");
+                            wasm_set_exception(module, WASM_EXCE_NULL_STRUCT);
                             goto got_exception;
                         }
 
@@ -2758,8 +2750,7 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
 
                         struct_obj = POP_REF();
                         if (!struct_obj) {
-                            wasm_set_exception(module,
-                                               "null structure reference");
+                            wasm_set_exception(module, WASM_EXCE_NULL_STRUCT);
                             goto got_exception;
                         }
 
@@ -2791,7 +2782,7 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
                                   wasm_module->type_count,
                                   &wasm_module->rtt_type_lock))) {
                             wasm_set_exception(module,
-                                               "create rtt type failed");
+                                               WASM_EXCE_CREATE_RTT_TYPE);
                             goto got_exception;
                         }
 
@@ -2817,8 +2808,7 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
                             exec_env, rtt_type, array_len,
                             opcode == WASM_OP_ARRAY_NEW ? &array_elem : NULL);
                         if (!array_obj) {
-                            wasm_set_exception(module,
-                                               "create array object failed");
+                            wasm_set_exception(module, WASM_EXCE_CREATE_ARRAY);
                             goto got_exception;
                         }
 
@@ -2871,7 +2861,7 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
                                   wasm_module->type_count,
                                   &wasm_module->rtt_type_lock))) {
                             wasm_set_exception(module,
-                                               "create rtt type failed");
+                                               WASM_EXCE_CREATE_RTT_TYPE);
                             goto got_exception;
                         }
 
@@ -2905,7 +2895,7 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
                         if ((uint64)data_seg_offset + total_size
                             > (uint64)data_seg_len) {
                             wasm_set_exception(module,
-                                               "out of bounds memory access");
+                                               WASM_EXCE_MEMORY_OUT_OF_BOUNDS);
                             goto got_exception;
                         }
 
@@ -2913,8 +2903,7 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
                         array_obj = wasm_array_obj_new(exec_env, rtt_type,
                                                        array_len, NULL);
                         if (!array_obj) {
-                            wasm_set_exception(module,
-                                               "create array object failed");
+                            wasm_set_exception(module, WASM_EXCE_CREATE_ARRAY);
                             goto got_exception;
                         }
 
@@ -2950,7 +2939,7 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
                                   wasm_module->type_count,
                                   &wasm_module->rtt_type_lock))) {
                             wasm_set_exception(module,
-                                               "create rtt type failed");
+                                               WASM_EXCE_CREATE_RTT_TYPE);
                             goto got_exception;
                         }
 
@@ -2960,7 +2949,7 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
                         if (offset_len_out_of_bounds(elem_seg_offset, array_len,
                                                      elem_seg_len)) {
                             wasm_set_exception(module,
-                                               "out of bounds table access");
+                                               WASM_EXCE_TABLE_OUT_OF_BOUNDS);
                             goto got_exception;
                         }
 
@@ -2968,8 +2957,7 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
                         array_obj = wasm_array_obj_new(exec_env, rtt_type,
                                                        array_len, NULL);
                         if (!array_obj) {
-                            wasm_set_exception(module,
-                                               "create array object failed");
+                            wasm_set_exception(module, WASM_EXCE_CREATE_ARRAY);
                             goto got_exception;
                         }
 
@@ -2997,7 +2985,7 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
                         array_obj = POP_REF();
 
                         if (!array_obj) {
-                            wasm_set_exception(module, "null array reference");
+                            wasm_set_exception(module, WASM_EXCE_NULL_ARRAY);
                             goto got_exception;
                         }
                         /* the length and the size of an element in one
@@ -3005,7 +2993,7 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
                         length = array_obj->length;
                         if (elem_idx >= length >> WASM_ARRAY_LENGTH_SHIFT) {
                             wasm_set_exception(module,
-                                               "out of bounds array access");
+                                               WASM_EXCE_ARRAY_OUT_OF_BOUNDS);
                             goto got_exception;
                         }
                         elem_size_log = length & WASM_ARRAY_ELEM_SIZE_MASK;
@@ -3030,13 +3018,13 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
                         array_obj = POP_REF();
 
                         if (!array_obj) {
-                            wasm_set_exception(module, "null array reference");
+                            wasm_set_exception(module, WASM_EXCE_NULL_ARRAY);
                             goto got_exception;
                         }
                         length = array_obj->length;
                         if (elem_idx >= length >> WASM_ARRAY_LENGTH_SHIFT) {
                             wasm_set_exception(module,
-                                               "out of bounds array access");
+                                               WASM_EXCE_ARRAY_OUT_OF_BOUNDS);
                             goto got_exception;
                         }
                         elem_size_log = length & WASM_ARRAY_ELEM_SIZE_MASK;
@@ -3051,7 +3039,7 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
 
                         array_obj = POP_REF();
                         if (!array_obj) {
-                            wasm_set_exception(module, "null array reference");
+                            wasm_set_exception(module, WASM_EXCE_NULL_ARRAY);
                             goto got_exception;
                         }
                         array_len =
@@ -3075,7 +3063,7 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
                         array_obj = POP_REF();
 
                         if (!array_obj) {
-                            wasm_set_exception(module, "null array reference");
+                            wasm_set_exception(module, WASM_EXCE_NULL_ARRAY);
                             goto got_exception;
                         }
 
@@ -3086,7 +3074,7 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
                                 start_offset, len,
                                 wasm_array_obj_length(array_obj))) {
                             wasm_set_exception(module,
-                                               "out of bounds array access");
+                                               WASM_EXCE_ARRAY_OUT_OF_BOUNDS);
                             goto got_exception;
                         }
 
@@ -3111,7 +3099,7 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
                         dst_obj = POP_REF();
 
                         if (!src_obj || !dst_obj) {
-                            wasm_set_exception(module, "null array reference");
+                            wasm_set_exception(module, WASM_EXCE_NULL_ARRAY);
                             goto got_exception;
                         }
 
@@ -3124,7 +3112,7 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
                                 src_offset, len,
                                 wasm_array_obj_length(src_obj))) {
                             wasm_set_exception(module,
-                                               "out of bounds array access");
+                                               WASM_EXCE_ARRAY_OUT_OF_BOUNDS);
                             goto got_exception;
                         }
 
@@ -3195,7 +3183,7 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
 
                         i31_obj = (WASMI31ObjectRef)POP_REF();
                         if (!i31_obj) {
-                            wasm_set_exception(module, "null i31 reference");
+                            wasm_set_exception(module, WASM_EXCE_NULL_I31);
                             goto got_exception;
                         }
                         i31_val = (uint32)(((uintptr_t)i31_obj) >> 1);
@@ -3227,7 +3215,8 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
                                     PUSH_I32(1);
                             }
                             else if (opcode == WASM_OP_REF_CAST) {
-                                wasm_set_exception(module, "cast failure");
+                                wasm_set_exception(module,
+                                                   WASM_EXCE_CAST_FAILURE);
                                 goto got_exception;
                             }
                             else {
@@ -3258,7 +3247,8 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
                                     PUSH_I32(0);
                             }
                             else if (!castable) {
-                                wasm_set_exception(module, "cast failure");
+                                wasm_set_exception(module,
+                                                   WASM_EXCE_CAST_FAILURE);
                                 goto got_exception;
                             }
                         }
@@ -3345,8 +3335,8 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
                             if (!(externref_obj =
                                       wasm_internal_obj_to_externref_obj(
                                           exec_env, gc_obj))) {
-                                wasm_set_exception(
-                                    module, "create externref object failed");
+                                wasm_set_exception(module,
+                                                   WASM_EXCE_CREATE_EXTERNREF);
                                 goto got_exception;
                             }
                             (void)POP_REF();
@@ -3390,8 +3380,7 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
                         str_obj = wasm_string_new_with_encoding(
                             str_addr, bytes_length, flag);
                         if (!str_obj) {
-                            wasm_set_exception(module,
-                                               "create string object failed");
+                            wasm_set_exception(module, WASM_EXCE_CREATE_STRING);
                             goto got_exception;
                         }
 
@@ -3400,7 +3389,7 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
                             wasm_stringref_obj_new(exec_env, str_obj);
                         if (!stringref_obj) {
                             wasm_set_exception(module,
-                                               "create stringref failed");
+                                               WASM_EXCE_CREATE_STRINGREF);
                             goto got_exception;
                         }
 
@@ -3420,8 +3409,7 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
                                 wasm_module->string_literal_ptrs[contents],
                             wasm_module->string_literal_lengths[contents]);
                         if (!str_obj) {
-                            wasm_set_exception(module,
-                                               "create string object failed");
+                            wasm_set_exception(module, WASM_EXCE_CREATE_STRING);
                             goto got_exception;
                         }
 
@@ -3430,7 +3418,7 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
                             wasm_stringref_obj_new(exec_env, str_obj);
                         if (!stringref_obj) {
                             wasm_set_exception(module,
-                                               "create stringref failed");
+                                               WASM_EXCE_CREATE_STRINGREF);
                             goto got_exception;
                         }
 
@@ -3494,7 +3482,7 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
                         measured = wasm_string_measure(str_obj, flag);
                         if (measured < 0) {
                             wasm_set_exception(module,
-                                               "isolated surrogate is seen");
+                                               WASM_EXCE_ISOLATED_SURROGATE);
                             goto got_exception;
                         }
                         if (!wasm_string_memory_range(
@@ -3505,8 +3493,8 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
                         target_bytes_length = wasm_string_encode(
                             str_obj, 0, (uint32)measured, str_addr, NULL, flag);
                         if (target_bytes_length < 0) {
-                            wasm_set_exception(module,
-                                               "stringref encode failed");
+                            wasm_set_exception(
+                                module, WASM_EXCE_STRINGREF_ENCODE_FAILED);
                             goto got_exception;
                         }
 
@@ -3526,8 +3514,7 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
                             (WASMString)wasm_stringref_obj_get_value(
                                 stringref_obj2));
                         if (!str_obj) {
-                            wasm_set_exception(module,
-                                               "create string object failed");
+                            wasm_set_exception(module, WASM_EXCE_CREATE_STRING);
                             goto got_exception;
                         }
 
@@ -3536,7 +3523,7 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
                             wasm_stringref_obj_new(exec_env, str_obj);
                         if (!stringref_obj) {
                             wasm_set_exception(module,
-                                               "create stringref failed");
+                                               WASM_EXCE_CREATE_STRINGREF);
                             goto got_exception;
                         }
 
@@ -3587,8 +3574,7 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
                                 stringref_obj),
                             STRING_VIEW_WTF8);
                         if (!str_obj) {
-                            wasm_set_exception(module,
-                                               "create string object failed");
+                            wasm_set_exception(module, WASM_EXCE_CREATE_STRING);
                             goto got_exception;
                         }
 
@@ -3596,8 +3582,8 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
                         stringview_wtf8_obj =
                             wasm_stringview_wtf8_obj_new(exec_env, str_obj);
                         if (!stringview_wtf8_obj) {
-                            wasm_set_exception(module,
-                                               "create stringview wtf8 failed");
+                            wasm_set_exception(
+                                module, WASM_EXCE_CREATE_STRINGVIEW_WTF8);
                             goto got_exception;
                         }
 
@@ -3668,10 +3654,11 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
                         if (bytes_written < 0) {
                             if (bytes_written == Isolated_Surrogate) {
                                 wasm_set_exception(
-                                    module, "isolated surrogate is seen");
+                                    module, WASM_EXCE_ISOLATED_SURROGATE);
                             }
                             else {
-                                wasm_set_exception(module, "encode failed");
+                                wasm_set_exception(module,
+                                                   WASM_EXCE_ENCODE_FAILED);
                             }
 
                             goto got_exception;
@@ -3694,8 +3681,7 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
                                 stringview_wtf8_obj),
                             start, end, STRING_VIEW_WTF8);
                         if (!str_obj) {
-                            wasm_set_exception(module,
-                                               "create string object failed");
+                            wasm_set_exception(module, WASM_EXCE_CREATE_STRING);
                             goto got_exception;
                         }
 
@@ -3704,7 +3690,7 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
                             wasm_stringref_obj_new(exec_env, str_obj);
                         if (!stringref_obj) {
                             wasm_set_exception(module,
-                                               "create stringref failed");
+                                               WASM_EXCE_CREATE_STRINGREF);
                             goto got_exception;
                         }
 
@@ -3720,8 +3706,7 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
                                 stringref_obj),
                             STRING_VIEW_WTF16);
                         if (!str_obj) {
-                            wasm_set_exception(module,
-                                               "create string object failed");
+                            wasm_set_exception(module, WASM_EXCE_CREATE_STRING);
                             goto got_exception;
                         }
 
@@ -3730,7 +3715,7 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
                             wasm_stringview_wtf16_obj_new(exec_env, str_obj);
                         if (!stringview_wtf16_obj) {
                             wasm_set_exception(
-                                module, "create stringview wtf16 failed");
+                                module, WASM_EXCE_CREATE_STRINGVIEW_WTF16);
                             goto got_exception;
                         }
 
@@ -3764,7 +3749,7 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
                         if ((uint32)pos
                             >= (uint32)wasm_string_wtf16_get_length(str_obj)) {
                             wasm_set_exception(module,
-                                               "string offset out of bounds");
+                                               WASM_EXCE_STRING_OUT_OF_BOUNDS);
                             goto got_exception;
                         }
                         /* a code unit of 16 bits, not an int16 */
@@ -3804,7 +3789,7 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
                         written_code_units = wasm_string_encode(
                             str_obj, pos, len, str_addr, NULL, WTF16);
                         if (written_code_units < 0) {
-                            wasm_set_exception(module, "encode failed");
+                            wasm_set_exception(module, WASM_EXCE_ENCODE_FAILED);
                             goto got_exception;
                         }
 
@@ -3824,8 +3809,7 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
                                 stringview_wtf16_obj),
                             start, end, STRING_VIEW_WTF16);
                         if (!str_obj) {
-                            wasm_set_exception(module,
-                                               "create string object failed");
+                            wasm_set_exception(module, WASM_EXCE_CREATE_STRING);
                             goto got_exception;
                         }
 
@@ -3834,7 +3818,7 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
                             wasm_stringref_obj_new(exec_env, str_obj);
                         if (!stringref_obj) {
                             wasm_set_exception(module,
-                                               "create stringref failed");
+                                               WASM_EXCE_CREATE_STRINGREF);
                             goto got_exception;
                         }
 
@@ -3851,8 +3835,7 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
                             STRING_VIEW_ITER);
 
                         if (!str_obj) {
-                            wasm_set_exception(module,
-                                               "create string object failed");
+                            wasm_set_exception(module, WASM_EXCE_CREATE_STRING);
                             goto got_exception;
                         }
 
@@ -3860,8 +3843,8 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
                         stringview_iter_obj =
                             wasm_stringview_iter_obj_new(exec_env, str_obj, 0);
                         if (!stringview_iter_obj) {
-                            wasm_set_exception(module,
-                                               "create stringview iter failed");
+                            wasm_set_exception(
+                                module, WASM_EXCE_CREATE_STRINGVIEW_ITER);
                             goto got_exception;
                         }
 
@@ -3926,8 +3909,7 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
                                 stringview_iter_obj),
                             cur_pos, code_points_count);
                         if (!str_obj) {
-                            wasm_set_exception(module,
-                                               "create string object failed");
+                            wasm_set_exception(module, WASM_EXCE_CREATE_STRING);
                             goto got_exception;
                         }
 
@@ -3936,7 +3918,7 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
                             wasm_stringref_obj_new(exec_env, str_obj);
                         if (!stringref_obj) {
                             wasm_set_exception(module,
-                                               "create stringref failed");
+                                               WASM_EXCE_CREATE_STRINGREF);
                             goto got_exception;
                         }
 
@@ -3965,22 +3947,22 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
 
                         if (start > end || end > array_len) {
                             wasm_set_exception(module,
-                                               "out of bounds array access");
+                                               WASM_EXCE_ARRAY_OUT_OF_BOUNDS);
                             goto got_exception;
                         }
 
                         if (opcode == WASM_OP_STRING_NEW_WTF16_ARRAY) {
                             if (array_type->elem_type != VALUE_TYPE_I16) {
-                                wasm_set_exception(module,
-                                                   "array type mismatch");
+                                wasm_set_exception(
+                                    module, WASM_EXCE_ARRAY_TYPE_MISMATCH);
                                 goto got_exception;
                             }
                             flag = WTF16;
                         }
                         else {
                             if (array_type->elem_type != VALUE_TYPE_I8) {
-                                wasm_set_exception(module,
-                                                   "array type mismatch");
+                                wasm_set_exception(
+                                    module, WASM_EXCE_ARRAY_TYPE_MISMATCH);
                                 goto got_exception;
                             }
                             if (opcode == WASM_OP_STRING_NEW_UTF8_ARRAY) {
@@ -3998,8 +3980,7 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
                         str_obj = wasm_string_new_with_encoding(
                             arr_start_addr, (end - start), flag);
                         if (!str_obj) {
-                            wasm_set_exception(module,
-                                               "create string object failed");
+                            wasm_set_exception(module, WASM_EXCE_CREATE_STRING);
                             goto got_exception;
                         }
 
@@ -4008,7 +3989,7 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
                             wasm_stringref_obj_new(exec_env, str_obj);
                         if (!stringref_obj) {
                             wasm_set_exception(module,
-                                               "create stringref failed");
+                                               WASM_EXCE_CREATE_STRINGREF);
                             goto got_exception;
                         }
 
@@ -4041,22 +4022,22 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
 
                         if (start > array_len) {
                             wasm_set_exception(module,
-                                               "out of bounds array access");
+                                               WASM_EXCE_ARRAY_OUT_OF_BOUNDS);
                             goto got_exception;
                         }
 
                         if (opcode == WASM_OP_STRING_ENCODE_WTF16_ARRAY) {
                             if (array_type->elem_type != VALUE_TYPE_I16) {
-                                wasm_set_exception(module,
-                                                   "array type mismatch");
+                                wasm_set_exception(
+                                    module, WASM_EXCE_ARRAY_TYPE_MISMATCH);
                                 goto got_exception;
                             }
                             flag = WTF16;
                         }
                         else {
                             if (array_type->elem_type != VALUE_TYPE_I8) {
-                                wasm_set_exception(module,
-                                                   "array type mismatch");
+                                wasm_set_exception(
+                                    module, WASM_EXCE_ARRAY_TYPE_MISMATCH);
                                 goto got_exception;
                             }
                             if (opcode == WASM_OP_STRING_ENCODE_UTF8_ARRAY) {
@@ -4077,13 +4058,13 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
                         measured = wasm_string_measure(str_obj, flag);
                         if (measured < 0) {
                             wasm_set_exception(module,
-                                               "isolated surrogate is seen");
+                                               WASM_EXCE_ISOLATED_SURROGATE);
                             goto got_exception;
                         }
                         count = (uint32)measured;
                         if (count > array_len - start) {
                             wasm_set_exception(module,
-                                               "out of bounds array access");
+                                               WASM_EXCE_ARRAY_OUT_OF_BOUNDS);
                             goto got_exception;
                         }
 
@@ -4093,14 +4074,15 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
                         if (bytes_written < 0) {
                             if (bytes_written == Isolated_Surrogate) {
                                 wasm_set_exception(
-                                    module, "isolated surrogate is seen");
+                                    module, WASM_EXCE_ISOLATED_SURROGATE);
                             }
                             else if (bytes_written == Insufficient_Space) {
-                                wasm_set_exception(
-                                    module, "array space is insufficient");
+                                wasm_set_exception(module,
+                                                   WASM_EXCE_ARRAY_TOO_SMALL);
                             }
                             else {
-                                wasm_set_exception(module, "encode failed");
+                                wasm_set_exception(module,
+                                                   WASM_EXCE_ENCODE_FAILED);
                             }
 
                             goto got_exception;
@@ -4112,7 +4094,8 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
 #endif /* end of WASM_ENABLE_STRINGREF != 0 */
                     default:
                     {
-                        wasm_set_exception(module, "unsupported opcode");
+                        wasm_set_exception(module,
+                                           WASM_EXCE_UNSUPPORTED_OPCODE);
                         goto got_exception;
                     }
                 }
@@ -4145,7 +4128,7 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
                         else
 #endif
                         {
-                            wasm_set_exception(module, "invalid local type");
+                            wasm_set_exception(module, WASM_EXCE_LOCAL_TYPE);
                             goto got_exception;
                         }
                 }
@@ -4190,7 +4173,7 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
                         else
 #endif
                         {
-                            wasm_set_exception(module, "invalid local type");
+                            wasm_set_exception(module, WASM_EXCE_LOCAL_TYPE);
                             goto got_exception;
                         }
                 }
@@ -4239,7 +4222,7 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
                         else
 #endif
                         {
-                            wasm_set_exception(module, "invalid local type");
+                            wasm_set_exception(module, WASM_EXCE_LOCAL_TYPE);
                             goto got_exception;
                         }
                 }
@@ -4352,12 +4335,11 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
                     aux_stack_top = (uint64)(*(uint32 *)(frame_sp - 1));
                 }
                 if (aux_stack_top <= (uint64)exec_env->aux_stack_boundary) {
-                    wasm_set_exception(module, "wasm auxiliary stack overflow");
+                    wasm_set_exception(module, WASM_EXCE_AUX_STACK_OVERFLOW);
                     goto got_exception;
                 }
                 if (aux_stack_top > (uint64)exec_env->aux_stack_bottom) {
-                    wasm_set_exception(module,
-                                       "wasm auxiliary stack underflow");
+                    wasm_set_exception(module, WASM_EXCE_AUX_STACK_UNDERFLOW);
                     goto got_exception;
                 }
 #if WASM_ENABLE_MEMORY64 != 0
@@ -4984,11 +4966,12 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
                 b = POP_I32();
                 a = POP_I32();
                 if (a == (int32)0x80000000 && b == -1) {
-                    wasm_set_exception(module, "integer overflow");
+                    wasm_set_exception(module, WASM_EXCE_INTEGER_OVERFLOW);
                     goto got_exception;
                 }
                 if (b == 0) {
-                    wasm_set_exception(module, "integer divide by zero");
+                    wasm_set_exception(module,
+                                       WASM_EXCE_INTEGER_DIVIDE_BY_ZERO);
                     goto got_exception;
                 }
                 PUSH_I32(a / b);
@@ -5002,7 +4985,8 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
                 b = (uint32)POP_I32();
                 a = (uint32)POP_I32();
                 if (b == 0) {
-                    wasm_set_exception(module, "integer divide by zero");
+                    wasm_set_exception(module,
+                                       WASM_EXCE_INTEGER_DIVIDE_BY_ZERO);
                     goto got_exception;
                 }
                 PUSH_I32(a / b);
@@ -5020,7 +5004,8 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
                     HANDLE_OP_END();
                 }
                 if (b == 0) {
-                    wasm_set_exception(module, "integer divide by zero");
+                    wasm_set_exception(module,
+                                       WASM_EXCE_INTEGER_DIVIDE_BY_ZERO);
                     goto got_exception;
                 }
                 PUSH_I32(a % b);
@@ -5034,7 +5019,8 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
                 b = (uint32)POP_I32();
                 a = (uint32)POP_I32();
                 if (b == 0) {
-                    wasm_set_exception(module, "integer divide by zero");
+                    wasm_set_exception(module,
+                                       WASM_EXCE_INTEGER_DIVIDE_BY_ZERO);
                     goto got_exception;
                 }
                 PUSH_I32(a % b);
@@ -5141,11 +5127,12 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
                 b = POP_I64();
                 a = POP_I64();
                 if (a == (int64)0x8000000000000000LL && b == -1) {
-                    wasm_set_exception(module, "integer overflow");
+                    wasm_set_exception(module, WASM_EXCE_INTEGER_OVERFLOW);
                     goto got_exception;
                 }
                 if (b == 0) {
-                    wasm_set_exception(module, "integer divide by zero");
+                    wasm_set_exception(module,
+                                       WASM_EXCE_INTEGER_DIVIDE_BY_ZERO);
                     goto got_exception;
                 }
                 PUSH_I64(a / b);
@@ -5159,7 +5146,8 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
                 b = (uint64)POP_I64();
                 a = (uint64)POP_I64();
                 if (b == 0) {
-                    wasm_set_exception(module, "integer divide by zero");
+                    wasm_set_exception(module,
+                                       WASM_EXCE_INTEGER_DIVIDE_BY_ZERO);
                     goto got_exception;
                 }
                 PUSH_I64(a / b);
@@ -5177,7 +5165,8 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
                     HANDLE_OP_END();
                 }
                 if (b == 0) {
-                    wasm_set_exception(module, "integer divide by zero");
+                    wasm_set_exception(module,
+                                       WASM_EXCE_INTEGER_DIVIDE_BY_ZERO);
                     goto got_exception;
                 }
                 PUSH_I64(a % b);
@@ -5191,7 +5180,8 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
                 b = (uint64)POP_I64();
                 a = (uint64)POP_I64();
                 if (b == 0) {
-                    wasm_set_exception(module, "integer divide by zero");
+                    wasm_set_exception(module,
+                                       WASM_EXCE_INTEGER_DIVIDE_BY_ZERO);
                     goto got_exception;
                 }
                 PUSH_I64(a % b);
@@ -5910,7 +5900,7 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
                             || offset_len_out_of_bounds((uint32)d, n,
                                                         tbl_inst->cur_size)) {
                             wasm_set_exception(module,
-                                               "out of bounds table access");
+                                               WASM_EXCE_TABLE_OUT_OF_BOUNDS);
                             goto got_exception;
                         }
 
@@ -5986,7 +5976,7 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
                             || offset_len_out_of_bounds(
                                 (uint32)s, (uint32)n, src_tbl_inst->cur_size)) {
                             wasm_set_exception(module,
-                                               "out of bounds table access");
+                                               WASM_EXCE_TABLE_OUT_OF_BOUNDS);
                             goto got_exception;
                         }
 
@@ -6088,7 +6078,7 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
                                                      (uint32)n,
                                                      tbl_inst->cur_size)) {
                             wasm_set_exception(module,
-                                               "out of bounds table access");
+                                               WASM_EXCE_TABLE_OUT_OF_BOUNDS);
                             goto got_exception;
                         }
 
@@ -6099,7 +6089,8 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
                     }
 #endif /* end of WASM_ENABLE_REF_TYPES != 0 || WASM_ENABLE_GC != 0 */
                     default:
-                        wasm_set_exception(module, "unsupported opcode");
+                        wasm_set_exception(module,
+                                           WASM_EXCE_UNSUPPORTED_OPCODE);
                         goto got_exception;
                 }
                 HANDLE_OP_END();
@@ -6474,7 +6465,7 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
 
 #if WASM_ENABLE_LABELS_AS_VALUES == 0
             default:
-                wasm_set_exception(module, "unsupported opcode");
+                wasm_set_exception(module, WASM_EXCE_UNSUPPORTED_OPCODE);
                 goto got_exception;
         }
 #endif
@@ -6528,7 +6519,7 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
         HANDLE_OP(EXT_OP_COPY_STACK_TOP_I64)
         HANDLE_OP(EXT_OP_COPY_STACK_VALUES)
         {
-            wasm_set_exception(module, "unsupported opcode");
+            wasm_set_exception(module, WASM_EXCE_UNSUPPORTED_OPCODE);
             goto got_exception;
         }
 #endif /* end of WASM_ENABLE_LABELS_AS_VALUES != 0 */
@@ -6731,7 +6722,7 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
 
 #if WASM_ENABLE_SHARED_MEMORY != 0
     unaligned_atomic:
-        wasm_set_exception(module, "unaligned atomic");
+        wasm_set_exception(module, WASM_EXCE_UNALIGNED_ATOMIC);
         goto got_exception;
 #endif
 
@@ -6739,7 +6730,7 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
     || WASM_CPU_SUPPORTS_UNALIGNED_ADDR_ACCESS == 0 \
     || WASM_ENABLE_BULK_MEMORY_OPT != 0
     out_of_bounds:
-        wasm_set_exception(module, "out of bounds memory access");
+        wasm_set_exception(module, WASM_EXCE_MEMORY_OUT_OF_BOUNDS);
 #endif
 
     got_exception:
@@ -6770,7 +6761,7 @@ wasm_interp_call_wasm(WASMModuleInstance *module_inst, WASMExecEnv *exec_env,
                  "invalid argument count %" PRIu32
                  ", must be no smaller than %u",
                  argc, function->param_cell_num);
-        wasm_set_exception(module_inst, buf);
+        wasm_set_exception_text(module_inst, WASM_EXCE_ARGUMENT_COUNT, buf);
         return;
     }
     argc = function->param_cell_num;
@@ -6811,7 +6802,7 @@ wasm_interp_call_wasm(WASMModuleInstance *module_inst, WASMExecEnv *exec_env,
 
         if ((uint8 *)(outs_area->lp + function->param_cell_num)
             > exec_env->wasm_stack.top_boundary) {
-            wasm_set_exception(module_inst, "wasm operand stack overflow");
+            wasm_set_exception(module_inst, WASM_EXCE_OPERAND_STACK_OVERFLOW);
             goto output;
         }
 

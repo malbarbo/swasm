@@ -111,9 +111,8 @@ invokeNative(void (*native_code)(), uint32 argv[], uint32 argc)
             /* FIXME: If this happen, add more cases. */
             WASMExecEnv *exec_env = *(WASMExecEnv **)argv;
             WASMModuleInstanceCommon *module_inst = exec_env->module_inst;
-            wasm_runtime_set_exception(
-                module_inst,
-                "the argument number of native function exceeds maximum");
+            wasm_set_exception((WASMModuleInstance *)module_inst,
+                               WASM_EXCE_NATIVE_ARGUMENTS);
             return;
         }
     }

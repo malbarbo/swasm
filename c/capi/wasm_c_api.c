@@ -3432,7 +3432,7 @@ wasm_func_call(const wasm_func_t *func, const wasm_val_vec_t *params,
         goto failed;
     }
 
-    wasm_runtime_set_exception(func->inst_comm_rt, NULL);
+    wasm_clear_exception((WASMModuleInstance *)func->inst_comm_rt);
     if (!wasm_runtime_call_wasm(exec_env, func_comm_rt, argc, argv)) {
         has_frames = wasm_runtime_get_exception(func->inst_comm_rt) != NULL;
         wasm_explain_failed_call((WASMModuleInstance *)func->inst_comm_rt);
@@ -3444,8 +3444,8 @@ wasm_func_call(const wasm_func_t *func, const wasm_val_vec_t *params,
     if (result_count) {
         if (!argv_to_results(argv, wasm_functype_results(func->type),
                              results)) {
-            wasm_runtime_set_exception(func->inst_comm_rt,
-                                       "argv_to_results failed");
+            wasm_set_exception((WASMModuleInstance *)func->inst_comm_rt,
+                               WASM_EXCE_C_API_RESULTS);
             goto failed;
         }
         results->num_elems = result_count;

@@ -41,6 +41,7 @@ foreach(_suite
     eager-translation
     exception-handling
     exception-handling-threads
+    exceptions
     frame-alignment
     gc
     gc-every-allocation

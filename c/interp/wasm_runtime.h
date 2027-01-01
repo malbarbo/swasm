@@ -41,44 +41,12 @@ typedef struct WASMTagInstance WASMTagInstance;
  */
 #define DefPointer(type, field) type field
 
-typedef enum WASMExceptionID {
-    EXCE_UNREACHABLE = 0,
-    EXCE_OUT_OF_MEMORY,
-    EXCE_OUT_OF_BOUNDS_MEMORY_ACCESS,
-    EXCE_INTEGER_OVERFLOW,
-    EXCE_INTEGER_DIVIDE_BY_ZERO,
-    EXCE_INVALID_CONVERSION_TO_INTEGER,
-    EXCE_INVALID_FUNCTION_TYPE_INDEX,
-    EXCE_INVALID_FUNCTION_INDEX,
-    EXCE_UNDEFINED_ELEMENT,
-    EXCE_UNINITIALIZED_ELEMENT,
-    EXCE_CALL_UNLINKED_IMPORT_FUNC,
-    EXCE_NATIVE_STACK_OVERFLOW,
-    EXCE_UNALIGNED_ATOMIC,
-    EXCE_AUX_STACK_OVERFLOW,
-    EXCE_AUX_STACK_UNDERFLOW,
-    EXCE_OUT_OF_BOUNDS_TABLE_ACCESS,
-    EXCE_OPERAND_STACK_OVERFLOW,
-    EXCE_FAILED_TO_COMPILE_FAST_JIT_FUNC,
-    /* GC related exceptions */
-    EXCE_NULL_FUNC_OBJ,
-    EXCE_NULL_STRUCT_OBJ,
-    EXCE_NULL_ARRAY_OBJ,
-    EXCE_NULL_I31_OBJ,
-    EXCE_NULL_REFERENCE,
-    EXCE_FAILED_TO_CREATE_RTT_TYPE,
-    EXCE_FAILED_TO_CREATE_STRUCT_OBJ,
-    EXCE_FAILED_TO_CREATE_ARRAY_OBJ,
-    EXCE_FAILED_TO_CREATE_EXTERNREF_OBJ,
-    EXCE_CAST_FAILURE,
-    EXCE_ARRAY_IDX_OOB,
-    EXCE_FAILED_TO_CREATE_STRING,
-    EXCE_FAILED_TO_CREATE_STRINGREF,
-    EXCE_FAILED_TO_CREATE_STRINGVIEW,
-    EXCE_FAILED_TO_ENCODE_STRING,
-    EXCE_ALREADY_THROWN,
-    EXCE_NUM,
-} WASMExceptionID;
+/* An exception of an instance, if its id is not WASM_EXCE_NONE. The text begins
+   with "Exception: ". */
+typedef struct WASMException {
+    WASMExceptionId id;
+    char text[EXCEPTION_BUF_LEN];
+} WASMException;
 
 typedef union {
     uint64 u64;
@@ -518,8 +486,7 @@ struct WASMModuleInstance {
     DefPointer(WASMExportMemInstance *, export_memories);
     DefPointer(WASMExportTabInstance *, export_tables);
 
-    /* The exception buffer of wasm interpreter for current thread. */
-    char cur_exception[EXCEPTION_BUF_LEN];
+    WASMException cur_exception;
 
     /* The WASM module or AOT module, for AOTModuleInstance,
        it denotes `AOTModule *` */
@@ -693,35 +660,52 @@ wasm_call_function(WASMExecEnv *exec_env, WASMFunctionInstance *function,
 /* The paths that lead to a call of it are unlikely: the interpreter keeps
    registers and the code of its handlers for the others */
 #ifdef __GNUC__
-__attribute__((cold))
+#define COLD __attribute__((cold))
+#else
+#define COLD
 #endif
+
+COLD void
+wasm_set_exception(WASMModuleInstance *module_inst, WASMExceptionId id);
+
+/* The same, with a text of its own in place of the one of id */
+COLD void
+wasm_set_exception_text(WASMModuleInstance *module_inst, WASMExceptionId id,
+                        const char *text);
+
 void
-wasm_set_exception(WASMModuleInstance *module, const char *exception);
+wasm_clear_exception(WASMModuleInstance *module_inst);
 
 /* Set the exception of this instance only, not of the other threads of its
    cluster as wasm_set_exception does */
 void
-wasm_set_exception_local(WASMModuleInstance *module, const char *exception);
+wasm_set_exception_local(WASMModuleInstance *module_inst, WASMExceptionId id);
+
+void
+wasm_clear_exception_local(WASMModuleInstance *module_inst);
 
 /* Gives an exception to the instance if the call that failed left none, such as
    in a thread that was cancelled */
 void
 wasm_explain_failed_call(WASMModuleInstance *module);
 
-void
-wasm_set_exception_with_id(WASMModuleInstance *module_inst, uint32 id);
-
+/* The text of the exception, or NULL if there is none */
 const char *
 wasm_get_exception(WASMModuleInstance *module);
 
-/**
- * @brief Copy exception in buffer passed as parameter. Thread-safe version of
- * `wasm_get_exception()`
- * @note Buffer size must be no smaller than EXCEPTION_BUF_LEN
- * @return true if exception found
- */
+/* Says if there is an exception, and copies it to exception, which may be NULL.
+   Unlike wasm_get_exception, other threads may set one meanwhile. */
 bool
-wasm_copy_exception(WASMModuleInstance *module_inst, char *exception_buf);
+wasm_copy_exception(WASMModuleInstance *module_inst, WASMException *exception);
+
+/* Put a copy of exception in this instance only. None clears the one there. */
+void
+wasm_store_exception(WASMModuleInstance *module_inst,
+                     const WASMException *exception);
+
+/* The exception id, with its own text if text is NULL */
+WASMException
+wasm_make_exception(WASMExceptionId id, const char *text);
 
 uint64
 wasm_module_malloc_internal(WASMModuleInstance *module_inst,
