@@ -216,21 +216,21 @@ Each is a commit, or more, that passes the checks.
    in the quick tests, and are run too.
 2. The C API refuses an import with another mutability, with its test, and a first value of another
    kind ("Decisions", 2).
-3. The pass at the end of `wasm_instance_new` notes the kinds and the placeholders before the start
-   function ("Decisions", 3). The test, in which that function deletes a global, comes with step 4,
-   as until then the pass writes in each global.
-4. The block of the host, the sharing, the identity and the refs. The tests are in
+3. The block of the host, the sharing, the identity and the refs. The tests are in
    `tests/unit/wasm-c-api/base`: each row of the table of "The problem", with each of the four
    types, and with the two interpreters; two imports of one module with the same global; a global
-   deleted before its instances, in the start function too; a store deleted while an instance
+   deleted before its instances; a store deleted while an instance
    imports the global of another one, whose handles are then compared and deleted; an instance that
    fails after the link, in its start function, whose writes stay and which leaves no count; a
    global of an instance of another store, and one of the host from another store; a placeholder;
    each allocation that fails; and the same and the refs of a copy, an export and an import that is
    exported again. Also in a build with multi-module, which needs a suite of its own, with an import
    that the loader has linked ("Decisions", 1).
+4. The pass at the end of `wasm_instance_new` notes the kinds and the placeholders before the start
+   function ("Decisions", 3), with a test in which that function deletes a global. It comes after
+   step 3, as until then the pass writes in each global.
 
-Each step changes the docs that it makes untrue. Step 4 deletes the item of `PENDING.md`.
+Each step changes the docs that it makes untrue. Step 3 deletes the item of `PENDING.md`.
 
 At the end, besides the checks of `AGENTS.md`: `accept.py run --test-gc 97`, as the roots of the GC
 change.

@@ -101,12 +101,17 @@ struct wasm_host_info {
     void (*finalizer)(void *);
 };
 
+struct wasm_host_global;
+
 struct wasm_ref_t {
     wasm_store_t *store;
     enum wasm_reference_kind kind;
     struct wasm_host_info host_info;
     uint32 ref_idx_rt;
     WASMModuleInstanceCommon *inst_comm_rt;
+    /* of a WASM_REF_global, as in wasm_global_t */
+    uint8 *global_data;
+    struct wasm_host_global *host_global;
     /* the object a ref of WASM_REF_foreign counts, which may outlive the
        store; NULL for the other kinds */
     wasm_foreign_t *foreign;
@@ -166,6 +171,14 @@ struct wasm_func_t {
     WASMFunctionInstanceCommon *func_comm_rt;
 };
 
+/* The value of a global of the host, which the global, its copies, its refs
+   and the instances that import it share. The last one frees it. */
+struct wasm_host_global {
+    uint32 ref_cnt;
+    wasm_mutability_t mutability;
+    wasm_val_t value;
+};
+
 struct wasm_global_t {
     wasm_store_t *store;
     wasm_name_t *module_name;
@@ -174,7 +187,11 @@ struct wasm_global_t {
 
     struct wasm_host_info host_info;
     wasm_globaltype_t *type;
-    wasm_val_t *init;
+    /* where its value is, which says what global it is; NULL for a
+       placeholder that no instance has */
+    uint8 *data;
+    /* NULL for the one of an instance */
+    struct wasm_host_global *host;
     /*
      * an index in both global runtime instance lists
      * of interpreter mode and aot mode
@@ -232,6 +249,9 @@ struct wasm_instance_t {
     /* the envs that its imports may be called with */
     struct wasm_func_env **import_envs;
     uint32 import_env_count;
+    /* the globals of the host that it imports */
+    struct wasm_host_global **import_globals;
+    uint32 import_global_count;
 };
 
 wasm_ref_t *

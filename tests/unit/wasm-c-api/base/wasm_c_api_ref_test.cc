@@ -16,13 +16,7 @@
 
    One case per family walks every instance of it, so the macro-generated
    entry points are all executed instead of only the one type a case happens
-   to need.
-
-   The global reference type is taken from a wasm_global_new() creation rather
-   than from an instance export: wasm_global_copy() (used by
-   wasm_instance_exports()) never copies the store, so an exported global has a
-   NULL store and wasm_global_as_ref() answers NULL for it.  See
-   global_copy_of_export_loses_its_store below. */
+   to need. */
 
 #include "c_api_test_fixture.h"
 
@@ -120,12 +114,8 @@ TEST_F(WasmCApiRefTest, global_of_an_export_goes_through_a_ref)
     wasm_ref_delete(ref);
 }
 
-TEST_F(WasmCApiRefTest, global_refs_cannot_be_rebuilt_from_a_ref)
+TEST_F(WasmCApiRefTest, global_of_the_host_goes_through_a_ref)
 {
-    /* wasm_ref_as_global() calls
-       wasm_global_new_internal(), which needs a module instance to read the
-       global's type and initial value from, and wasm_global_new() never
-       registers a host-created global with one.  Only global -> ref works. */
     wasm_globaltype_t *global_type =
         wasm_globaltype_new(wasm_valtype_new(WASM_I32), WASM_VAR);
     ASSERT_NE(nullptr, global_type);
@@ -140,7 +130,10 @@ TEST_F(WasmCApiRefTest, global_refs_cannot_be_rebuilt_from_a_ref)
 
     wasm_ref_t *ref = wasm_global_as_ref(global);
     ASSERT_NE(nullptr, ref);
-    EXPECT_EQ(nullptr, wasm_ref_as_global(ref));
+    wasm_global_t *again = wasm_ref_as_global(ref);
+    ASSERT_NE(nullptr, again);
+    EXPECT_TRUE(wasm_global_same(global, again));
+    wasm_global_delete(again);
     wasm_ref_delete(ref);
 
     wasm_global_delete(global);

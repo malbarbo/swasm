@@ -305,9 +305,8 @@ typedef struct CApiFuncImport {
 
 /* wasm-c-api import global info */
 typedef struct CApiGlobalImport {
-    WASMValue value;
-    /* whether the host gave it */
-    bool is_linked;
+    /* where its value is, or NULL if the host gave none */
+    uint8 *data;
 } CApiGlobalImport;
 
 /* The common part of WASMModuleInstanceExtra and AOTModuleInstanceExtra */

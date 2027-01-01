@@ -17,9 +17,6 @@ closes an item deletes its line; the commit that opens an item adds it.
   imports with multi-module.
 - **With `lazy_validation`, a table does not grow**: the loader does not look for a
   `table.grow` in the code, so the instance keeps no room and the instruction gives -1.
-- **Each instance has a copy of a global of the host**, and the handle of one that an
-  instance exports is changed when the host gives it to another instance:
-  `plans/009-globals-of-the-host.md`, reviewed.
 - **A start function that deletes an import of the C API leaves `wasm_instance_new` with
   freed memory**, when it is a function of the host that deletes it: decision 3 of
   `plans/009-globals-of-the-host.md`.

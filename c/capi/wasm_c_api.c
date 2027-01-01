@@ -1775,11 +1775,40 @@ foreign_ref_new(wasm_foreign_t *foreign)
     return ref;
 }
 
+static void
+host_global_release(struct wasm_host_global *host)
+{
+    if (host && !--host->ref_cnt)
+        wasm_runtime_free(host);
+}
+
+/* A ref of a global, which counts the one of the host */
+static wasm_ref_t *
+global_ref_new(wasm_store_t *store, uint32 global_idx_rt,
+               WASMModuleInstanceCommon *inst_comm_rt, uint8 *data,
+               struct wasm_host_global *host)
+{
+    wasm_ref_t *ref = wasm_ref_new_internal(store, WASM_REF_global,
+                                            global_idx_rt, inst_comm_rt);
+
+    if (ref) {
+        ref->global_data = data;
+        ref->host_global = host;
+        if (host)
+            host->ref_cnt++;
+    }
+    return ref;
+}
+
 own wasm_ref_t *
 wasm_ref_copy(const wasm_ref_t *src)
 {
     if (!src)
         return NULL;
+
+    if (WASM_REF_global == src->kind)
+        return global_ref_new(src->store, src->ref_idx_rt, src->inst_comm_rt,
+                              src->global_data, src->host_global);
 
     if (WASM_REF_foreign == src->kind)
         return foreign_ref_new(src->foreign);
@@ -1808,6 +1837,7 @@ wasm_ref_delete(own wasm_ref_t *ref)
     if (WASM_REF_foreign == ref->kind) {
         wasm_foreign_delete(ref->foreign);
     }
+    host_global_release(ref->host_global);
 
     wasm_runtime_free(ref);
 }
@@ -1955,6 +1985,8 @@ wasm_ref_same(const wasm_ref_t *o1, const wasm_ref_t *o2)
                          o2->ref_idx_rt, o2->inst_comm_rt);
     if (o1->kind == WASM_REF_foreign)
         return o1->foreign == o2->foreign;
+    if (o1->kind == WASM_REF_global)
+        return o1->global_data && o1->global_data == o2->global_data;
     return o1->ref_idx_rt == o2->ref_idx_rt && o1->inst_comm_rt
            && o1->inst_comm_rt == o2->inst_comm_rt;
 }
@@ -1970,16 +2002,76 @@ wasm_ref_same(const wasm_ref_t *o1, const wasm_ref_t *o2)
                    && o1->name##_idx_rt == o2->name##_idx_rt); \
     }
 
-WASM_DEFINE_SAME(global)
+bool
+wasm_global_same(const wasm_global_t *o1, const wasm_global_t *o2)
+{
+    return o1 == o2 || (o1 && o2 && o1->data && o1->data == o2->data);
+}
 WASM_DEFINE_SAME(memory)
 WASM_DEFINE_SAME(table)
 
 WASM_DEFINE_REF_BASE(ref)
 WASM_DEFINE_REF_BASE(foreign)
 WASM_DEFINE_REF(func)
-WASM_DEFINE_REF(global)
+WASM_DEFINE_REF_BASE(global)
 WASM_DEFINE_REF(memory)
 WASM_DEFINE_REF(table)
+
+/* A global of the host that counts one more reference to `host` */
+static wasm_global_t *
+global_of_host(wasm_store_t *store, struct wasm_host_global *host)
+{
+    wasm_global_t *global = malloc_internal(sizeof(wasm_global_t));
+    wasm_valtype_t *val_type;
+
+    if (!global)
+        return NULL;
+    global->store = store;
+    global->kind = WASM_EXTERN_GLOBAL;
+    val_type = wasm_valtype_new(host->value.kind);
+    if (!val_type
+        || !(global->type = wasm_globaltype_new(val_type, host->mutability))) {
+        wasm_valtype_delete(val_type);
+        wasm_runtime_free(global);
+        return NULL;
+    }
+    global->data = (uint8 *)&host->value.of;
+    global->host = host;
+    host->ref_cnt++;
+    return global;
+}
+
+wasm_ref_t *
+wasm_global_as_ref(wasm_global_t *global)
+{
+    return global ? global_ref_new(global->store, global->global_idx_rt,
+                                   global->inst_comm_rt, global->data,
+                                   global->host)
+                  : NULL;
+}
+
+const wasm_ref_t *
+wasm_global_as_ref_const(const wasm_global_t *global)
+{
+    return wasm_global_as_ref((wasm_global_t *)global);
+}
+
+wasm_global_t *
+wasm_ref_as_global(wasm_ref_t *ref)
+{
+    if (!ref || WASM_REF_global != ref->kind)
+        return NULL;
+    return ref->host_global
+               ? global_of_host(ref->store, ref->host_global)
+               : wasm_global_new_internal(ref->store, ref->ref_idx_rt,
+                                          ref->inst_comm_rt);
+}
+
+const wasm_global_t *
+wasm_ref_as_global_const(const wasm_ref_t *ref)
+{
+    return wasm_ref_as_global((wasm_ref_t *)ref);
+}
 
 static wasm_frame_t *
 wasm_frame_new(wasm_instance_t *instance, size_t module_offset,
@@ -3509,41 +3601,23 @@ wasm_global_t *
 wasm_global_new(wasm_store_t *store, const wasm_globaltype_t *global_type,
                 const wasm_val_t *init)
 {
-    wasm_global_t *global = NULL;
+    struct wasm_host_global *host;
+    wasm_global_t *global;
 
     bh_assert(singleton_engine);
 
     if (!global_type || !init
-        || wasm_valtype_kind(global_type->val_type) != init->kind) {
-        goto failed;
+        || wasm_valtype_kind(global_type->val_type) != init->kind
+        || !(host = malloc_internal(sizeof(*host)))) {
+        return NULL;
     }
 
-    global = malloc_internal(sizeof(wasm_global_t));
-    if (!global) {
-        goto failed;
-    }
-
-    global->store = store;
-    global->kind = WASM_EXTERN_GLOBAL;
-    global->type = wasm_globaltype_copy(global_type);
-    if (!global->type) {
-        goto failed;
-    }
-
-    global->init = malloc_internal(sizeof(wasm_val_t));
-    if (!global->init) {
-        goto failed;
-    }
-
-    wasm_val_copy(global->init, init);
-    /* TODO: how to check if above is failed */
-
+    host->ref_cnt = 1;
+    host->mutability = global_type->mutability;
+    wasm_val_copy(&host->value, init);
+    global = global_of_host(store, host);
+    host_global_release(host);
     return global;
-
-failed:
-    LOG_DEBUG("%s failed", __FUNCTION__);
-    wasm_global_delete(global);
-    return NULL;
 }
 
 static wasm_global_t *
@@ -3565,7 +3639,6 @@ failed:
     return NULL;
 }
 
-/* almost same with wasm_global_new */
 wasm_global_t *
 wasm_global_copy(const wasm_global_t *src)
 {
@@ -3573,6 +3646,9 @@ wasm_global_copy(const wasm_global_t *src)
 
     if (!src) {
         return NULL;
+    }
+    if (src->host) {
+        return global_of_host(src->store, src->host);
     }
 
     global = malloc_internal(sizeof(wasm_global_t));
@@ -3587,13 +3663,7 @@ wasm_global_copy(const wasm_global_t *src)
         goto failed;
     }
 
-    global->init = malloc_internal(sizeof(wasm_val_t));
-    if (!global->init) {
-        goto failed;
-    }
-
-    wasm_val_copy(global->init, src->init);
-
+    global->data = src->data;
     global->global_idx_rt = src->global_idx_rt;
     global->inst_comm_rt = src->inst_comm_rt;
 
@@ -3612,10 +3682,7 @@ wasm_global_delete(wasm_global_t *global)
         return;
     }
 
-    if (global->init) {
-        wasm_val_delete(global->init);
-        global->init = NULL;
-    }
+    host_global_release(global->host);
 
     if (global->type) {
         wasm_globaltype_delete(global->type);
@@ -3665,9 +3732,8 @@ wasm_global_set(wasm_global_t *global, const wasm_val_t *v)
         return;
     }
 
-    /* the instance that imports it takes its value from here */
-    if (!global->inst_comm_rt) {
-        wasm_val_copy(global->init, v);
+    if (global->host) {
+        wasm_val_copy(&global->host->value, v);
         return;
     }
 
@@ -3691,12 +3757,13 @@ wasm_global_get(const wasm_global_t *global, wasm_val_t *out)
         return;
     }
 
-    if (!global->inst_comm_rt) {
-        /* a placeholder has none */
-        if (global->init)
-            wasm_val_copy(out, global->init);
+    if (global->host) {
+        wasm_val_copy(out, &global->host->value);
         return;
     }
+    /* a placeholder has none */
+    if (!global->inst_comm_rt)
+        return;
 
     memset(out, 0, sizeof(wasm_val_t));
 
@@ -3741,6 +3808,7 @@ wasm_global_new_internal(wasm_store_t *store, uint32 global_idx_rt,
             ((WASMModuleInstance *)inst_comm_rt)->e->globals + global_idx_rt;
         val_type_rt = global_interp->type;
         is_mutable = global_interp->is_mutable;
+        global->data = global_interp->data;
         init = true;
     }
 
@@ -3755,16 +3823,6 @@ wasm_global_new_internal(wasm_store_t *store, uint32 global_idx_rt,
     global->type = wasm_globaltype_new_internal(val_type_rt, is_mutable);
     if (!global->type) {
         goto failed;
-    }
-
-    global->init = malloc_internal(sizeof(wasm_val_t));
-    if (!global->init) {
-        goto failed;
-    }
-
-    if (inst_comm_rt->module_type == Wasm_Module_Bytecode) {
-        interp_global_get((WASMModuleInstance *)inst_comm_rt, global_idx_rt,
-                          global->init);
     }
 
     global->inst_comm_rt = inst_comm_rt;
@@ -4359,8 +4417,9 @@ interp_link_func(const wasm_instance_t *inst, const WASMModule *module_interp,
 }
 
 static bool
-interp_link_global(const WASMModule *module_interp, uint32 global_idx_rt,
-                   wasm_global_t *import, CApiGlobalImport *global_imports)
+interp_link_global(const wasm_store_t *store, const WASMModule *module_interp,
+                   uint32 global_idx_rt, wasm_global_t *import,
+                   CApiGlobalImport *global_imports)
 {
     CApiGlobalImport *global_import = global_imports + global_idx_rt;
     WASMImport *imported_global_interp = NULL;
@@ -4380,6 +4439,14 @@ interp_link_global(const WASMModule *module_interp, uint32 global_idx_rt,
     if (!import->type)
         return true;
 
+#if WASM_ENABLE_MULTI_MODULE != 0
+    /* the instance will use the one of that module */
+    if (imported_global_interp->u.global.import_module) {
+        LOG_WARNING("global #%d is linked to another module", global_idx_rt);
+        return false;
+    }
+#endif
+
     /* type comparison */
     if (!cmp_val_kind_with_val_type(
             wasm_valtype_kind(import->type->val_type),
@@ -4390,26 +4457,21 @@ interp_link_global(const WASMModule *module_interp, uint32 global_idx_rt,
         != imported_global_interp->u.global.type.is_mutable)
         return false;
 
-    /* set init value */
-    bh_assert(import->init);
+    /* the value of an instance lives as long as its store */
+    if (!import->host && import->store != store)
+        return false;
+
     switch (wasm_valtype_kind(import->type->val_type)) {
         case WASM_I32:
-            global_import->value.i32 = import->init->of.i32;
-            break;
         case WASM_I64:
-            global_import->value.i64 = import->init->of.i64;
-            break;
         case WASM_F32:
-            global_import->value.f32 = import->init->of.f32;
-            break;
         case WASM_F64:
-            global_import->value.f64 = import->init->of.f64;
             break;
         default:
             return false;
     }
 
-    global_import->is_linked = true;
+    global_import->data = import->data;
     return true;
 }
 
@@ -4503,8 +4565,9 @@ failed:
 
 /* global_imports has a place for each global that a bytecode module imports */
 static bool
-do_link(const wasm_instance_t *inst, const wasm_module_t *module,
-        const wasm_extern_vec_t *imports, CApiGlobalImport *global_imports)
+do_link(const wasm_store_t *store, const wasm_instance_t *inst,
+        const wasm_module_t *module, const wasm_extern_vec_t *imports,
+        CApiGlobalImport *global_imports)
 {
     uint32 i, import_func_i, import_global_i;
     uint32 import_memory_i = 0, import_table_i = 0;
@@ -4558,7 +4621,7 @@ do_link(const wasm_instance_t *inst, const wasm_module_t *module,
 
                 if ((*module)->module_type == Wasm_Module_Bytecode) {
                     ret = interp_link_global(
-                        MODULE_INTERP(module), import_global_i,
+                        store, MODULE_INTERP(module), import_global_i,
                         wasm_extern_as_global(import), global_imports);
                 }
                 if (!ret) {
@@ -4623,6 +4686,14 @@ import_shared_env(const wasm_extern_t *import)
     return func->with_env ? func->u.cb_env.shared : NULL;
 }
 
+static struct wasm_host_global *
+import_host_global(const wasm_extern_t *import)
+{
+    return wasm_extern_kind(import) == WASM_EXTERN_GLOBAL
+               ? wasm_extern_as_global_const(import)->host
+               : NULL;
+}
+
 /* Keep the envs of the imports for as long as the instance may call them, as
    the host may delete the functions before */
 static bool
@@ -4648,6 +4719,35 @@ keep_import_envs(wasm_instance_t *inst, const wasm_extern_vec_t *imports)
         if (shared) {
             shared->ref_cnt++;
             inst->import_envs[inst->import_env_count++] = shared;
+        }
+    }
+    return true;
+}
+
+/* The same of the globals of the host */
+static bool
+keep_import_globals(wasm_instance_t *inst, const wasm_extern_vec_t *imports)
+{
+    uint64 count = 0;
+    uint32 i;
+
+    for (i = 0; i < imports->num_elems; i++) {
+        if (import_host_global(imports->data[i]))
+            count++;
+    }
+    if (!count)
+        return true;
+
+    if (!(inst->import_globals =
+              malloc_internal(sizeof(*inst->import_globals) * count)))
+        return false;
+
+    for (i = 0; i < imports->num_elems; i++) {
+        struct wasm_host_global *host = import_host_global(imports->data[i]);
+
+        if (host) {
+            host->ref_cnt++;
+            inst->import_globals[inst->import_global_count++] = host;
         }
     }
     return true;
@@ -4726,15 +4826,16 @@ wasm_instance_new_with_args_ex(wasm_store_t *store, const wasm_module_t *module,
 
     /* executes the instantiate-time linking if provided */
     if (imports) {
-        if (!do_link(instance, module, imports, global_imports)) {
+        if (!do_link(store, instance, module, imports, global_imports)) {
             wasm_set_error(&error, WASM_ERROR_INVALID, "",
                            "Failed to validate imports");
             goto failed;
         }
         /* before the start function, which may delete them */
-        if (!keep_import_envs(instance, imports)) {
+        if (!keep_import_envs(instance, imports)
+            || !keep_import_globals(instance, imports)) {
             wasm_set_error(&error, WASM_ERROR_NO_MEMORY, "",
-                           "Failed to keep the envs of the imports");
+                           "Failed to keep the imports");
             goto failed;
         }
     }
@@ -4848,11 +4949,21 @@ wasm_instance_new_with_args_ex(wasm_store_t *store, const wasm_module_t *module,
                     instance->inst_comm_rt;
                 break;
             case WASM_EXTERN_GLOBAL:
-                wasm_extern_as_global(import)->global_idx_rt =
-                    import_global_i++;
-                wasm_extern_as_global(import)->inst_comm_rt =
-                    instance->inst_comm_rt;
+            {
+                wasm_global_t *global = wasm_extern_as_global(import);
+
+                /* a placeholder becomes the one of the instance */
+                if (!global->type) {
+                    global->global_idx_rt = import_global_i;
+                    global->inst_comm_rt = instance->inst_comm_rt;
+                    global->data =
+                        ((WASMModuleInstance *)instance->inst_comm_rt)
+                            ->e->globals[import_global_i]
+                            .data;
+                }
+                import_global_i++;
                 break;
+            }
             case WASM_EXTERN_MEMORY:
                 wasm_extern_as_memory(import)->memory_idx_rt =
                     import_memory_i++;
@@ -4914,6 +5025,13 @@ wasm_instance_delete_internal(wasm_instance_t *instance)
         for (i = 0; i < instance->import_env_count; i++)
             func_env_release(instance->import_envs[i]);
         wasm_runtime_free(instance->import_envs);
+    }
+    if (instance->import_globals) {
+        uint32 i;
+
+        for (i = 0; i < instance->import_global_count; i++)
+            host_global_release(instance->import_globals[i]);
+        wasm_runtime_free(instance->import_globals);
     }
     wasm_runtime_free(instance);
 }

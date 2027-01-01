@@ -2238,10 +2238,14 @@ globals_instantiate(WASMModule *module, WASMModuleInstance *module_inst,
         else
 #endif
         {
+            global->data = data;
             if (parent)
                 global->initial_value = parent->e->globals[i].initial_value;
-            else if (c_api_imports && c_api_imports[i].is_linked)
-                global->initial_value = c_api_imports[i].value;
+            else if (c_api_imports && c_api_imports[i].data) {
+                global->data = c_api_imports[i].data;
+                bh_memcpy_s(&global->initial_value, sizeof(WASMValue),
+                            global->data, wasm_value_type_size(global->type));
+            }
             else if (global_import->is_linked)
                 /* native globals share their initial_values in one module */
                 global->initial_value = global_import->global_data_linked;
@@ -2251,7 +2255,6 @@ globals_instantiate(WASMModule *module, WASMModuleInstance *module_inst,
                                           global_import->field_name);
                 goto fail;
             }
-            global->data = data;
         }
         /* a linked one has a place too, which nothing uses */
         data += wasm_value_type_size(global->type);

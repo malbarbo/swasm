@@ -94,6 +94,7 @@ foreach(_suite
     wasm-c-api/base
     wasm-c-api/dump-call-stack
     wasm-c-api/gc
+    wasm-c-api/multi-module
     wasm-c-api/references
     wasm-memory
     wasm-vm)
