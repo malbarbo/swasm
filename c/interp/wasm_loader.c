@@ -16657,7 +16657,7 @@ re_scan:
                                          module->types[type_idx], type_idx,
                                          module->rtt_types, module->type_count,
                                          &module->rtt_type_lock))) {
-                                set_error(error, "create rtt type failed");
+                                set_error_no_memory(error, "create rtt type failed");
                                 goto fail;
                             }
                             replace_gc_prefix(loader_ctx, EXT_OP_STRUCT_NEW);

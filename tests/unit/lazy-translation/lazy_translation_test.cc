@@ -26,6 +26,8 @@ static std::atomic<int64> live_blocks;
 static std::atomic<bool> fail_alloc;
 static std::atomic<int> fail_next;
 static std::atomic<int> fail_after(-1);
+/* what fail_after is after that one */
+static std::atomic<int> fail_again_after(-1);
 
 static bool
 should_fail()
@@ -36,8 +38,12 @@ should_fail()
         fail_next--;
         return true;
     }
-    if (fail_after >= 0)
-        return fail_after-- == 0;
+    if (fail_after == 0) {
+        fail_after = fail_again_after.exchange(-1);
+        return true;
+    }
+    if (fail_after > 0)
+        fail_after--;
     return false;
 }
 
@@ -84,6 +90,7 @@ class LazyTranslationTest : public testing::Test
         init_args.mem_alloc_option.allocator.free_func = (void *)counting_free;
         fail_alloc = false;
         fail_next = 0;
+        fail_again_after = -1;
         fail_after = -1;
         ASSERT_TRUE(wasm_runtime_full_init(&init_args));
     }
@@ -1015,4 +1022,57 @@ TEST_F(LazyTranslationTest, two_threads_translate_at_once)
         wasm_runtime_deinstantiate(threads[i].inst);
     }
     wasm_runtime_unload(module);
+}
+
+/* A translation that fails is tried again, so only a second failure ends the
+   call: whichever it is, there was no memory */
+TEST_F(LazyTranslationTest, two_failures_of_a_translation_are_no_memory)
+{
+    /* (type $s (struct)) and a function that makes one */
+    Bytes wasm = { 0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00 };
+    append_section(wasm, 0x01, { 0x02, 0x5f, 0x00, 0x60, 0x00, 0x00 });
+    append_section(wasm, 0x03, { 0x01, 0x01 });
+    append_section(wasm, 0x07, { 0x01, 0x03, 'r', 'u', 'n', 0x00, 0x00 });
+    append_section(wasm, 0x0a,
+                   vec(1, code_entry({ 0x00 }, { 0xfb, 0x00, 0x00, 0x1a })));
+    bool failed = true;
+    uint32 trapped = 0;
+
+    for (int first = 0; failed; first++) {
+        bool failed_again = true;
+
+        for (int second = 0; failed_again; second++) {
+            Bytes bytes = wasm;
+            wasm_module_t module =
+                wasm_runtime_load(bytes.data(), (uint32)bytes.size(), &error);
+            ASSERT_NE(module, nullptr) << error.text;
+            wasm_module_inst_t inst =
+                wasm_runtime_instantiate(module, 8192, 8192, &error);
+            ASSERT_NE(inst, nullptr) << error.text;
+            wasm_exec_env_t exec_env = wasm_runtime_create_exec_env(inst, 8192);
+            ASSERT_NE(exec_env, nullptr);
+            wasm_function_inst_t run =
+                wasm_runtime_lookup_function(inst, wasm_name_of("run"));
+
+            fail_again_after = second;
+            fail_after = first;
+            bool ok = wasm_runtime_call_wasm(exec_env, run, 0, nullptr);
+            failed_again = fail_after < 0;
+            failed = fail_again_after < 0;
+            fail_after = fail_again_after = -1;
+            if (!ok) {
+                trapped++;
+                EXPECT_EQ(wasm_runtime_get_exception_id(inst),
+                          WASM_EXCE_OUT_OF_MEMORY)
+                    << first << " " << second << ": "
+                    << wasm_runtime_get_exception(inst);
+            }
+            wasm_runtime_destroy_exec_env(exec_env);
+            wasm_runtime_deinstantiate(inst);
+            wasm_runtime_unload(module);
+            if (!failed)
+                break;
+        }
+    }
+    EXPECT_GT(trapped, 0u);
 }
