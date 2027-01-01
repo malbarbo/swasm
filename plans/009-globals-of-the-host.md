@@ -246,9 +246,8 @@ change.
    the type**, such as an `i32` for an `i64`, gives NULL, as `wasm_global_set` already refuses such
    a value. Today it makes the global, and an instance reads the bits of the other kind. The other
    option was to keep it, and then the block needs the kind of the type too.
-3. **A start function that deletes an import**, which is a defect of today for each kind of import.
-   - Correct it here for the globals that have a value, and put the functions and the placeholders
-     in `PENDING.md` (recommended). The pass has to write in these, as `wasm_func_call` needs the
-     instance, so to correct them takes a design of its own.
-   - Say in `wasm_c_api.h` that an import has to live until `wasm_instance_new` returns. Then step 3
-     is not needed, and the comment "which may delete them" in `wasm_instance_new` goes away.
+3. Decided by the user on 2027-01-01: **a start function that deletes an import**, which is a defect
+   of today for each kind of import, is corrected here for the globals that have a value. The
+   functions and the placeholders stay in `PENDING.md`: the pass has to write in these, as
+   `wasm_func_call` needs the instance, so to correct them takes a design of its own. The other
+   option was to say in `wasm_c_api.h` that an import has to live until `wasm_instance_new` returns.
