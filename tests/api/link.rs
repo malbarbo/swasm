@@ -1,5 +1,7 @@
 //! What links a module to the instances before it.
 
+use std::fmt::Write;
+
 use swasm::{Error, Import, TrapKind};
 
 use crate::{EMPTY, exports, instantiate, invalid, link, run, run_with, session, trap};
@@ -421,6 +423,23 @@ fn a_function_of_the_host_imported_under_a_super_type_keeps_its_type() {
             (import "host" "stop" (func $f (type $sub)))
             (export "f" (func $f)))"#,
     );
+}
+
+/// Each type is in a group of its own and refers to the one before it.
+#[test]
+fn the_type_of_an_import_can_refer_to_many_others() {
+    let mut types = String::from("(type $t0 (func))");
+    for i in 1..3000 {
+        write!(types, "(type $t{i} (func (param (ref null $t{}))))", i - 1).unwrap();
+    }
+    let mut session = session();
+    let first = format!(r#"(module {types} (func (export "f") (type $t2999)))"#);
+    let [f] = exports(&mut session, &first, ["f"]);
+    let second = format!(
+        r#"(module {types} (import "repl" "f" (func $f (type $t2999)))
+            (func (export "run") (call $f (ref.null $t2998))))"#
+    );
+    assert_eq!(run_with(&mut session, &second, &[&f]), Ok(()));
 }
 
 #[test]

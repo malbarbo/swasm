@@ -3236,8 +3236,8 @@ link_function_value(WASMModule *module, WASMFunctionImport *function,
     }
     return find_export_value(module, function->module_name, EXPORT_KIND_FUNC,
                              &value, &source, error)
-           && wasm_link_import_func(module, function, source.module,
-                                    source.index, error);
+           && wasm_link_import_func(function, source.module, source.index,
+                                    error);
 }
 
 static WASMTable *
@@ -3377,9 +3377,8 @@ wasm_loader_resolve_global(const WASMModule *parent_module, WASMModule *module,
 
 #if WASM_ENABLE_TAGS != 0
 static WASMTag *
-wasm_loader_resolve_tag(const WASMModule *parent_module, WASMModule *module,
-                        uint32 index, const WASMFuncType *expected_tag_type,
-                        WASMError *error)
+wasm_loader_resolve_tag(WASMModule *module, uint32 index,
+                        const WASMFuncType *expected_tag_type, WASMError *error)
 {
     WASMTag *tag = NULL;
     const WASMFuncType *tag_type;
@@ -3403,12 +3402,9 @@ wasm_loader_resolve_tag(const WASMModule *parent_module, WASMModule *module,
 
     /* check function type */
 #if WASM_ENABLE_GC != 0
-    if (!wasm_type_equal_across_modules(
-            (const WASMType *)tag_type, module->types, module->type_count,
-            (const WASMType *)expected_tag_type, parent_module->types,
-            parent_module->type_count)) {
+    if (!wasm_type_is_same((const WASMType *)tag_type,
+                           (const WASMType *)expected_tag_type)) {
 #else
-    (void)parent_module;
     if (!wasm_type_equal((const WASMType *)expected_tag_type,
                          (const WASMType *)tag_type, module->types,
                          module->type_count)) {
@@ -3853,9 +3849,8 @@ load_tag_import(const uint8 **p_buf, const uint8 *buf_end,
      */
     if (find_import_source(parent_module, sub_module_name, tag_name,
                            EXPORT_KIND_TAG, &source, error)
-        && (linked_tag = wasm_loader_resolve_tag(parent_module, source.module,
-                                                 source.index, declare_tag_type,
-                                                 error))) {
+        && (linked_tag = wasm_loader_resolve_tag(source.module, source.index,
+                                                 declare_tag_type, error))) {
         tag->import_module = source.module;
         tag->import_index = source.index;
         tag->import_tag_linked = linked_tag;

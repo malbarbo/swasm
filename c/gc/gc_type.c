@@ -263,85 +263,13 @@ wasm_value_types_is_subtype_of(const uint8 *types1,
     return true;
 }
 
-/* The type tables two types are read against: a single module's, or, for an
-   import, the importing and the exporting modules', where a type index of
-   one means nothing in the other */
-typedef struct TypeTables {
-    const WASMTypePtr *types1;
-    const WASMTypePtr *types2;
-    /* Across modules: for each rec group of types1, by the index of its first
-       type, the first type of the rec group of types2 it was found equal to,
-       so that a group referred to many times is compared once. An entry is
-       NULL when nothing was found yet. */
-    const WASMType **equal_groups;
-    /* Across modules: how many rec groups are being compared, one inside
-       the other */
-    uint32 depth;
-} TypeTables;
-
-/* How deep a comparison across modules may follow references out of rec
-   groups: each level takes native stack, and the types come from modules
-   not trusted. Types nested deeper are not found equal. */
-#define TYPE_COMPARISON_MAX_DEPTH 1024
-
-static bool
-type_equal(const WASMType *type1, const WASMType *type2, TypeTables *tables);
-
-/* Whether the rec groups of two types, from different modules, are the same:
-   the same size, and their types equal one to one */
-static bool
-rec_group_equal(const WASMType *type1, const WASMType *type2,
-                TypeTables *tables)
-{
-    uint32 begin1 = type1->rec_begin_type_idx;
-    uint32 begin2 = type2->rec_begin_type_idx;
-    uint32 i;
-
-    bh_assert(tables->types1 != tables->types2);
-
-    if (type1->rec_count != type2->rec_count
-        || type1->rec_idx != type2->rec_idx)
-        return false;
-
-    if (tables->equal_groups[begin1] == tables->types2[begin2])
-        return true;
-
-    if (tables->depth >= TYPE_COMPARISON_MAX_DEPTH)
-        return false;
-
-    tables->depth++;
-    for (i = 0; i < type1->rec_count; i++) {
-        if (!type_equal(tables->types1[begin1 + i], tables->types2[begin2 + i],
-                        tables)) {
-            tables->depth--;
-            return false;
-        }
-    }
-    tables->depth--;
-
-    tables->equal_groups[begin1] = tables->types2[begin2];
-    return true;
-}
-
-/* Whether two types are the same defined type. In one module equal types
-   share a WASMType; across modules their rec groups are compared. A type
-   outside the rec group it is referred from comes before that group, so the
-   comparison ends. */
-static bool
-defined_type_equal(const WASMType *type1, const WASMType *type2,
-                   TypeTables *tables)
-{
-    if (tables->types1 == tables->types2)
-        return type1 == type2;
-    return rec_group_equal(type1, type2, tables);
-}
-
 /* Whether two type indexes, each read in its own rec group of rec_count
-   types, refer to the same type */
+   types, refer to the same type. Out of the groups, equal types share a
+   WASMType. */
 static bool
 rec_type_idx_equal(uint32 type_idx1, uint32 type_idx2,
                    uint32 rec_begin_type_idx1, uint32 rec_begin_type_idx2,
-                   uint32 rec_count, TypeTables *tables)
+                   uint32 rec_count, const WASMTypePtr *types)
 {
     bool in_group1 = type_idx1 >= rec_begin_type_idx1
                      && type_idx1 < rec_begin_type_idx1 + rec_count;
@@ -354,14 +282,13 @@ rec_type_idx_equal(uint32 type_idx1, uint32 type_idx2,
                && type_idx1 - rec_begin_type_idx1
                       == type_idx2 - rec_begin_type_idx2;
 
-    return defined_type_equal(tables->types1[type_idx1],
-                              tables->types2[type_idx2], tables);
+    return types[type_idx1] == types[type_idx2];
 }
 
 static bool
 rec_ref_type_equal(const WASMRefType *ref_type1, const WASMRefType *ref_type2,
                    uint32 rec_begin_type_idx1, uint32 rec_begin_type_idx2,
-                   uint32 rec_count, TypeTables *tables)
+                   uint32 rec_count, const WASMTypePtr *types)
 {
     if (!wasm_is_refheaptype_typeidx(&ref_type1->ref_ht_common)
         || !wasm_is_refheaptype_typeidx(&ref_type2->ref_ht_common))
@@ -373,12 +300,12 @@ rec_ref_type_equal(const WASMRefType *ref_type1, const WASMRefType *ref_type2,
     /* Now both ref types are type of (ref type_idx) */
     return rec_type_idx_equal(
         ref_type1->ref_ht_typeidx.type_idx, ref_type2->ref_ht_typeidx.type_idx,
-        rec_begin_type_idx1, rec_begin_type_idx2, rec_count, tables);
+        rec_begin_type_idx1, rec_begin_type_idx2, rec_count, types);
 }
 
-static bool
-func_type_equal(const WASMFuncType *type1, const WASMFuncType *type2,
-                TypeTables *tables)
+bool
+wasm_func_type_equal(const WASMFuncType *type1, const WASMFuncType *type2,
+                     const WASMTypePtr *types, uint32 type_count)
 {
     uint32 i, j = 0;
 
@@ -407,7 +334,7 @@ func_type_equal(const WASMFuncType *type1, const WASMFuncType *type2,
             if (!rec_ref_type_equal(ref_type1, ref_type2,
                                     type1->base_type.rec_begin_type_idx,
                                     type2->base_type.rec_begin_type_idx,
-                                    type1->base_type.rec_count, tables))
+                                    type1->base_type.rec_count, types))
                 return false;
 
             j++;
@@ -418,17 +345,8 @@ func_type_equal(const WASMFuncType *type1, const WASMFuncType *type2,
 }
 
 bool
-wasm_func_type_equal(const WASMFuncType *type1, const WASMFuncType *type2,
-                     const WASMTypePtr *types, uint32 type_count)
-{
-    TypeTables tables = { types, types, NULL, 0 };
-    (void)type_count;
-    return func_type_equal(type1, type2, &tables);
-}
-
-static bool
-struct_type_equal(const WASMStructType *type1, const WASMStructType *type2,
-                  TypeTables *tables)
+wasm_struct_type_equal(const WASMStructType *type1, const WASMStructType *type2,
+                       const WASMTypePtr *types, uint32 type_count)
 {
     uint32 i, j = 0;
 
@@ -457,7 +375,7 @@ struct_type_equal(const WASMStructType *type1, const WASMStructType *type2,
             if (!rec_ref_type_equal(ref_type1, ref_type2,
                                     type1->base_type.rec_begin_type_idx,
                                     type2->base_type.rec_begin_type_idx,
-                                    type1->base_type.rec_count, tables))
+                                    type1->base_type.rec_count, types))
                 return false;
 
             j++;
@@ -468,17 +386,8 @@ struct_type_equal(const WASMStructType *type1, const WASMStructType *type2,
 }
 
 bool
-wasm_struct_type_equal(const WASMStructType *type1, const WASMStructType *type2,
-                       const WASMTypePtr *types, uint32 type_count)
-{
-    TypeTables tables = { types, types, NULL, 0 };
-    (void)type_count;
-    return struct_type_equal(type1, type2, &tables);
-}
-
-static bool
-array_type_equal(const WASMArrayType *type1, const WASMArrayType *type2,
-                 TypeTables *tables)
+wasm_array_type_equal(const WASMArrayType *type1, const WASMArrayType *type2,
+                      const WASMTypePtr *types, uint32 type_count)
 {
     if (type1 == type2)
         return true;
@@ -495,16 +404,7 @@ array_type_equal(const WASMArrayType *type1, const WASMArrayType *type2,
     return rec_ref_type_equal(type1->elem_ref_type, type2->elem_ref_type,
                               type1->base_type.rec_begin_type_idx,
                               type2->base_type.rec_begin_type_idx,
-                              type1->base_type.rec_count, tables);
-}
-
-bool
-wasm_array_type_equal(const WASMArrayType *type1, const WASMArrayType *type2,
-                      const WASMTypePtr *types, uint32 type_count)
-{
-    TypeTables tables = { types, types, NULL, 0 };
-    (void)type_count;
-    return array_type_equal(type1, type2, &tables);
+                              type1->base_type.rec_count, types);
 }
 
 /* type_hash in wasm_loader.c hashes the fields compared here, to find equal
@@ -512,8 +412,9 @@ wasm_array_type_equal(const WASMArrayType *type1, const WASMArrayType *type2,
    compared, or is compared more loosely, changes there too. write_type in
    gc_canon_type.c writes the same fields, to compare rec groups of different
    modules. */
-static bool
-type_equal(const WASMType *type1, const WASMType *type2, TypeTables *tables)
+bool
+wasm_type_equal(const WASMType *type1, const WASMType *type2,
+                const WASMTypePtr *types, uint32 type_count)
 {
     uint32 parent_type_idx1 = type1->parent_type_idx;
     uint32 parent_type_idx2 = type2->parent_type_idx;
@@ -533,108 +434,38 @@ type_equal(const WASMType *type1, const WASMType *type2, TypeTables *tables)
     if (parent_type_idx1 != (uint32)-1
         && !rec_type_idx_equal(
             parent_type_idx1, parent_type_idx2, type1->rec_begin_type_idx,
-            type2->rec_begin_type_idx, type1->rec_count, tables))
+            type2->rec_begin_type_idx, type1->rec_count, types))
         return false;
 
     if (wasm_type_is_func_type(type1))
-        return func_type_equal((WASMFuncType *)type1, (WASMFuncType *)type2,
-                               tables);
+        return wasm_func_type_equal((WASMFuncType *)type1,
+                                    (WASMFuncType *)type2, types, type_count);
     else if (wasm_type_is_struct_type(type1))
-        return struct_type_equal((WASMStructType *)type1,
-                                 (WASMStructType *)type2, tables);
+        return wasm_struct_type_equal((WASMStructType *)type1,
+                                      (WASMStructType *)type2, types,
+                                      type_count);
     else if (wasm_type_is_array_type(type1))
-        return array_type_equal((WASMArrayType *)type1, (WASMArrayType *)type2,
-                                tables);
+        return wasm_array_type_equal((WASMArrayType *)type1,
+                                     (WASMArrayType *)type2, types, type_count);
 
     bh_assert(0);
     return false;
 }
 
+#if WASM_ENABLE_MULTI_MODULE != 0
 bool
-wasm_type_equal(const WASMType *type1, const WASMType *type2,
-                const WASMTypePtr *types, uint32 type_count)
+wasm_type_is_subtype_of_across_modules(const WASMType *type1,
+                                       const WASMType *type2)
 {
-    TypeTables tables = { types, types, NULL, 0 };
-    (void)type_count;
-    return type_equal(type1, type2, &tables);
-}
-
-/* Starts a comparison of types from types1 with types from types2 in
-   another module. Without the table of the rec groups found equal, a group
-   reached along many paths would be compared once for each, so no table
-   means no comparison: false. */
-static bool
-tables_init(TypeTables *tables, const WASMTypePtr *types1, uint32 type_count1,
-            const WASMTypePtr *types2)
-{
-    uint64 size = sizeof(WASMType *) * (uint64)type_count1;
-
-    bh_assert(types1 != types2);
-    tables->types1 = types1;
-    tables->types2 = types2;
-    tables->depth = 0;
-    if (size == 0 || size >= UINT32_MAX
-        || !(tables->equal_groups = wasm_runtime_malloc((uint32)size)))
-        return false;
-    memset((void *)tables->equal_groups, 0, (uint32)size);
-    return true;
-}
-
-static void
-tables_destroy(TypeTables *tables)
-{
-    wasm_runtime_free((void *)tables->equal_groups);
-}
-
-bool
-wasm_type_equal_across_modules(const WASMType *type1, const WASMTypePtr *types1,
-                               uint32 type_count1, const WASMType *type2,
-                               const WASMTypePtr *types2, uint32 type_count2)
-{
-    TypeTables tables;
-    bool ret;
-
-    (void)type_count2;
-    if (!tables_init(&tables, types1, type_count1, types2))
-        return false;
-    ret = defined_type_equal(type1, type2, &tables);
-    tables_destroy(&tables);
-    return ret;
-}
-
-bool
-wasm_type_is_subtype_of_across_modules(
-    const WASMType *type1, const WASMTypePtr *types1, uint32 type_count1,
-    const WASMType *type2, const WASMTypePtr *types2, uint32 type_count2)
-{
-    TypeTables tables;
-    bool ret;
-
-    (void)type_count2;
     /* Equal types have equal super types, so only the super type of type1
        as deep as type2 can be it */
     if (type1->inherit_depth < type2->inherit_depth)
         return false;
     while (type1->inherit_depth > type2->inherit_depth)
         type1 = type1->parent_type;
-
-    /* A function type alone in its rec group that refers to no other type
-       needs no table of the rec groups found equal. A call_indirect of a
-       function of another module compares types at each call. */
-    if (wasm_type_is_func_type(type1) && type1->rec_count == 1
-        && type1->parent_type_idx == (uint32)-1
-        && ((const WASMFuncType *)type1)->ref_type_map_count == 0) {
-        TypeTables no_groups = { types1, types2, NULL, 0 };
-
-        return type_equal(type1, type2, &no_groups);
-    }
-
-    if (!tables_init(&tables, types1, type_count1, types2))
-        return false;
-    ret = defined_type_equal(type1, type2, &tables);
-    tables_destroy(&tables);
-    return ret;
+    return wasm_type_is_same(type1, type2);
 }
+#endif
 
 bool
 wasm_func_type_is_subtype_of(const WASMFuncType *type1,
@@ -1406,6 +1237,7 @@ wasm_reftype_is_subtype_of(uint8 type1, const WASMRefType *ref_type1,
     return false;
 }
 
+#if WASM_ENABLE_MULTI_MODULE != 0
 bool
 wasm_reftype_is_subtype_of_across_modules(
     uint8 type1, const WASMRefType *ref_type1, const WASMTypePtr *types1,
@@ -1422,8 +1254,8 @@ wasm_reftype_is_subtype_of_across_modules(
         if (type1 == REF_TYPE_HT_NULLABLE && type2 == REF_TYPE_HT_NON_NULLABLE)
             return false;
         return wasm_type_is_subtype_of_across_modules(
-            types1[ref_type1->ref_ht_typeidx.type_idx], types1, type_count1,
-            types2[ref_type2->ref_ht_typeidx.type_idx], types2, type_count2);
+            types1[ref_type1->ref_ht_typeidx.type_idx],
+            types2[ref_type2->ref_ht_typeidx.type_idx]);
     }
 
     /* At most one side refers to a type index, and only its table is read */
@@ -1447,6 +1279,7 @@ wasm_reftype_equal_across_modules(uint8 type1, const WASMRefType *ref_type1,
                type2, ref_type2, types2, type_count2, type1, ref_type1, types1,
                type_count1);
 }
+#endif /* end of WASM_ENABLE_MULTI_MODULE != 0 */
 
 static uint32
 reftype_hash(const void *key)

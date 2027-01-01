@@ -133,15 +133,15 @@ link_registered_import(const WASMModule *module, WASMFunctionImport *function,
     return ret;
 }
 
-/* Links an import of module to the function `index` of sub_module, which is
+/* Links an import to the function `index` of sub_module, which is
    looked for where it is defined, through the modules that import it and export
    it again. An import of the way not linked yet, as one of a native function
    registered after the load, is resolved first, unless resolving already
    started there or went through MAX_RESOLVING_DEPTH imports. */
 static bool
-link_import_func(const WASMModule *module, WASMFunctionImport *function,
-                 WASMModule *sub_module, uint32 index,
-                 const ResolvingImport *resolving, WASMError *error)
+link_import_func(WASMFunctionImport *function, WASMModule *sub_module,
+                 uint32 index, const ResolvingImport *resolving,
+                 WASMError *error)
 {
     /* where the function is defined */
     WASMModule *defining_module = sub_module;
@@ -197,11 +197,9 @@ link_import_func(const WASMModule *module, WASMFunctionImport *function,
     /* check function type */
 #if WASM_ENABLE_GC != 0
     if (!wasm_type_is_subtype_of_across_modules(
-            (const WASMType *)linked_type, defining_module->types,
-            defining_module->type_count, (const WASMType *)function->func_type,
-            module->types, module->type_count)) {
+            (const WASMType *)linked_type,
+            (const WASMType *)function->func_type)) {
 #else
-    (void)module;
     if (!wasm_type_equal((WASMType *)function->func_type,
                          (WASMType *)linked_type, defining_module->types,
                          defining_module->type_count)) {
@@ -239,13 +237,12 @@ link_import_func(const WASMModule *module, WASMFunctionImport *function,
 }
 
 bool
-wasm_link_import_func(const WASMModule *module, WASMFunctionImport *function,
-                      WASMModule *sub_module, uint32 index, WASMError *error)
+wasm_link_import_func(WASMFunctionImport *function, WASMModule *sub_module,
+                      uint32 index, WASMError *error)
 {
     const ResolvingImport resolving = { function, NULL, 1 };
 
-    return link_import_func(module, function, sub_module, index, &resolving,
-                            error);
+    return link_import_func(function, sub_module, index, &resolving, error);
 }
 
 /* Resolves the import of module, or, with resolving set, the import of a
@@ -291,7 +288,7 @@ resolve_import_func(const WASMModule *module, WASMFunctionImport *function,
                                     resolved.module_name, resolved.field_name,
                                     EXPORT_KIND_FUNC, &error);
     if (!export
-        || !link_import_func(module, &resolved, sub_module, export->index,
+        || !link_import_func(&resolved, sub_module, export->index,
                              &resolving_function, &error)) {
         LOG_WARNING("failed to link function (%.*s, %.*s): %s",
                     WASM_NAME_ARGS(resolved.module_name),
@@ -1508,23 +1505,15 @@ fail:
 
 #if WASM_ENABLE_MULTI_MODULE != 0
 static bool
-is_func_type_expected(const WASMModule *module,
-                      const WASMFuncType *expected_type,
-                      const WASMModule *func_module, const WASMFuncType *type)
+is_func_type_expected(const WASMFuncType *expected_type,
+                      const WASMFuncType *type)
 {
 #if WASM_ENABLE_GC == 0
-    (void)module;
-    (void)func_module;
     return wasm_type_equal((const WASMType *)type,
                            (const WASMType *)expected_type, NULL, 0);
 #else
-    /* two instances may be of the same module */
-    return module == func_module
-               ? wasm_func_type_is_super_of(expected_type, type)
-               : wasm_type_is_subtype_of_across_modules(
-                     (const WASMType *)type, func_module->types,
-                     func_module->type_count, (const WASMType *)expected_type,
-                     module->types, module->type_count);
+    return wasm_type_is_subtype_of_across_modules(
+        (const WASMType *)type, (const WASMType *)expected_type);
 #endif
 }
 
@@ -1544,23 +1533,18 @@ link_func(WASMModuleInstance *module_inst, WASMModuleInstance *func_inst,
     }
 
     if (expected_type) {
-        const WASMModule *type_module = func_inst->module;
         const WASMFuncType *type;
 
         if (!func->is_import_func)
             type = func->u.func->func_type;
         else
 #if WASM_ENABLE_GC != 0
-        {
             type = func->u.func_import->linked_func_type;
-            type_module = func->u.func_import->linked_type_module;
-        }
 #else
             type = func->u.func_import->func_type;
 #endif
 
-        if (!is_func_type_expected(module_inst->module, expected_type,
-                                   type_module, type)) {
+        if (!is_func_type_expected(expected_type, type)) {
             wasm_set_exception(module_inst, WASM_EXCE_CALL_TYPE_MISMATCH);
             return NULL;
         }

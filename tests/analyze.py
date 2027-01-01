@@ -44,6 +44,12 @@ KNOWN = {
         "c/gc/gc_common.c", "traverse_gc_rootset", "analyzer-deref-before-check"
     ): "the check ends the loop, whose variable is the argument",
     Warning(
+        "c/gc/gc_type.c", "wasm_refheaptype_equal", "analyzer-null-dereference"
+    ): "a parameter of a type of two bytes has the map of it",
+    Warning(
+        "c/gc/gc_type.h", "wasm_is_refheaptype_typeidx", "analyzer-null-dereference"
+    ): "a parameter of a type of two bytes has the map of it",
+    Warning(
         "c/gc/gc_type.h", "wasm_type_is_array_type", "analyzer-null-dereference"
     ): "only a module that is no bytecode has no type, and there is none",
     Warning(

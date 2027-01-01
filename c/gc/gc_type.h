@@ -121,23 +121,6 @@ bool
 wasm_type_is_subtype_of(const WASMType *type1, const WASMType *type2,
                         const WASMTypePtr *types, uint32 type_count);
 
-/* Whether type1, from a module with types types1, and type2, from a module
-   with types types2, are the same defined type: their rec groups are the
-   same, compared type by type */
-bool
-wasm_type_equal_across_modules(const WASMType *type1, const WASMTypePtr *types1,
-                               uint32 type_count1, const WASMType *type2,
-                               const WASMTypePtr *types2, uint32 type_count2);
-
-/* Whether type1, from a module with types types1, matches type2, from a
-   module with types types2: type1 or one of its declared super types is the
-   same defined type as type2. This is how an import is checked against what
-   another module exports. */
-bool
-wasm_type_is_subtype_of_across_modules(
-    const WASMType *type1, const WASMTypePtr *types1, uint32 type_count1,
-    const WASMType *type2, const WASMTypePtr *types2, uint32 type_count2);
-
 /* Whether two types, which may be of two modules, are one. type1 is NULL for
    an object with no defined type, such as a stringref. */
 inline static bool
@@ -151,6 +134,15 @@ wasm_type_is_same(const WASMType *type1, const WASMType *type2)
     return false;
 #endif
 }
+
+#if WASM_ENABLE_MULTI_MODULE != 0
+/* Whether type1 matches type2, which may be of another module: type1 or one of
+   its declared super types is the same defined type as type2. This is how an
+   import is checked against what another module exports. */
+bool
+wasm_type_is_subtype_of_across_modules(const WASMType *type1,
+                                       const WASMType *type2);
+#endif
 
 /* Operations of reference type */
 
@@ -372,6 +364,7 @@ wasm_reftype_is_subtype_of(uint8 type1, const WASMRefType *reftype1,
                            uint8 type2, const WASMRefType *reftype2,
                            const WASMTypePtr *types, uint32 type_count);
 
+#if WASM_ENABLE_MULTI_MODULE != 0
 /* Whether a value type from a module with types types1 is a subtype of a
    value type from a module with types types2 */
 bool
@@ -387,6 +380,7 @@ wasm_reftype_equal_across_modules(uint8 type1, const WASMRefType *ref_type1,
                                   uint8 type2, const WASMRefType *ref_type2,
                                   const WASMTypePtr *types2,
                                   uint32 type_count2);
+#endif
 
 /* Returns a new reference type which is a duplication of ref_type,
    the caller should use wasm_runtime_free() to free the new ref type */

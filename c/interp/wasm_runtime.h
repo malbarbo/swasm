@@ -594,10 +594,10 @@ wasm_resolve_import_func(const WASMModule *module,
                          WASMFunctionImport *function);
 
 #if WASM_ENABLE_MULTI_MODULE != 0
-/* Links an import of module to the function `index` of sub_module */
+/* Links an import to the function `index` of sub_module */
 bool
-wasm_link_import_func(const WASMModule *module, WASMFunctionImport *function,
-                      WASMModule *sub_module, uint32 index, WASMError *error);
+wasm_link_import_func(WASMFunctionImport *function, WASMModule *sub_module,
+                      uint32 index, WASMError *error);
 #endif
 
 WASMModuleInstance *

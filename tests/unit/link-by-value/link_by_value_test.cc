@@ -9,6 +9,7 @@
 #include <list>
 #include <vector>
 
+#include "failing_allocator.h"
 #include "loaded_module.h"
 #include "module_bytes.h"
 #include "name_text.h"
@@ -407,6 +408,43 @@ TEST_F(LinkByValueTest, a_value_of_another_type)
     for (const auto &c : cases)
         refused(importer(c.kind, c.type), { export_of(lib, c.name) },
                 WASM_ERROR_IMPORT_TYPE, "incompatible import type");
+}
+
+/* Whichever allocation of the load fails, the error is not that the types
+   differ */
+TEST_F(LinkByValueTest, no_memory_is_not_another_type)
+{
+    /* $a is [] -> [] and $b is [(ref null $a)] -> [] */
+    const Bytes types = {
+        0x02, 0x60, 0x00, 0x00, 0x60, 0x01, 0x63, 0x00, 0x00
+    };
+    Bytes first = { 0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00 };
+    Bytes second = first;
+    uint32_t refused = 0;
+    bool failed = true;
+
+    append_section(first, 0x01, types);
+    append_section(first, 0x03, { 0x01, 0x01 });
+    append_section(first, 0x07, { 0x01, 0x01, 'f', 0x00, 0x00 });
+    append_section(first, 0x0a, { 0x01, 0x02, 0x00, 0x0b });
+    append_section(second, 0x01, types);
+    append_section(second, 0x02, { 0x01, 0x01, 'm', 0x01, 'f', 0x00, 0x01 });
+
+    wasm_runtime_destroy();
+    ASSERT_TRUE(failing_alloc_runtime_init());
+    wasm_module_t exporter = load(first, {});
+    ASSERT_NE(exporter, nullptr) << error.text;
+    for (int n = 0; failed; n++) {
+        wasm_module_t module = nullptr;
+
+        failed = fails_allocation(
+            n, [&] { module = load(second, { export_of(exporter, "f") }); });
+        if (module)
+            continue;
+        refused++;
+        EXPECT_EQ(error.kind, WASM_ERROR_NO_MEMORY) << n << ": " << error.text;
+    }
+    EXPECT_LT(0u, refused);
 }
 
 TEST_F(LinkByValueTest, a_value_of_another_kind)

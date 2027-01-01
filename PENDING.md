@@ -17,9 +17,6 @@ closes an item deletes its line; the commit that opens an item adds it.
   `__heap_base`, so a valid load past it traps. Not in the crate, where no name of an export
   has a meaning, nor in the C API, which keeps the pages, but for a module that another one
   imports with multi-module.
-- **With no memory to compare two types, the C says that they differ** (`tables_init` in
-  `c/gc/gc_type.c`), so an import is refused as one of another type and not for lack of
-  memory.
 - **With `lazy_validation`, a table does not grow**: the loader does not look for a
   `table.grow` in the code, so the instance keeps no room and the instruction gives -1.
 - **Each instance has a copy of a global of the host** (`interp_link_global`): two that
@@ -74,8 +71,6 @@ closes an item deletes its line; the commit that opens an item adds it.
   next collection** (`reuse_holes`).
 - **Every legacy `catch` allocates**, even without `rethrow`, and each frame that
   catches and rethrows with `throw_ref` creates another object.
-- **`call_indirect` and the imports compare types by structure**: the numbers of
-  the types would do it with no allocation.
 
 - **The time to instantiate grows with the modules of the session**: about 4 us
   after 1,000 of them and 50 us after 16,000, on a busy machine.
