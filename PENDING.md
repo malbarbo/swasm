@@ -32,6 +32,11 @@ closes an item deletes its line; the commit that opens an item adds it.
 - **`wasm_extern_as_func` and the three like it do not look at the kind**: they cast an
   extern of any kind, so the host that does not call `wasm_extern_kind` gets, from a
   memory, a function that does not work, and not NULL.
+- **A function of the C API that returns a trap with no message is not checked**:
+  `wasm_trap_new(store, NULL)` leaves `message` null, and `raise_trap` reads it. The API
+  asks for a message.
+- **A build with `TRACE_WASM_LOADER` does not compile**: `wasm_dump_value_type` gets an
+  argument of another type.
 - **The crate refuses as invalid a function type with more than 1,000 parameters or
   results, and a struct with more than 10,000 fields**: `read_types` of `relink.rs` uses
   wasmparser, which has these limits. So `Limit::Parameters`, `Results`, `Fields` and
@@ -92,6 +97,9 @@ closes an item deletes its line; the commit that opens an item adds it.
   `type_hash` and `write_type`.
 - **The unit suites repeat the load, the call of `run` and the end**, and the
   builders of modules: `tests/unit/common` would serve them.
+- **The exceptions that say that there is no memory are listed twice**: in a comment of
+  `WASM_EXCEPTIONS`, and in `TrapKind::of`. A class for each one in the list would do.
+- **`is_aot` of the functions of `wasm_loader_common.c` is always false.**
 
 - **The crate writes the imports and the exports of a module again**, as the C
   links by names that are of the whole process and gives a meaning to some names
