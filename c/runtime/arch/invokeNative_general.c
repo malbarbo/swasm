@@ -4,6 +4,7 @@
  * Changed by the authors of swasm from the file of WAMR
  */
 
+#include "interp/wasm_runtime.h"
 #include "runtime/wasm_runtime_common.h"
 #include "runtime/wasm_exec_env.h"
 
