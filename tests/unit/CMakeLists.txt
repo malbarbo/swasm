@@ -70,6 +70,7 @@ foreach(_suite
     mem-alloc/gc
     memory64/atomic
     memory64/base
+    multi-memory
     multi-module
     names
     posix-thread/base
