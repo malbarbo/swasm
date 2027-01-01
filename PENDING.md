@@ -10,6 +10,9 @@ closes an item deletes its line; the commit that opens an item adds it.
   message, as only the exports have it (`check_export_types`).
 - **With the GC, the C API does not reach the elements of a table**: `wasm_table_get`
   gives `NULL`, `wasm_table_set` fails with no message, and `wasm_table_grow` is refused.
+- **`wasm_exec_env_destroy` takes its `exec_env` out of the cluster without the lock**, and
+  `wasm_clusters_stop` may read the list meanwhile: a data race for TSan. It reads no freed
+  memory, as the end of the cluster waits for `cluster_list_lock`.
 - **The fuzzer has only the features of `c/crate.txt`**: the branch hints, the
   custom name section, SIMD, threads, memory64, multi-memory and stringref are not
   fuzzed.
