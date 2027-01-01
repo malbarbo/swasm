@@ -39,6 +39,7 @@ target_link_options(libc-wasi-fd-renumber-test PRIVATE
   -Wl,--wrap=os_isatty
   -Wl,--wrap=os_file_get_access_mode
   -Wl,--wrap=os_close
+  -Wl,--wrap=os_random_buf
   -Wl,--wrap=wasm_runtime_malloc
   -Wl,--wrap=wasm_runtime_free
   -Wl,--wrap=wasm_runtime_begin_blocking_op

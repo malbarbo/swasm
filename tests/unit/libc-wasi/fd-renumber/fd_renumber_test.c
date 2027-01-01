@@ -56,12 +56,28 @@ __wrap_os_isatty(os_file_handle handle)
     return __WASI_EINVAL;
 }
 
+/* The last handle that was closed */
+static os_file_handle g_closed = -1;
+
 __wasi_errno_t
 __wrap_os_close(os_file_handle handle, bool is_stdio)
 {
-    (void)handle;
     (void)is_stdio;
+    g_closed = handle;
     return __WASI_ESUCCESS;
+}
+
+/* What the system answers to who asks for random bytes */
+static __wasi_errno_t g_random_error = __WASI_ESUCCESS;
+
+__wasi_errno_t
+__real_os_random_buf(void *buf, size_t len);
+
+__wasi_errno_t
+__wrap_os_random_buf(void *buf, size_t len)
+{
+    return g_random_error != __WASI_ESUCCESS ? g_random_error
+                                             : __real_os_random_buf(buf, len);
 }
 
 void *
@@ -228,6 +244,33 @@ test_renumber_Loop_NoHang(void **state)
     assert_null(f->ft.entries[unused].object);
 }
 
+/* An fd is a random number. With none, the handle has no fd, so it is closed.
+ */
+static void
+test_insert_NoRandomNumber_ClosesTheHandle(void **state)
+{
+    struct fixture *f = (struct fixture *)*state;
+    __wasi_fd_t fd = 0;
+
+    g_closed = -1;
+    g_random_error = __WASI_EAGAIN;
+    assert_int_equal(fd_table_insert_fd(TEST_EXEC_ENV, &f->ft, 100,
+                                        __WASI_FILETYPE_REGULAR_FILE, false, 0,
+                                        0, &fd),
+                     __WASI_EAGAIN);
+    g_random_error = __WASI_ESUCCESS;
+    assert_int_equal(g_closed, 100);
+    assert_int_equal(f->ft.used, 0);
+
+    /* and the table still takes another */
+    assert_int_equal(fd_table_insert_fd(TEST_EXEC_ENV, &f->ft, 101,
+                                        __WASI_FILETYPE_REGULAR_FILE, false, 0,
+                                        0, &fd),
+                     __WASI_ESUCCESS);
+    assert_int_equal(f->ft.used, 1);
+    assert_int_equal(g_closed, 100);
+}
+
 int
 main(void)
 {
@@ -245,6 +288,9 @@ main(void)
             fixture_teardown),
         cmocka_unit_test_setup_teardown(test_renumber_Loop_NoHang,
                                         fixture_setup, fixture_teardown),
+        cmocka_unit_test_setup_teardown(
+            test_insert_NoRandomNumber_ClosesTheHandle, fixture_setup,
+            fixture_teardown),
     };
 
     return cmocka_run_group_tests(tests, NULL, NULL);

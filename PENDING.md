@@ -31,8 +31,6 @@ closes an item deletes its line; the commit that opens an item adds it.
   needs more.
 - **The runtime uses at most 8 MiB of the stack of a thread**
   (`APP_THREAD_STACK_SIZE_MAX`), so a larger one gives no more calls.
-- **WASI loses a file when the system gives no random number**: `fd_table_insert` returns
-  the error of `fd_table_unused` and does not release the entry, whose file stays open.
 - **On Windows a start of WASI that fails may not free the handles of the stdio**:
   `wasm_runtime_init_wasi` makes the three before it inserts the first, and a failure
   leaves the ones after it, a few bytes each.

@@ -652,6 +652,7 @@ fd_table_insert(wasm_exec_env_t exec_env, struct fd_table *ft,
 
     if (error != __WASI_ESUCCESS) {
         rwlock_unlock(&ft->lock);
+        fd_object_release(exec_env, fo);
         return error;
     }
 
