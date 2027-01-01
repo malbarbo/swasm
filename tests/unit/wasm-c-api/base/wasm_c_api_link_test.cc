@@ -11,6 +11,8 @@
 #include "c_api_test_fixture.h"
 #include "module_bytes.h"
 
+#include <functional>
+
 namespace {
 
 class WasmCApiLinkTest : public CApiTestBase
@@ -426,6 +428,130 @@ TEST_F(WasmCApiLinkTest, start_function_uses_the_host)
         EXPECT_NE(nullptr, instance.get()) << name;
         EXPECT_EQ(1, host_start_count) << name;
     }
+}
+
+/* What a function of the host does when it is called */
+struct OnCall {
+    std::function<wasm_trap_t *()> run;
+};
+
+static wasm_trap_t *
+on_call(void *env, const wasm_val_vec_t *, wasm_val_vec_t *)
+{
+    return static_cast<OnCall *>(env)->run();
+}
+
+/* The imports of start_with_imports.wat, which the start function may delete */
+class WasmCApiStartTest : public WasmCApiLinkTest
+{
+  protected:
+    void SetUp() override
+    {
+        WasmCApiLinkTest::SetUp();
+        instantiate_simple();
+        module.init(store, "start_with_imports");
+        ASSERT_NE(nullptr, module.get());
+
+        wasm_functype_t *type = wasm_functype_new_0_0();
+        func =
+            wasm_func_new_with_env(store, type, on_call, &host_call, nullptr);
+        wasm_functype_delete(type);
+        imports = { wasm_func_as_extern(func),
+                    wasm_extern_copy(simple_instance.export_by_name("memory")),
+                    wasm_extern_copy(simple_instance.export_by_name("table")),
+                    wasm_extern_new_empty(store, WASM_EXTERN_FUNC) };
+        for (wasm_extern_t *import : imports)
+            ASSERT_NE(nullptr, import);
+    }
+
+    void TearDown() override
+    {
+        delete_imports();
+        instance.reset();
+        module.reset();
+        WasmCApiLinkTest::TearDown();
+    }
+
+    void delete_imports()
+    {
+        for (wasm_extern_t *import : imports)
+            wasm_extern_delete(import);
+        imports.clear();
+    }
+
+    void expect_call_works(const FixtureInstance &of)
+    {
+        wasm_val_vec_t none = { 0, nullptr, 0, 0, nullptr };
+        int calls = 0;
+
+        host_call.run = [&]() -> wasm_trap_t * {
+            calls++;
+            return nullptr;
+        };
+        EXPECT_EQ(nullptr,
+                  wasm_func_call(wasm_extern_as_func(of.export_by_name("call")),
+                                 &none, &none));
+        EXPECT_EQ(1, calls);
+    }
+
+    FixtureModule module;
+    FixtureInstance instance;
+    OnCall host_call;
+    wasm_func_t *func = nullptr;
+    std::vector<wasm_extern_t *> imports;
+};
+
+TEST_F(WasmCApiStartTest, a_start_function_that_deletes_the_imports)
+{
+    host_call.run = [&]() -> wasm_trap_t * {
+        delete_imports();
+        return nullptr;
+    };
+    instance.init(store, module, imports);
+    ASSERT_NE(nullptr, instance.get());
+    EXPECT_TRUE(imports.empty());
+    expect_call_works(instance);
+}
+
+/* Two instances wait for the same imports when one deletes them */
+TEST_F(WasmCApiStartTest, a_start_function_that_makes_an_instance)
+{
+    FixtureInstance inner;
+    int depth = 0;
+
+    host_call.run = [&]() -> wasm_trap_t * {
+        if (++depth == 1) {
+            inner.init(store, module, imports);
+            EXPECT_NE(nullptr, inner.get());
+        }
+        else {
+            delete_imports();
+        }
+        return nullptr;
+    };
+    instance.init(store, module, imports);
+    ASSERT_NE(nullptr, instance.get());
+    ASSERT_NE(nullptr, inner.get());
+    EXPECT_EQ(2, depth);
+    expect_call_works(instance);
+    expect_call_works(inner);
+}
+
+/* They serve for another instance, and may be deleted */
+TEST_F(WasmCApiStartTest, the_imports_of_an_instance_that_fails)
+{
+    wasm_message_t message;
+    wasm_name_new_from_string_nt(&message, "not now");
+    host_call.run = [&] { return wasm_trap_new(store, &message); };
+    instance.init(store, module, imports);
+    EXPECT_EQ(nullptr, instance.get());
+    wasm_byte_vec_delete(&message);
+
+    host_call.run = []() -> wasm_trap_t * { return nullptr; };
+    instance.init(store, module, imports);
+    ASSERT_NE(nullptr, instance.get());
+    wasm_val_vec_t none = { 0, nullptr, 0, 0, nullptr };
+    EXPECT_EQ(nullptr, wasm_func_call(func, &none, &none));
 }
 
 } // namespace

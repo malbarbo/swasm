@@ -10,9 +10,6 @@ closes an item deletes its line; the commit that opens an item adds it.
   message, as only the exports have it (`check_export_types`).
 - **With the GC, the C API does not reach the elements of a table**: `wasm_table_get`
   gives `NULL`, `wasm_table_set` fails with no message, and `wasm_table_grow` is refused.
-- **A start function that deletes an import of the C API leaves `wasm_instance_new` with
-  freed memory**, when the import is a function or a placeholder: decision 3 of
-  `plans/done/009-globals-of-the-host.md`.
 - **To end a blocked thread stalls the others**: `set_thread_end_flags` waits, with the
   locks of the clusters, until the thread leaves its blocking operation, and one that no
   signal ends, such as `getaddrinfo` of glibc, keeps every user of the thread manager

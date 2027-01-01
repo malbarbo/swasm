@@ -133,6 +133,19 @@ struct wasm_foreign_t {
     WASMModuleInstanceCommon *inst_comm_rt;
 };
 
+/* An import that becomes the one of an instance when nothing else can fail. The
+   start function runs before, and the host may delete the import in it: so the
+   object of an import has the list of these, and its delete makes `import`
+   NULL in each one. The start function may also make another instance with the
+   same import, so there may be more than one. */
+struct wasm_import_to_fill {
+    /* NULL too for a global that has a value */
+    wasm_extern_t *import;
+    /* among the imports of its kind */
+    uint32 idx;
+    struct wasm_import_to_fill *next;
+};
+
 /* The env of a host function that has a finalizer, which the function, its
    copies and the instances that import it share. The last one runs it. */
 struct wasm_func_env {
@@ -145,6 +158,7 @@ struct wasm_func_t {
     wasm_store_t *store;
     wasm_name_t *module_name;
     wasm_name_t *name;
+    struct wasm_import_to_fill *to_fill;
     uint16 kind;
 
     struct wasm_host_info host_info;
@@ -183,6 +197,7 @@ struct wasm_global_t {
     wasm_store_t *store;
     wasm_name_t *module_name;
     wasm_name_t *name;
+    struct wasm_import_to_fill *to_fill;
     uint16 kind;
 
     struct wasm_host_info host_info;
@@ -204,6 +219,7 @@ struct wasm_memory_t {
     wasm_store_t *store;
     wasm_name_t *module_name;
     wasm_name_t *name;
+    struct wasm_import_to_fill *to_fill;
     uint16 kind;
 
     struct wasm_host_info host_info;
@@ -220,6 +236,7 @@ struct wasm_table_t {
     wasm_store_t *store;
     wasm_name_t *module_name;
     wasm_name_t *name;
+    struct wasm_import_to_fill *to_fill;
     uint16 kind;
 
     struct wasm_host_info host_info;
@@ -236,6 +253,7 @@ struct wasm_extern_t {
     wasm_store_t *store;
     wasm_name_t *module_name;
     wasm_name_t *name;
+    struct wasm_import_to_fill *to_fill;
     wasm_externkind_t kind;
     /* reserved space */
     uint8 data[1];

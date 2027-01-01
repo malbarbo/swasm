@@ -33,7 +33,7 @@ target_link_libraries(wasm_c_api_base_test gtest_main)
 # stay inside the instruction set of the default feature set, so the helper's
 # default --enable-all is enough.
 foreach(_fixture simple empty global_import host_start
-                 start_calls_host)
+                 start_calls_host start_with_imports)
   unit_test_compile_wat_to_wasm(
     TARGET wasm_c_api_base_test
     SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/wasm-apps/${_fixture}.wat
