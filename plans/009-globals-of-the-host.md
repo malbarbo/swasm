@@ -242,10 +242,10 @@ change.
    placeholder for such an import. The other options were to ignore the global of the host, which
    then reads and writes a value that no instance has, and to let it win, which leaves the instance
    and the others that import the sub module with two globals.
-2. **`wasm_global_new` with a first value of another kind than the type**, such as an `i32` for an
-   `i64`. Today it makes the global, and an instance reads the bits of the other kind.
-   - Give NULL (recommended). `wasm_global_set` already refuses such a value.
-   - Keep it, and then the block needs the kind of the type too.
+2. Decided by the user on 2027-01-01: **`wasm_global_new` with a first value of another kind than
+   the type**, such as an `i32` for an `i64`, gives NULL, as `wasm_global_set` already refuses such
+   a value. Today it makes the global, and an instance reads the bits of the other kind. The other
+   option was to keep it, and then the block needs the kind of the type too.
 3. **A start function that deletes an import**, which is a defect of today for each kind of import.
    - Correct it here for the globals that have a value, and put the functions and the placeholders
      in `PENDING.md` (recommended). The pass has to write in these, as `wasm_func_call` needs the
