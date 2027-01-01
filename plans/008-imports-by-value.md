@@ -1,6 +1,6 @@
 # Imports by value
 
-Status: reviewed
+Status: in progress, from `e0eaf0d`
 
 Reviewed, by a subagent, which checked each claim against the code and ran a prototype of steps 1
 to 3, with wasmparser still on the name section: of the 112 tests of the API, the two that have
@@ -206,8 +206,9 @@ Each is a commit, or more, that passes the checks.
    a module sees: each name with a meaning, a wrong count of values, also with no import, and a
    function of the host with another type. New ones: each limit through a `Session`, in place of
    the test of `process.rs`, two sessions with the same names on two threads, imports from
-   `env`, `spectest` and the empty name, and a group of imports, which is refused. Two tests of `tests/api/link.rs` change, as they have the
-   text of wasmparser: `a_module_that_is_not_valid_is_refused` and
+   `env`, `spectest` and the empty name, and a group of imports, which is refused. Two tests of
+   `tests/api/link.rs` change, as they have the text of wasmparser:
+   `a_module_that_is_not_valid_is_refused` and
    `bytes_after_the_last_entry_of_a_section_are_refused`.
 4. Crate: the reader of the name section, compared in a test with the one of wasmparser over the
    modules of the tests and cuts of them, and `wasmparser` goes to `[dev-dependencies]`.
