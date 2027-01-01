@@ -1,10 +1,13 @@
 # Failures by number
 
-Status: reviewed, by a subagent, which checked each claim against the code and ran probes
+Status: in progress, from `bde08d0`
+
+Reviewed, by a subagent, which checked each claim against the code and ran probes
 over the C of the crate, with no prototype of the change. It found that the trap of the C API
 and a wasm exception that a host sets again need their number, and that a full memory at the
 first call of a function, and not at load, is what the crate gets wrong today. It made the
-Rust change with the C in step 3, and added step 5 and the second decision.
+Rust change with the C in step 3, and added the step of the tests and the second decision. The step of the limits came
+with that decision, and no reviewer saw it.
 
 On 2026-12-31 the user decided that swasm can not depend on the text of a failure.
 
@@ -122,12 +125,14 @@ quick one raise that number, with the text of the trap, as today.
         WASM_ERROR_INVALID,   /* the module is not valid or does not link, or what
                                  the host gave is wrong, such as a directory */
         WASM_ERROR_NO_MEMORY, /* no memory, or no room for more functions */
+        WASM_ERROR_LIMIT,     /* a valid module that passes a limit of the loader */
         WASM_ERROR_TRAP       /* its code stopped, or a segment or a constant before it */
     } WASMErrorKind;
 
     typedef struct WASMError {
         WASMErrorKind kind;
         WASMExceptionId exception; /* of a WASM_ERROR_TRAP, or WASM_EXCE_NONE */
+        WASMLimit limit; /* of a WASM_ERROR_LIMIT, or WASM_LIMIT_NONE */
         uint32_t reason; /* where the text begins after "... failed: " */
         char text[256];
     } WASMError;
@@ -157,6 +162,14 @@ Which kind has what is not plain:
 - `wasm_runtime_load_depended_module` says nothing of a module of another format, and its
   caller then logs a buffer that nothing wrote. It gets a text.
 
+**The limits.** `WASMLimit` has one number for each: the cells of the parameters and those of
+the results of a function, the fields of a struct, the references in a type, the types that
+are equal, the types of a group, the depth of a type, the cells of the locals, the operand
+stack, the nested blocks and the size of the code that the fast interpreter makes. The crate
+gives them as `Error::Limit(Limit)`, and `Error::Full` is then only of no memory. What the
+specification refuses stays invalid, such as two super types or 2^32 locals, and so does
+what swasm does not have, such as an opcode. This is the one change of the public API.
+
 **The crate.** `ffi.rs` has the three types, with the numbers that it uses as constants.
 `TrapKind::of` takes the number, and so does `Failure::of`, whose work is then only to give a
 name to the kind. A number that is not known is `TrapKind::Other`. Today any "create ...
@@ -166,8 +179,8 @@ what a person reads.
 
 A test in Rust compares each constant with the C, so that a number that moves is seen. It asks
 `wasm_exception_name(id)`, which the list also makes, for the name of the number, such as
-`WASM_EXCE_UNREACHABLE`, and not for the text, which would have to stay the same. The public
-API does not change, nor does any text. One kind changes: no memory for the first call of a
+`WASM_EXCE_UNREACHABLE`, and not for the text, which would have to stay the same. But for
+the limits, the public API does not change, nor does any text. One kind changes: no memory for the first call of a
 function is `FullHeap`.
 
 **The tests that stay with the text.** Those of `tests/unit` that expect a text, `runtest.py`,
@@ -205,7 +218,9 @@ Each step is a commit that passes the checks, with its tests.
    "create rtt type failed". The number there is `WASM_EXCE_OUT_OF_MEMORY`.
 4. `crate:` know a failure by its number. The tests of `error.rs`, `instance.rs` and `run.rs`
    that give a text give a number. It takes the item out of `PENDING.md`.
-5. `tests:` ask for the number in `engine.c`, `wasm_try.c` and the three helpers of
+5. `loader:` tell each limit from the others, in the C and in the crate. Each has a test with
+   a module at the limit, which loads, and one past it, or a reason why no module gets there.
+6. `tests:` ask for the number in `engine.c`, `wasm_try.c` and the three helpers of
    `tests/unit`. The fuzzer is built, and run with `--case` on a module that traps, and no
    campaign. `accept.py` runs `wasm_try.c`.
 
@@ -255,7 +270,6 @@ crate, and no prototype of the change:
    error. The other option was to keep them, with functions of another name for who wants the
    kind. They are nine: three that load, three that instantiate,
    `wasm_runtime_register_module`, `wasm_runtime_set_module_name` and `wasm_copy_callstack`.
-2. Open: the limits of the loader, such as "too many locals" and "operand stack depth limit
-   exceeded", stay `WASM_ERROR_INVALID`, and `Error::Invalid` in the crate, as today
-   (recommended here, as this plan changes no such result), or are no memory, as the comment of
-   `Error::Full` says of "a limit of its own".
+2. Decided by the user on 2026-12-31: each limit of the loader that refuses a valid module is
+   told from the others. The options were to keep them as modules that are not valid, or to
+   give all of them as `Error::Full`.
