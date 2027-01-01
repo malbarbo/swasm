@@ -84,8 +84,7 @@ void
 wasm_loader_set_error(WASMError *error, const char *text, bool is_aot);
 
 void
-wasm_loader_set_error_no_memory(WASMError *error, const char *text,
-                                bool is_aot);
+wasm_loader_set_error_no_memory(WASMError *error, const char *text);
 
 #if WASM_ENABLE_EXTENDED_CONST_EXPR != 0
 void

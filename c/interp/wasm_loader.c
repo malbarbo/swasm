@@ -53,8 +53,6 @@ is_table_64bit(WASMModule *module, uint32 table_idx)
 }
 #endif
 
-#define LOAD_FAILED "WASM module load failed: "
-
 static void
 set_error(WASMError *error, const char *text)
 {
@@ -75,14 +73,22 @@ set_error_limit(WASMError *error, WASMLimit limit, const char *text)
         error->limit = limit;
 }
 
-__attribute__((format(printf, 2, 3))) static void
-set_error_v(WASMError *error, const char *format, ...)
-{
-    va_list args;
+#define set_error_v(error, ...) \
+    wasm_set_error(error, WASM_ERROR_INVALID, LOAD_FAILED, __VA_ARGS__)
 
-    va_start(args, format);
-    wasm_set_error_args(error, WASM_ERROR_INVALID, LOAD_FAILED, format, args);
-    va_end(args);
+/* What the parameters and the results take, or how many they are, has 16 bits
+ */
+static bool
+check_func_type_size(uint32 params, uint32 results, WASMError *error)
+{
+    if (params > UINT16_MAX || results > UINT16_MAX) {
+        set_error_limit(error,
+                        params > UINT16_MAX ? WASM_LIMIT_PARAMETERS
+                                            : WASM_LIMIT_RESULTS,
+                        "param count or result count too large");
+        return false;
+    }
+    return true;
 }
 
 static bool
@@ -2157,11 +2163,7 @@ resolve_func_type(const uint8 **p_buf, const uint8 *buf_end, WASMModule *module,
 
     param_cell_num = wasm_get_cell_num(type->types, param_count);
     ret_cell_num = wasm_get_cell_num(type->types + param_count, result_count);
-    if (param_cell_num > UINT16_MAX || ret_cell_num > UINT16_MAX) {
-        set_error_limit(error,
-                        param_cell_num > UINT16_MAX ? WASM_LIMIT_PARAMETERS
-                                                    : WASM_LIMIT_RESULTS,
-                        "param count or result count too large");
+    if (!check_func_type_size(param_cell_num, ret_cell_num, error)) {
         goto fail;
     }
     type->param_cell_num = (uint16)param_cell_num;
@@ -2743,11 +2745,7 @@ load_types(const uint8 *buf, const uint8 *buf_end, WASMModule *module,
             CHECK_BUF(p, p_end, result_count);
             p = p_org;
 
-            if (param_count > UINT16_MAX || result_count > UINT16_MAX) {
-                set_error_limit(error,
-                                param_count > UINT16_MAX ? WASM_LIMIT_PARAMETERS
-                                                         : WASM_LIMIT_RESULTS,
-                                "param count or result count too large");
+            if (!check_func_type_size(param_count, result_count, error)) {
                 return false;
             }
 
@@ -2780,12 +2778,7 @@ load_types(const uint8 *buf, const uint8 *buf_end, WASMModule *module,
             param_cell_num = wasm_get_cell_num(type->types, param_count);
             ret_cell_num =
                 wasm_get_cell_num(type->types + param_count, result_count);
-            if (param_cell_num > UINT16_MAX || ret_cell_num > UINT16_MAX) {
-                set_error_limit(error,
-                                param_cell_num > UINT16_MAX
-                                    ? WASM_LIMIT_PARAMETERS
-                                    : WASM_LIMIT_RESULTS,
-                                "param count or result count too large");
+            if (!check_func_type_size(param_cell_num, ret_cell_num, error)) {
                 return false;
             }
             type->param_cell_num = (uint16)param_cell_num;
@@ -16657,7 +16650,8 @@ re_scan:
                                          module->types[type_idx], type_idx,
                                          module->rtt_types, module->type_count,
                                          &module->rtt_type_lock))) {
-                                set_error_no_memory(error, "create rtt type failed");
+                                set_error_no_memory(error,
+                                                    "create rtt type failed");
                                 goto fail;
                             }
                             replace_gc_prefix(loader_ctx, EXT_OP_STRUCT_NEW);

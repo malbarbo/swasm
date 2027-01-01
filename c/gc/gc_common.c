@@ -757,7 +757,7 @@ wasm_runtime_create_gc_heap(WASMModuleInstanceCommon *module_inst,
         wasm_set_error(error, WASM_ERROR_NO_MEMORY,
                        module_inst->module_type == Wasm_Module_AoT
                            ? "AOT module instantiate failed: "
-                           : "WASM module instantiate failed: ",
+                           : INSTANTIATE_FAILED,
                        "allocate memory failed");
         return false;
     }

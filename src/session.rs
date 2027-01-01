@@ -8,7 +8,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
-use crate::error::{Error, Exception, Failure, StartError, Trap};
+use crate::error::{Error, Exception, StartError, Trap};
 use crate::ffi::{self, ExceptionId, ExportType, ImportType, Instance, Module, Name};
 use crate::frames::NameSections;
 use crate::host::{Exit, HostFunction};
@@ -213,15 +213,8 @@ impl<T: 'static> Session<T> {
         let imports = relinked.imports;
         wasi_has(&imports, self.stdio.is_some())?;
         let index = self.modules.len();
-        let loaded =
-            LoadedModule::load(relinked.wasm, &self.name(index)).map_err(
-                |failure| match failure {
-                    Failure::Ran(exception) => Error::Invalid(exception.text),
-                    Failure::Invalid(message) => Error::Invalid(message),
-                    Failure::NoMemory(message) => Error::Full(message),
-                    Failure::Limit(limit) => Error::Limit(limit),
-                },
-            )?;
+        let loaded = LoadedModule::load(relinked.wasm, &self.name(index))
+            .map_err(|failure| failure.into_error(|exception| Error::Invalid(exception.text)))?;
         check_linked(&loaded, &imports)?;
         let args = InstanceArgs::new(self.start_stack)?;
         let first = self.modules[0].instance.expect("the session started");
@@ -238,12 +231,8 @@ impl<T: 'static> Session<T> {
         });
         let module = &self.modules[index].loaded;
         let (result, state) = self.run_state().during(|| args.instantiate(module));
-        let instance = result.map_err(|failure| match failure {
-            Failure::Ran(exception) => state.ended(exception),
-            Failure::NoMemory(message) => Error::Full(message),
-            Failure::Limit(limit) => Error::Limit(limit),
-            Failure::Invalid(message) => Error::Invalid(message),
-        })?;
+        let instance =
+            result.map_err(|failure| failure.into_error(|exception| state.ended(exception)))?;
         self.modules[index].instance = Some(instance);
         Ok(InstanceId {
             session: self.number,

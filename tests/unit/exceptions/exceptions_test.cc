@@ -13,6 +13,7 @@
 #include "failing_allocator.h"
 #include "linked_modules.h"
 #include "loaded_module.h"
+#include "trapping_start.h"
 #include "gtest/gtest.h"
 
 /* A text of the host that is the one of an exception of the runtime */
@@ -228,20 +229,6 @@ error_of(Bytes bytes)
 
 static const Bytes HEADER = { 0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00 };
 
-/* (module (type (func)) (func (type 0) body) (start 0)) */
-static Bytes
-module_that_starts(const Bytes &body)
-{
-    Bytes m = HEADER, code = { 0x01 };
-
-    append(code, code_entry({ 0x00 }, body));
-    append_section(m, 0x01, { 0x01, 0x60, 0x00, 0x00 });
-    append_section(m, 0x03, { 0x01, 0x00 });
-    append_section(m, 0x08, { 0x00 });
-    append_section(m, 0x0a, code);
-    return m;
-}
-
 /* A module with a table with no element, and a segment that writes one */
 static Bytes
 module_with_an_element_past_the_table()
@@ -277,7 +264,7 @@ TEST_F(ErrorsTest, WhatStopsAnInstantiationHasItsNumber)
         Bytes bytes;
         WASMExceptionId exception;
     } cases[] = {
-        { module_that_starts({ 0x00 }), WASM_EXCE_UNREACHABLE },
+        { module_with_trapping_start(), WASM_EXCE_UNREACHABLE },
         /* (data (i32.const 65536) "a") */
         { data_module({ 0x01, 0x00, 0x41, 0x80, 0x80, 0x04, 0x0b, 0x01, 'a' }),
           WASM_EXCE_MEMORY_OUT_OF_BOUNDS },

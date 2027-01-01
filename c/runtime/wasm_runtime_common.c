@@ -94,8 +94,6 @@ static void
 wasm_externref_map_destroy(void);
 #endif /* end of WASM_ENABLE_GC == 0 && WASM_ENABLE_REF_TYPES != 0 */
 
-#define LOAD_FAILED "WASM module load failed: "
-
 static void
 set_error(WASMError *error, const char *text)
 {
@@ -129,20 +127,8 @@ runtime_malloc(uint64 size, WASMModuleInstanceCommon *module_inst,
 
 #define loader_malloc(size, error) runtime_malloc(size, NULL, error)
 
-__attribute__((format(printf, 3, 4))) static void
-set_error_v(const WASMModuleCommon *module, WASMError *error,
-            const char *format, ...)
-{
-    va_list args;
-
-    va_start(args, format);
-    wasm_set_error_args(error, WASM_ERROR_INVALID,
-                        module->module_type == Wasm_Module_AoT
-                            ? "AOT module load failed: "
-                            : LOAD_FAILED,
-                        format, args);
-    va_end(args);
-}
+#define set_error_v(error, ...) \
+    wasm_set_error(error, WASM_ERROR_INVALID, LOAD_FAILED, __VA_ARGS__)
 #endif
 
 #if WASM_ENABLE_GC != 0
@@ -1433,7 +1419,7 @@ wasm_runtime_instantiate_ex2(WASMModuleCommon *module,
         && (args->wasi.set_by_user
             || ((WASMModule *)module)->wasi_args.set_by_user)) {
         wasm_set_error(
-            error, WASM_ERROR_INVALID, "WASM module instantiate failed: ",
+            error, WASM_ERROR_INVALID, INSTANTIATE_FAILED,
             "WASI configuration was given to an instance linked to another");
         return NULL;
     }
@@ -3167,6 +3153,12 @@ kind_of_wasi_error(__wasi_errno_t code)
 
 /* The reason comes before the path, which may not fit whole */
 static void
+set_wasi_error(WASMError *error, WASMErrorKind kind, const char *text)
+{
+    wasm_set_error(error, kind, "Init wasi environment failed: ", "%s", text);
+}
+
+static void
 set_open_dir_error(WASMError *error, const char *host, __wasi_errno_t code)
 {
     const char *reason = wasi_errno_text(code);
@@ -3219,17 +3211,13 @@ wasm_runtime_init_wasi(WASMModuleInstanceCommon *module_inst,
      */
     if (!copy_string_array((const char **)argv, argc, &argv_buf, &argv_list,
                            &argv_buf_size)) {
-        wasm_set_error(
-            error, WASM_ERROR_NO_MEMORY,
-            "Init wasi environment failed: ", "allocate memory failed");
+        set_wasi_error(error, WASM_ERROR_NO_MEMORY, "allocate memory failed");
         goto fail;
     }
 
     if (!copy_string_array(env, env_count, &env_buf, &env_list,
                            &env_buf_size)) {
-        wasm_set_error(
-            error, WASM_ERROR_NO_MEMORY,
-            "Init wasi environment failed: ", "allocate memory failed");
+        set_wasi_error(error, WASM_ERROR_NO_MEMORY, "allocate memory failed");
         goto fail;
     }
 
@@ -3238,41 +3226,33 @@ wasm_runtime_init_wasi(WASMModuleInstanceCommon *module_inst,
         || !(argv_environ =
                  wasm_runtime_malloc(sizeof(struct argv_environ_values)))
         || !(apool = wasm_runtime_malloc(sizeof(struct addr_pool)))) {
-        wasm_set_error(
-            error, WASM_ERROR_NO_MEMORY,
-            "Init wasi environment failed: ", "allocate memory failed");
+        set_wasi_error(error, WASM_ERROR_NO_MEMORY, "allocate memory failed");
         goto fail;
     }
 
     if (!fd_table_init(curfds)) {
-        wasm_set_error(
-            error, WASM_ERROR_NO_MEMORY,
-            "Init wasi environment failed: ", "init fd table failed");
+        set_wasi_error(error, WASM_ERROR_NO_MEMORY, "init fd table failed");
         goto fail;
     }
     fd_table_inited = true;
 
     if (!fd_prestats_init(prestats)) {
-        wasm_set_error(
-            error, WASM_ERROR_NO_MEMORY,
-            "Init wasi environment failed: ", "init fd prestats failed");
+        set_wasi_error(error, WASM_ERROR_NO_MEMORY, "init fd prestats failed");
         goto fail;
     }
     fd_prestats_inited = true;
 
     if (!argv_environ_init(argv_environ, argv_buf, argv_buf_size, argv_list,
                            argc, env_buf, env_buf_size, env_list, env_count)) {
-        wasm_set_error(error, WASM_ERROR_NO_MEMORY,
-                       "Init wasi environment failed: ",
+        set_wasi_error(error, WASM_ERROR_NO_MEMORY,
                        "init argument environment failed");
         goto fail;
     }
     argv_environ_inited = true;
 
     if (!addr_pool_init(apool)) {
-        wasm_set_error(
-            error, WASM_ERROR_NO_MEMORY,
-            "Init wasi environment failed: ", "init the address pool failed");
+        set_wasi_error(error, WASM_ERROR_NO_MEMORY,
+                       "init the address pool failed");
         goto fail;
     }
     addr_pool_inited = true;
@@ -3328,9 +3308,7 @@ wasm_runtime_init_wasi(WASMModuleInstanceCommon *module_inst,
 
         cp = bh_strdup(addr_pool[i]);
         if (!cp) {
-            wasm_set_error(
-                error, WASM_ERROR_NO_MEMORY,
-                "Init wasi environment failed: ", "copy address failed");
+            set_wasi_error(error, WASM_ERROR_NO_MEMORY, "copy address failed");
             goto fail;
         }
 
@@ -3359,9 +3337,7 @@ wasm_runtime_init_wasi(WASMModuleInstanceCommon *module_inst,
         /* addr_pool_insert checks the mask against the width of the
            address */
         if (errno != 0 || mask_val < 0 || mask_val > UINT8_MAX) {
-            wasm_set_error(
-                error, WASM_ERROR_INVALID,
-                "Init wasi environment failed: ", "invalid mask number");
+            set_wasi_error(error, WASM_ERROR_INVALID, "invalid mask number");
             wasm_runtime_free(cp);
             goto fail;
         }
@@ -3369,18 +3345,15 @@ wasm_runtime_init_wasi(WASMModuleInstanceCommon *module_inst,
         code = addr_pool_insert(apool, address, (uint8)mask_val);
         wasm_runtime_free(cp);
         if (code != __WASI_ESUCCESS) {
-            wasm_set_error(
-                error, kind_of_wasi_error(code),
-                "Init wasi environment failed: ", "store address failed");
+            set_wasi_error(error, kind_of_wasi_error(code),
+                           "store address failed");
             goto fail;
         }
     }
 
     if (!copy_string_array(ns_lookup_pool, ns_lookup_pool_size, &ns_lookup_buf,
                            &ns_lookup_list, NULL)) {
-        wasm_set_error(
-            error, WASM_ERROR_NO_MEMORY,
-            "Init wasi environment failed: ", "allocate memory failed");
+        set_wasi_error(error, WASM_ERROR_NO_MEMORY, "allocate memory failed");
         goto fail;
     }
 
@@ -6309,6 +6282,27 @@ results_to_argv(WASMModuleInstanceCommon *module_inst, uint32 *out_argv,
     return true;
 }
 
+/* Raise what a function of the C API returned, and delete it */
+static void
+raise_trap(WASMModuleInstance *module_inst, wasm_trap_t *trap)
+{
+    if (trap->message->data) {
+        /* since trap->message->data does not end with '\0' */
+        char trap_message[108] = { 0 };
+        uint32 max_size_to_copy = (uint32)sizeof(trap_message) - 1;
+        uint32 size_to_copy = (trap->message->size < max_size_to_copy)
+                                  ? (uint32)trap->message->size
+                                  : max_size_to_copy;
+        bh_memcpy_s(trap_message, (uint32)sizeof(trap_message),
+                    trap->message->data, size_to_copy);
+        wasm_set_exception_text(module_inst, trap->exception, trap_message);
+    }
+    else {
+        wasm_set_exception(module_inst, WASM_EXCE_HOST_UNKNOWN);
+    }
+    wasm_trap_delete(trap);
+}
+
 bool
 wasm_runtime_invoke_c_api_native(WASMModuleInstanceCommon *module_inst,
                                  void *func_ptr, WASMFuncType *func_type,
@@ -6366,23 +6360,7 @@ wasm_runtime_invoke_c_api_native(WASMModuleInstanceCommon *module_inst,
     }
 
     if (trap) {
-        if (trap->message->data) {
-            /* since trap->message->data does not end with '\0' */
-            char trap_message[108] = { 0 };
-            uint32 max_size_to_copy = (uint32)sizeof(trap_message) - 1;
-            uint32 size_to_copy = (trap->message->size < max_size_to_copy)
-                                      ? (uint32)trap->message->size
-                                      : max_size_to_copy;
-            bh_memcpy_s(trap_message, (uint32)sizeof(trap_message),
-                        trap->message->data, size_to_copy);
-            wasm_set_exception_text((WASMModuleInstance *)module_inst,
-                                    trap->exception, trap_message);
-        }
-        else {
-            wasm_set_exception((WASMModuleInstance *)module_inst,
-                               WASM_EXCE_HOST_UNKNOWN);
-        }
-        wasm_trap_delete(trap);
+        raise_trap((WASMModuleInstance *)module_inst, trap);
         goto fail;
     }
 
@@ -6439,21 +6417,7 @@ wasm_runtime_quick_invoke_c_api_native(WASMModuleInstanceCommon *inst_comm,
     }
 
     if (trap) {
-        if (trap->message->data) {
-            /* since trap->message->data does not end with '\0' */
-            char trap_message[108] = { 0 };
-            uint32 max_size_to_copy = (uint32)sizeof(trap_message) - 1;
-            uint32 size_to_copy = (trap->message->size < max_size_to_copy)
-                                      ? (uint32)trap->message->size
-                                      : max_size_to_copy;
-            bh_memcpy_s(trap_message, (uint32)sizeof(trap_message),
-                        trap->message->data, size_to_copy);
-            wasm_set_exception_text(module_inst, trap->exception, trap_message);
-        }
-        else {
-            wasm_set_exception(module_inst, WASM_EXCE_HOST_UNKNOWN);
-        }
-        wasm_trap_delete(trap);
+        raise_trap((WASMModuleInstance *)module_inst, trap);
         ret = false;
     }
 
@@ -6619,14 +6583,14 @@ wasm_runtime_load_depended_module(const WASMModuleCommon *parent_module,
     }
     LOG_VERBOSE("loading %.*s", WASM_NAME_ARGS(sub_module_name));
     if (!reader) {
-        set_error_v(parent_module, error, "no sub module reader to load %.*s",
+        set_error_v(error, "no sub module reader to load %.*s",
                     WASM_NAME_ARGS(sub_module_name));
         return NULL;
     }
     /* start to maintain a loading module list */
     ret = wasm_runtime_is_loading_module(sub_module_name);
     if (ret) {
-        set_error_v(parent_module, error, "found circular dependency on %.*s",
+        set_error_v(error, "found circular dependency on %.*s",
                     WASM_NAME_ARGS(sub_module_name));
         return NULL;
     }
@@ -6642,14 +6606,13 @@ wasm_runtime_load_depended_module(const WASMModuleCommon *parent_module,
     if (!ret) {
         LOG_DEBUG("read the file of %.*s failed",
                   WASM_NAME_ARGS(sub_module_name));
-        set_error_v(parent_module, error, "unknown import %.*s",
+        set_error_v(error, "unknown import %.*s",
                     WASM_NAME_ARGS(sub_module_name));
         goto delete_loading_module;
     }
     if (get_package_type(buffer, buffer_size) != parent_module->module_type) {
         LOG_DEBUG("module %.*s type error", WASM_NAME_ARGS(sub_module_name));
-        set_error_v(parent_module, error,
-                    "the sub module %.*s is not a WASM module",
+        set_error_v(error, "the sub module %.*s is not a WASM module",
                     WASM_NAME_ARGS(sub_module_name));
         goto destroy_file_buffer;
     }

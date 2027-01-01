@@ -276,6 +276,16 @@ impl Failure {
         }
     }
 
+    /// What the host gets. `ran` says it of the exception of the code.
+    pub fn into_error(self, ran: impl FnOnce(Exception) -> Error) -> Error {
+        match self {
+            Failure::Ran(exception) => ran(exception),
+            Failure::NoMemory(text) => Error::Full(text),
+            Failure::Limit(limit) => Error::Limit(limit),
+            Failure::Invalid(text) => Error::Invalid(text),
+        }
+    }
+
     /// What a person reads.
     pub fn into_text(self) -> String {
         match self {

@@ -25,7 +25,7 @@ module_with_trapping_start()
 
 /* A native function, ()i: instantiate module_with_trapping_start and return
    7 if the instantiation failed with the trap */
-static int32_t
+static inline int32_t
 instantiate_trapping_start(wasm_exec_env_t exec_env)
 {
     Bytes bytes = module_with_trapping_start();

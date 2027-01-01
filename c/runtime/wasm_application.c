@@ -4,7 +4,6 @@
  * Changed by the authors of swasm from the file of WAMR
  */
 
-#include "runtime/wasm_error.h"
 #include "util/bh_platform.h"
 #include "interp/wasm_runtime.h"
 #if WASM_ENABLE_THREAD_MGR != 0
@@ -21,20 +20,13 @@
 #endif
 
 static void *
-runtime_malloc(uint64 size, WASMModuleInstanceCommon *module_inst,
-               WASMError *error)
+runtime_malloc(uint64 size, WASMModuleInstanceCommon *module_inst)
 {
     void *mem;
 
     if (size >= UINT32_MAX || !(mem = wasm_runtime_malloc((uint32)size))) {
-        if (module_inst != NULL) {
-            wasm_set_exception((WASMModuleInstance *)module_inst,
-                               WASM_EXCE_ALLOCATE_MEMORY);
-        }
-        else {
-            wasm_set_error(error, WASM_ERROR_NO_MEMORY, "",
-                           "allocate memory failed");
-        }
+        wasm_set_exception((WASMModuleInstance *)module_inst,
+                           WASM_EXCE_ALLOCATE_MEMORY);
         return NULL;
     }
 
@@ -617,7 +609,7 @@ execute_func(WASMModuleInstanceCommon *module_inst, WASMName name, int32 argc,
 #endif
 
     total_size = sizeof(uint32) * (uint64)(cell_num > 2 ? cell_num : 2);
-    if ((!(argv1 = runtime_malloc((uint32)total_size, module_inst, NULL)))) {
+    if ((!(argv1 = runtime_malloc((uint32)total_size, module_inst)))) {
         goto fail;
     }
 
@@ -811,9 +803,8 @@ execute_func(WASMModuleInstanceCommon *module_inst, WASMName name, int32 argc,
                                 WASM_EXCE_CREATE_EXTERN);
                             goto fail;
                         }
-                        if (!(local_ref =
-                                  runtime_malloc(sizeof(WASMLocalObjectRef),
-                                                 module_inst, NULL))) {
+                        if (!(local_ref = runtime_malloc(
+                                  sizeof(WASMLocalObjectRef), module_inst))) {
                             goto fail;
                         }
                         wasm_runtime_push_local_obj_ref(exec_env, local_ref);
@@ -835,9 +826,8 @@ execute_func(WASMModuleInstanceCommon *module_inst, WASMName name, int32 argc,
                                 WASM_EXCE_CREATE_ANYREF);
                             goto fail;
                         }
-                        if (!(local_ref =
-                                  runtime_malloc(sizeof(WASMLocalObjectRef),
-                                                 module_inst, NULL))) {
+                        if (!(local_ref = runtime_malloc(
+                                  sizeof(WASMLocalObjectRef), module_inst))) {
                             goto fail;
                         }
                         wasm_runtime_push_local_obj_ref(exec_env, local_ref);

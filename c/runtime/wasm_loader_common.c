@@ -13,7 +13,7 @@
 static const char *
 prefix_of(bool is_aot)
 {
-    return is_aot ? "AOT module load failed: " : "WASM module load failed: ";
+    return is_aot ? "AOT module load failed: " : LOAD_FAILED;
 }
 
 void
@@ -23,9 +23,9 @@ wasm_loader_set_error(WASMError *error, const char *text, bool is_aot)
 }
 
 void
-wasm_loader_set_error_no_memory(WASMError *error, const char *text, bool is_aot)
+wasm_loader_set_error_no_memory(WASMError *error, const char *text)
 {
-    wasm_set_error(error, WASM_ERROR_NO_MEMORY, prefix_of(is_aot), "%s", text);
+    wasm_set_error(error, WASM_ERROR_NO_MEMORY, LOAD_FAILED, "%s", text);
 }
 
 #if WASM_ENABLE_MEMORY64 != 0
@@ -321,7 +321,7 @@ wasm_loader_const_expr_malloc(WASMModule *module, uint64 size, WASMError *error)
 
     size += sizeof(ConstExprBlock);
     if (size >= UINT32_MAX || !(block = wasm_runtime_malloc((uint32)size))) {
-        wasm_loader_set_error_no_memory(error, "allocate memory failed", false);
+        wasm_loader_set_error_no_memory(error, "allocate memory failed");
         return NULL;
     }
 

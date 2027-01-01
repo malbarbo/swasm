@@ -24,8 +24,6 @@
 #include "threads/thread_manager.h"
 #endif
 
-#define INSTANTIATE_FAILED "WASM module instantiate failed: "
-
 static void
 set_error(WASMError *error, const char *text)
 {
@@ -46,16 +44,8 @@ set_error_trap(WASMError *error, WASMExceptionId id)
 }
 #endif
 
-__attribute__((format(printf, 2, 3))) static void
-set_error_v(WASMError *error, const char *format, ...)
-{
-    va_list args;
-
-    va_start(args, format);
-    wasm_set_error_args(error, WASM_ERROR_INVALID, INSTANTIATE_FAILED, format,
-                        args);
-    va_end(args);
-}
+#define set_error_v(error, ...) \
+    wasm_set_error(error, WASM_ERROR_INVALID, INSTANTIATE_FAILED, __VA_ARGS__)
 
 WASMModule *
 wasm_load(uint8 *buf, uint32 size,

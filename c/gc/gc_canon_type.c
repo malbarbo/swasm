@@ -254,7 +254,7 @@ wasm_canon_types_add_group(WASMType *const *types, uint32 begin,
     total_size = offsetof(CanonGroup, words) + sizeof(uint32) * writer.count;
     if (total_size > UINT32_MAX
         || !(group = wasm_runtime_malloc((uint32)total_size))) {
-        wasm_loader_set_error_no_memory(error, "allocate memory failed", false);
+        wasm_loader_set_error_no_memory(error, "allocate memory failed");
         return false;
     }
     group->word_count = (uint32)writer.count;
@@ -288,7 +288,7 @@ wasm_canon_types_add_group(WASMType *const *types, uint32 begin,
         if (full) {
             os_mutex_unlock(&canon_lock);
             wasm_runtime_free(group);
-            wasm_loader_set_error_no_memory(error, full, false);
+            wasm_loader_set_error_no_memory(error, full);
             return false;
         }
         group->first_id = next_id;

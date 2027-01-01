@@ -5,13 +5,15 @@
 #ifndef _WASM_ERROR_H
 #define _WASM_ERROR_H
 
-#include <stdarg.h>
-
 #include "include/wasm_exception.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+/* What failed, before the reason */
+#define LOAD_FAILED "WASM module load failed: "
+#define INSTANTIATE_FAILED "WASM module instantiate failed: "
 
 /* Each of these writes error, which may be NULL. The text is prefix, and then
    the reason. */
@@ -22,10 +24,6 @@ __attribute__((format(printf, 4, 5)))
 void
 wasm_set_error(WASMError *error, WASMErrorKind kind, const char *prefix,
                const char *format, ...);
-
-void
-wasm_set_error_args(WASMError *error, WASMErrorKind kind, const char *prefix,
-                    const char *format, va_list args);
 
 /* The error of code that stopped with the exception id, or of what comes before
    it. The reason is text. */

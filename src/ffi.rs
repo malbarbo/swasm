@@ -385,9 +385,7 @@ mod tests {
     #[test]
     fn each_number_is_the_one_of_the_c() {
         for (id, expected) in ExceptionId::KNOWN {
-            if *id != ExceptionId::NONE {
-                assert_eq!(name(*id).as_deref(), Some(*expected));
-            }
+            assert_eq!(name(*id).as_deref(), Some(*expected));
         }
     }
 

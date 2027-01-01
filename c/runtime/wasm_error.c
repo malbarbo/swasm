@@ -4,13 +4,15 @@
 
 #include "runtime/wasm_error.h"
 
+#include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
 
 void
-wasm_set_error_args(WASMError *error, WASMErrorKind kind, const char *prefix,
-                    const char *format, va_list args)
+wasm_set_error(WASMError *error, WASMErrorKind kind, const char *prefix,
+               const char *format, ...)
 {
+    va_list args;
     size_t size;
 
     if (!error)
@@ -20,17 +22,8 @@ wasm_set_error_args(WASMError *error, WASMErrorKind kind, const char *prefix,
     snprintf(error->text, sizeof(error->text), "%s", prefix);
     size = strlen(error->text);
     error->reason = (uint32_t)size;
-    vsnprintf(error->text + size, sizeof(error->text) - size, format, args);
-}
-
-void
-wasm_set_error(WASMError *error, WASMErrorKind kind, const char *prefix,
-               const char *format, ...)
-{
-    va_list args;
-
     va_start(args, format);
-    wasm_set_error_args(error, kind, prefix, format, args);
+    vsnprintf(error->text + size, sizeof(error->text) - size, format, args);
     va_end(args);
 }
 
