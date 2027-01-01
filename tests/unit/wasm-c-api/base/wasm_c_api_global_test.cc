@@ -79,4 +79,10 @@ TEST_F(WasmCApiGlobalTest, an_import_of_another_mutability_is_refused)
     }
 }
 
+TEST_F(WasmCApiGlobalTest, a_first_value_of_another_kind_is_refused)
+{
+    EXPECT_EQ(nullptr, make(WASM_I64, val_i32(1), WASM_VAR));
+    EXPECT_EQ(nullptr, make(WASM_F32, val_i32(1), WASM_CONST));
+}
+
 } // namespace

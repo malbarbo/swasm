@@ -3513,7 +3513,8 @@ wasm_global_new(wasm_store_t *store, const wasm_globaltype_t *global_type,
 
     bh_assert(singleton_engine);
 
-    if (!global_type || !init) {
+    if (!global_type || !init
+        || wasm_valtype_kind(global_type->val_type) != init->kind) {
         goto failed;
     }
 
