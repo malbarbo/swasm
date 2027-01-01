@@ -1184,6 +1184,9 @@ loader_find_export(const WASMModuleCommon *module, WASMName module_name,
 #endif /* WASM_ENABLE_MULTI_MODULE */
 
 bool
+wasm_runtime_is_wasi_module(WASMName module_name);
+
+bool
 wasm_runtime_is_built_in_module(WASMName module_name);
 
 #if WASM_ENABLE_THREAD_MGR != 0

@@ -1025,11 +1025,17 @@ wasm_runtime_destroy_loading_module_list()
 #endif /* WASM_ENABLE_MULTI_MODULE */
 
 bool
+wasm_runtime_is_wasi_module(WASMName module_name)
+{
+    return wasm_name_is(module_name, "wasi_unstable")
+           || wasm_name_is(module_name, "wasi_snapshot_preview1");
+}
+
+bool
 wasm_runtime_is_built_in_module(WASMName module_name)
 {
     return (wasm_name_is(module_name, "env")
-            || wasm_name_is(module_name, "wasi_unstable")
-            || wasm_name_is(module_name, "wasi_snapshot_preview1")
+            || wasm_runtime_is_wasi_module(module_name)
 #if WASM_ENABLE_SPEC_TEST != 0
             || wasm_name_is(module_name, "spectest")
 #endif

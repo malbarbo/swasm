@@ -62,6 +62,15 @@ wasm_loader_unload(WASMModule *module);
 bool
 wasm_check_utf8_str(const uint8 *str, uint32 len);
 
+#if WASM_ENABLE_MULTI_MODULE != 0
+/* An import has no value, or has one of another type */
+void
+wasm_set_error_no_import(WASMError *error);
+
+void
+wasm_set_error_import_type(WASMError *error);
+#endif
+
 #if WASM_ENABLE_LAZY_TRANSLATION != 0
 /**
  * Translate a function of the module for fast-interp, on its first call.

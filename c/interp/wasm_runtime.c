@@ -110,96 +110,6 @@ static bool
 resolve_import_func(const WASMModule *module, WASMFunctionImport *function,
                     const ResolvingImport *resolving);
 
-/* Find the function `index` of a module where it is defined, through the
-   modules that import it and export it again. A wasm function goes to
-   *p_function and its module to *p_defining_module; a native function the
-   defining module imports goes to *p_native. An import of the way not linked
-   yet, as one of a native function registered after the load, is resolved
-   first, unless resolving already started there or went through
-   MAX_RESOLVING_DEPTH imports. */
-static bool
-wasm_resolve_function(const WASMModule *parent_module, WASMModule *module,
-                      uint32 index, const WASMFuncType *expected_function_type,
-                      const ResolvingImport *resolving,
-                      WASMFunction **p_function,
-                      const WASMFunctionImport **p_native,
-                      const WASMModule **p_defining_module, WASMError *error)
-{
-    WASMFunction *function = NULL;
-    const WASMFunctionImport *native = NULL;
-    WASMFuncType *target_function_type = NULL;
-
-    /* A function the module imports and exports again is checked with the
-       type and in the module it is defined with */
-    while (index < module->import_function_count) {
-        WASMFunctionImport *import =
-            &module->import_functions[index].u.function;
-
-        if (!import->import_module && !import->func_ptr_linked) {
-            const ResolvingImport *r = resolving;
-
-            while (r && r->function != import)
-                r = r->prev;
-            if (!r && resolving->depth < MAX_RESOLVING_DEPTH)
-                resolve_import_func(module, import, resolving);
-        }
-        /* a native function, or one not linked: its declared type is
-           checked below */
-        if (!import->import_module)
-            break;
-        module = import->import_module;
-        index = import->import_index;
-    }
-
-    /* resolve function type and function */
-    if (index < module->import_function_count) {
-        const WASMFunctionImport *import =
-            &module->import_functions[index].u.function;
-
-        if (import->native_import) {
-            module = (WASMModule *)import->native_module;
-            import = import->native_import;
-        }
-        target_function_type = import->func_type;
-        /* one of the C API is found by its index in the instance that
-           calls it, and is left unlinked */
-        if (import->func_ptr_linked && !import->call_conv_wasm_c_api)
-            native = import;
-    }
-    else {
-        function = module->functions[index - module->import_function_count];
-        target_function_type = function->func_type;
-    }
-
-    /* check function type */
-#if WASM_ENABLE_GC != 0
-    if (!wasm_type_is_subtype_of_across_modules(
-            (const WASMType *)target_function_type, module->types,
-            module->type_count, (const WASMType *)expected_function_type,
-            parent_module->types, parent_module->type_count)) {
-#else
-    (void)parent_module;
-    if (!wasm_type_equal((WASMType *)expected_function_type,
-                         (WASMType *)target_function_type, module->types,
-                         module->type_count)) {
-#endif
-        wasm_set_error(error, WASM_ERROR_IMPORT_TYPE, LOAD_FAILED,
-                       "incompatible import type");
-        return false;
-    }
-
-    if (!function && !native) {
-        wasm_set_error(error, WASM_ERROR_NO_IMPORT, LOAD_FAILED,
-                       "unknown import");
-        return false;
-    }
-
-    *p_function = function;
-    *p_native = native;
-    *p_defining_module = module;
-    return true;
-}
-
 /* Writes what resolved an import of a registered module, reached through
    another module's import, unless another thread linked it first */
 static bool
@@ -223,20 +133,87 @@ link_registered_import(const WASMModule *module, WASMFunctionImport *function,
     return ret;
 }
 
-/* Links an import of module to the function `index` of sub_module */
+/* Links an import of module to the function `index` of sub_module, which is
+   looked for where it is defined, through the modules that import it and export
+   it again. An import of the way not linked yet, as one of a native function
+   registered after the load, is resolved first, unless resolving already
+   started there or went through MAX_RESOLVING_DEPTH imports. */
 static bool
 link_import_func(const WASMModule *module, WASMFunctionImport *function,
                  WASMModule *sub_module, uint32 index,
                  const ResolvingImport *resolving, WASMError *error)
 {
+    /* where the function is defined */
+    WASMModule *defining_module = sub_module;
+    uint32 defined_index = index;
     WASMFunction *linked = NULL;
     const WASMFunctionImport *native = NULL;
-    const WASMModule *defining_module = NULL;
+    WASMFuncType *linked_type;
 
-    if (!wasm_resolve_function(module, sub_module, index, function->func_type,
-                               resolving, &linked, &native, &defining_module,
-                               error))
+    /* A function the module imports and exports again is checked with the
+       type and in the module it is defined with */
+    while (defined_index < defining_module->import_function_count) {
+        WASMFunctionImport *import =
+            &defining_module->import_functions[defined_index].u.function;
+
+        if (!import->import_module && !import->func_ptr_linked) {
+            const ResolvingImport *r = resolving;
+
+            while (r && r->function != import)
+                r = r->prev;
+            if (!r && resolving->depth < MAX_RESOLVING_DEPTH)
+                resolve_import_func(defining_module, import, resolving);
+        }
+        /* a native function, or one not linked: its declared type is
+           checked below */
+        if (!import->import_module)
+            break;
+        defining_module = import->import_module;
+        defined_index = import->import_index;
+    }
+
+    /* resolve function type and function */
+    if (defined_index < defining_module->import_function_count) {
+        const WASMFunctionImport *import =
+            &defining_module->import_functions[defined_index].u.function;
+
+        if (import->native_import) {
+            defining_module = (WASMModule *)import->native_module;
+            import = import->native_import;
+        }
+        linked_type = import->func_type;
+        /* one of the C API is found by its index in the instance that
+           calls it, and is left unlinked */
+        if (import->func_ptr_linked && !import->call_conv_wasm_c_api)
+            native = import;
+    }
+    else {
+        linked = defining_module
+                     ->functions[defined_index
+                                 - defining_module->import_function_count];
+        linked_type = linked->func_type;
+    }
+
+    /* check function type */
+#if WASM_ENABLE_GC != 0
+    if (!wasm_type_is_subtype_of_across_modules(
+            (const WASMType *)linked_type, defining_module->types,
+            defining_module->type_count, (const WASMType *)function->func_type,
+            module->types, module->type_count)) {
+#else
+    (void)module;
+    if (!wasm_type_equal((WASMType *)function->func_type,
+                         (WASMType *)linked_type, defining_module->types,
+                         defining_module->type_count)) {
+#endif
+        wasm_set_error_import_type(error);
         return false;
+    }
+
+    if (!linked && !native) {
+        wasm_set_error_no_import(error);
+        return false;
+    }
 
     if (native) {
         /* as if this module imported it: like any native function, it gets
