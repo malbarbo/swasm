@@ -1,6 +1,14 @@
 # Imports by value
 
-Status: draft
+Status: reviewed
+
+Reviewed, by a subagent, which checked each claim against the code and ran a prototype of steps 1
+to 3, with wasmparser still on the name section: of the 112 tests of the API, the two that have
+the text of wasmparser fail. About 45 modules run the same in it and today, but for what the plan
+lists. It made one kind of error into two, put the callback in `process.rs`, so that no other file
+has `unsafe`, said how long each pointer lives, moved the custom sections to step 3, and listed
+what changes for who uses the crate. It did not try the reader of the name section, Windows,
+AArch64, or the speed.
 
 On 2027-01-01 the user decided that wasmparser leaves the crate and stays only in the tests.
 
@@ -14,7 +22,8 @@ With it these items of `PENDING.md` end:
 
 - The crate writes the imports and the exports again.
 - The crate refuses as invalid a type with more than 1,000 parameters or results, or 10,000
-  fields, which are limits of wasmparser.
+  fields, which are limits of wasmparser. A name with more than 100,000 bytes, which the item does
+  not say, is refused too.
 - The crate checks again that a function is linked.
 
 Not here: the C API, which links the functions of the host by index in the instantiation, and
@@ -24,10 +33,17 @@ the modules that the runner links by name through its reader. Both stay as they 
 
 The C links an import by its two names. The names of the modules and of the functions of the
 host are of the whole process, so two sessions would see each other's. Some names also have a
-meaning: `_start` cannot be in a module that another one imports, `_initialize`,
-`__post_instantiate` and `__wasm_call_ctors` run in the instantiation, `__heap_base` and
-`__data_end` cut a memory, `malloc` and `free` allocate for the host, and an import of
-`spectest` or `env` is special.
+meaning:
+
+- `_start` and `_initialize` of a module of WASI have to be functions of its own, of type
+  `[] -> []`. The instantiation calls `_initialize`.
+- It also calls `__post_instantiate` and `__wasm_call_ctors`, of any module.
+- `__heap_base` and `__data_end` cut a memory and give the auxiliary stack.
+- `malloc`, `free`, and the `__new`, `__pin`, `__retain`, `__unpin` and `__release` of
+  AssemblyScript allocate for the host.
+- A table or a memory of `spectest` gets the limits of the one of the suite. A module named
+  `env`, `wasi_unstable`, `wasi_snapshot_preview1` or with an empty name is never one that was
+  loaded.
 
 So `relink.rs` writes the import and the export sections again, with names that are of one
 session or mean nothing. For that it uses wasmparser in four ways:
@@ -46,7 +62,7 @@ to the imports, so it can answer that one.
 
 1. **The C asks for the value of each import, through a callback of the load** (chosen). The
    types are read once, by who checks them, and the names keep what the module says. The
-   session gives pointers, so nothing of it is in a list of the process.
+   session gives pointers, so no name of it is in a list of the process.
 2. **The load takes a list with the values.** Who loads does not know the imports before the
    load, so it would have to read them first, which is what this plan ends.
 3. **Link in the instantiation, as the C API does.** The loader uses what it links to: the type
@@ -69,12 +85,24 @@ to the imports, so it can answer that one.
         wasm_func_type_t func_type; /* NULL if it is not a function */
     } WASMImportRequest;
 
+    typedef enum WASMImportValueKind {
+        WASM_VALUE_EXPORT,
+        WASM_VALUE_FUNCTION,
+        WASM_VALUE_WASI
+    } WASMImportValueKind;
+
     typedef struct WASMImportValue {
-        enum { WASM_VALUE_EXPORT, WASM_VALUE_FUNCTION, WASM_VALUE_WASI } kind;
-        wasm_module_t module;  /* an export: its module and its name */
-        WASMName name;
-        void *function;        /* a function of the host, with the raw call */
-        void *attachment;
+        WASMImportValueKind kind;
+        union {
+            struct {
+                wasm_module_t module;
+                WASMName name;
+            } of_export;
+            struct {
+                void *function; /* of the host, with the raw call */
+                void *attachment;
+            } of_function;
+        } u;
     } WASMImportValue;
 
     typedef bool (*wasm_link_import_t)(const WASMImportRequest *request,
@@ -84,68 +112,123 @@ to the imports, so it can answer that one.
     wasm_runtime_load_linked(uint8_t *buf, uint32_t size, const LoadArgs *args,
                              wasm_link_import_t link, void *data, WASMError *error);
 
-`link` runs in the load, once for each import, with the types already read. It returns false to
-refuse the import. The load then fails with `WASM_ERROR_IMPORT`, a new kind, and so it does if
-the value is not of the type of the import. So who loads knows that it was the import it was
-last asked about, with no text to read. `WASM_VALUE_WASI` is the function of WASI with the
-names of the import, exactly: today the C also gives `f` for `_f`.
+`link` runs in the load, once for each import, in the order of the module, with the types already
+read. The C holds no lock then. The names of the request live as long as the module, and the
+one of the value only has to live until `link` returns. The attachment lives as long as the
+modules that have the function, also those that export it again.
+
+The error of the load has one of two new kinds, so who loads knows what happened to the import
+it was last asked about, with no text to read:
+
+- `WASM_ERROR_NO_IMPORT`: `link` returned false, or WASI does not have the function.
+- `WASM_ERROR_IMPORT_TYPE`: the value has another type, or the module exports the name with
+  another kind.
+
+A failure for lack of memory stays `WASM_ERROR_NO_MEMORY`. `WASM_VALUE_WASI` is the function
+with the names of the import, exactly, in one of the two modules of WASI: today the C also gives
+`f` for `_f`. `link` is not called if there is no import, so who loads checks the count of its
+values after the load too.
+
+The function is only in a build with `WASM_ENABLE_MULTI_MODULE`. `no_resolve` of `LoadArgs` is
+refused with it. The module is still in the list of the process, with no name, as any module of
+`wasm_runtime_load`: `wasm_runtime_unload_registered_module` finds it by its pointer.
 
 **No name has a meaning.** A module of `wasm_runtime_load_linked` keeps a flag, and with it the
 loader and the instantiation do not look for the names of "The problem", in an import or an
-export. The one that stays is the memory exported as `memory`, which WASI asks for. Only a
-function with `WASM_VALUE_WASI` makes a module one of WASI, and not the name of its import.
+export. That is in `load_table_import`, `load_memory_import`, `load_global_import`,
+`load_tag_import`, `load_import_section`, `load_from_sections`, `check_wasi_abi_compatibility`,
+`wasm_loader_resolve_malloc_free` and `execute_post_instantiate_functions`. The one that stays is
+the memory exported as `memory`, which WASI asks for. Only a function with `WASM_VALUE_WASI`
+makes a module one of WASI, and not the name of its import.
 
 **What an import is linked to.** Today each import keeps the module that it is linked to, and
-looks for the export again by the name of the import, in the load of who imports it from there
-and in each instantiation. That name is no longer the one of the export. So the import keeps the
-`WASMExport` too, and its index finds the function, the table, the memory, the tag or the global
-of the instance, with no search. The list of the modules that a module imports is looked up by
-the module, and not by its name, since two imports can have one name and different values.
+looks for the export again by the name of the import: in the load of who imports it from there,
+in `wasm_resolve_function` and `wasm_loader_resolve_*`, and in each instantiation. That name is
+no longer the one of the export. So the import keeps the index of the export too, in
+`import_module`, and not in the module at the end of a chain that exports it again. With it the
+function, the table, the memory, the tag or the global of the instance is found with no search.
+`link_registered_import` copies the whole import, and so the index.
 
-**The crate.** `relink.rs` becomes `link.rs`: the values of the imports of a load, the callback,
-and the error that it keeps, `NoImport` or the wrong count of values. An instance gives the
-pointer of its module, so a module has no name in the C. A function of the host gives its
-pointer and its `Attachment`, so `process::register`, its lock, and the functions of the host in
-the list of the process go away, with `wasi_has` and `check_linked`. The type of a function of
-the host is an enum of the crate with the six types that it can have, which the callback compares
-with the one of the C.
+`wasm_runtime_register_sub_module` looks for the module by its pointer, and not by its name,
+since two imports can have one name and different values. `wasm_runtime_load_depended_module`,
+of the reader, still looks by the name.
+
+**The crate.** `relink.rs` becomes `link.rs`: the values of the imports of a load, which of
+them an import gets, and the error that it keeps when it refuses one: `NoImport`, a function of
+the host with another type, or the wrong count of values. It has no `unsafe`: the callback is
+in `process.rs`, which is already in "Exceptions", and gives it the request as values of Rust.
+An instance gives the pointer of its module, so a module has no name in the C. A function of
+the host gives its pointer and its `Attachment`, in a `Box` that goes after the modules. So the
+names that the crate registers go away, with `process::register`, `wasi_has` and
+`check_linked`. The lock goes too: no one changes the list of the functions of the process
+after `wasm_runtime_init`.
+
+The type of a function of the host is an enum of the crate with the six types that it can have,
+which is compared with the one of the C. It is `pub` and hidden in the docs, as it is in the
+traits `Number`, `Params` and `HostResult`. The C reads `(ref null func)` as `funcref`, so the
+two stay equal.
 
 The crate reads the name section by itself, since a trap asks for the names of a few functions
 and the C would read them all in each load. The bytes come from
-`wasm_runtime_get_custom_section`, with `WASM_ENABLE_LOAD_CUSTOM_SECTION` in `c/crate.txt`, so
-there is no copy of them. The reader knows the numbers, the strings, and the subsections of the
-module and of the functions, and stops at the first error with the names it has, as today.
+`wasm_runtime_get_custom_section`, with `WASM_ENABLE_LOAD_CUSTOM_SECTION` in `c/crate.txt`. They
+are in the bytes that the `LoadedModule` has, so there is no copy of them, and the map
+`NameSections` goes away: `run.rs` asks for them by the module of each frame. With two name
+sections the last one counts, as today. The reader knows the numbers, the strings, and the
+subsections of the module and of the functions, and stops at the first error with the names it
+has, as today.
 
-**What changes for who uses the crate.** The public API stays. A module that passes one of the
-limits gives `Error::Limit`, as the docs say. The text of `Error::Invalid` is that of the C
-where it was that of wasmparser.
+**What changes for who uses the crate.** The public API stays.
+
+- A module that passes one of the limits gives `Error::Limit`, and one that passes only those of
+  wasmparser runs.
+- The text of `Error::Invalid` is that of the C where it was that of wasmparser.
+- The error is of the first import that is refused. Today a missing function of the host comes
+  before an export of another type, in any order.
 
 **Groups of imports.** Today `relink.rs` also turns a group of imports of one module, of the
-proposal of compact imports, into single ones, and the C does not read them. wasmparser has the
-proposal off by default. See the decision.
+proposal of compact imports, into single ones, and such a module runs. The C does not read them.
+See the decision.
 
 ## Steps
 
 Each is a commit, or more, that passes the checks.
 
-1. C: an import keeps the export that it is linked to, and the modules that a module imports are
-   looked up by pointer. Nothing else changes.
-2. C: `wasm_runtime_load_linked`, `WASM_ERROR_IMPORT` and the flag, with a unit suite for both
-   interpreters: each kind of value, each kind of import with a value of another type, a refused
-   import, two imports with one name and two values, an export that goes through two modules, and
-   each name that has a meaning, with and without the callback.
-3. Crate: `link.rs` in place of `relink.rs`, and the types of `host.rs`. The tests of
-   `relink.rs` on the names go to `tests/api`, over what a module sees. New ones: each limit
-   through a `Session`, and two sessions with the same names, on two threads.
+1. C: an import keeps the index of the export that it is linked to, and
+   `wasm_runtime_register_sub_module` looks by the pointer. Nothing else changes.
+2. C: `wasm_runtime_load_linked`, the two kinds of error and the flag, with a unit suite for both
+   interpreters: each kind of value, each kind of import with a value of another type and of
+   another kind, a refused import, two imports with one name and two values, an export that goes
+   through two modules, of wasm and of the host, and each name that has a meaning, with and
+   without the callback.
+3. Crate: `link.rs` in place of `relink.rs`, the types of `host.rs`, and the name section from the
+   C, still read by wasmparser. What the tests of `relink.rs` check goes to `tests/api`, over what
+   a module sees: each name with a meaning, a wrong count of values, also with no import, and a
+   function of the host with another type. New ones: each limit through a `Session`, in place of
+   the test of `process.rs`, two sessions with the same names on two threads, and imports from
+   `env`, `spectest` and the empty name. Two tests of `tests/api/link.rs` change, as they have the
+   text of wasmparser: `a_module_that_is_not_valid_is_refused` and
+   `bytes_after_the_last_entry_of_a_section_are_refused`.
 4. Crate: the reader of the name section, compared in a test with the one of wasmparser over the
    modules of the tests and cuts of them, and `wasmparser` goes to `[dev-dependencies]`.
-5. `AGENTS.md`, the docs and `PENDING.md`.
+
+Each step changes the docs that it makes untrue. Step 3 changes the layout in `AGENTS.md`, the
+doc of `Limit`, the comment of `export_global` in `tests/fuzz/reference/src/generate.rs`, and
+`PENDING.md`: the three items, and the one of the loader that cuts a memory, which says that the
+crate changes the names. It also adds one there: with no memory to compare two types, the C says
+that they differ (`tables_init`), today too, so the import is refused as one of another type.
 
 At the end, besides the checks of `AGENTS.md`: Windows and AArch64, `tests/programs/run.py`
-before and after, and the time of an instantiation and of a call with `examples/speed.rs`.
+before and after, and the time of an instantiation and of a call with `examples/speed.rs`. The
+instantiation still takes longer with more modules in the session: the load looks for the module
+in the whole list before it adds it, and `get_linked_inst` goes through the instances.
 
 ## Decisions
 
-1. Whether a module with a group of imports is still accepted. The plan can teach the loader of
-   the C to read it, for every build, or refuse it. To refuse it is recommended: the proposal is
-   off by default in wasmparser, and no test of the specification that we run has it.
+1. Whether a module with a group of imports is still accepted. Such a module runs today, and a
+   test of `relink.rs` has one.
+   - To refuse it, as `invalid import kind` (recommended). The proposal is off by default in
+     wasmparser, and `wat` writes a group only for the syntax of the proposal. The suites of the
+     specification and the programs of the three compilers have none: they load with the C alone,
+     which refuses it.
+   - To teach `load_import_section` to read it, in its two passes, for every build. It is a
+     feature of its own, with its tests, and can come in a later plan.
