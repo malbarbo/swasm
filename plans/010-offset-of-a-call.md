@@ -184,8 +184,6 @@ Open, for the user:
 
 1. **`offset` is the one in the module, not in the function.** Recommended: srepl has it
    so, and wasmtime and the browsers give it so.
-2. **The table is always there in the crate, with no option.** Recommended: an option would save
-   little, and give a `Trap` with two forms.
 
 Taken by the user:
 
@@ -201,3 +199,5 @@ Taken by the user:
   correct it takes a table in the classic interpreter, a value of `wasm_frame_func_offset` and
   `wasm_frame_module_offset` for no offset, and another way to test where an access out of bounds
   traps, which `trap-call-stack` reads from there.
+- **The table is always there in the crate, with no option.** An option would save little, as "The
+  cost" says, and give a `Trap` with two forms.
