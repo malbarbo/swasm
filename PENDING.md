@@ -68,6 +68,8 @@ closes an item deletes its line; the commit that opens an item adds it.
   `wasm_runtime_unload_registered_module` is the one that frees it.
 - **What makes two rec groups equal is written three times**: `type_equal`,
   `type_hash` and `write_type`.
+- **The suites of the C API give warnings of missing fields** (`-Wmissing-field-initializers`):
+  `{ 0 }` in C++, in `c_api_test_fixture.h` and the tests that use it, where `{}` has none.
 - **The unit suites repeat the load, the call of `run` and the end**, and the
   builders of modules: `tests/unit/common` would serve them.
 - **The exceptions that say that there is no memory are listed twice**: in a comment of
