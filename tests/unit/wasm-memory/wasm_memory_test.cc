@@ -294,8 +294,8 @@ class wasm_memory_test : public testing::Test
 
     bool has_oob_exception()
     {
-        const char *e = wasm_runtime_get_exception(inst_);
-        bool ret = e && strstr(e, "out of bounds memory access");
+        bool ret = wasm_runtime_get_exception_id(inst_)
+                   == WASM_EXCE_MEMORY_OUT_OF_BOUNDS;
 
         wasm_runtime_clear_exception(inst_);
         return ret;

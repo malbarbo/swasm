@@ -22,7 +22,7 @@ wasm_try(wasm_exec_env_t exec_env, void *f, void *x)
 {
     wasm_module_inst_t inst = wasm_runtime_get_module_inst(exec_env);
     uint32_t argv[sizeof(void *) / sizeof(uint32_t)];
-    const char *exception;
+    WASMExceptionId exception;
 
     if (!f) {
         wasm_runtime_set_exception(inst, "null function reference");
@@ -34,8 +34,9 @@ wasm_try(wasm_exec_env_t exec_env, void *f, void *x)
                                    sizeof(argv) / sizeof(argv[0]), argv))
         return 0;
 
-    exception = wasm_runtime_get_exception(inst);
-    if (!exception || !strstr(exception, "stack overflow"))
+    exception = wasm_runtime_get_exception_id(inst);
+    if (exception != WASM_EXCE_OPERAND_STACK_OVERFLOW
+        && exception != WASM_EXCE_NATIVE_STACK_OVERFLOW)
         return 0;
     wasm_runtime_clear_exception(inst);
     return 1;

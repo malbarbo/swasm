@@ -51,37 +51,59 @@ write_text(struct Record *record, const char *format, ...)
 }
 
 /* One word for each cause, as the interpreters and wasmtime have their own
-   messages. The first one that is in the message counts. */
+   messages. The message is for a cause that has none. */
 static const char *
-trap_of(const char *message)
+trap_of(WASMExceptionId exception, const char *message)
 {
-    static const char *const traps[][2] = {
-        { "unreachable", "unreachable" },
-        { "integer divide by zero", "divide by zero" },
-        { "integer overflow", "integer overflow" },
-        { "invalid conversion to integer", "invalid conversion" },
-        { "out of bounds memory access", "out of memory bounds" },
-        { "out of bounds table access", "out of table bounds" },
+    switch (exception) {
+        case WASM_EXCE_UNREACHABLE:
+            return "unreachable";
+        case WASM_EXCE_INTEGER_DIVIDE_BY_ZERO:
+            return "divide by zero";
+        case WASM_EXCE_INTEGER_OVERFLOW:
+            return "integer overflow";
+        case WASM_EXCE_INVALID_CONVERSION:
+            return "invalid conversion";
+        case WASM_EXCE_MEMORY_OUT_OF_BOUNDS:
+            return "out of memory bounds";
+        case WASM_EXCE_TABLE_OUT_OF_BOUNDS:
         /* call_indirect past the end of the table */
-        { "undefined element", "out of table bounds" },
-        { "uninitialized element", "uninitialized element" },
-        { "indirect call type mismatch", "type of an indirect call" },
-        { "out of bounds array access", "out of array bounds" },
-        { "cast failure", "cast" },
-        { "uncaught wasm exception", "exception" },
-        { "stack overflow", NO_STACK },
-        { "object failed", NO_MEMORY },
-        { "null ", "null" },
-    };
-    size_t i;
-
-    for (i = 0; i < sizeof(traps) / sizeof(*traps); i++) {
-        if (strstr(message, traps[i][0]))
-            return traps[i][1];
+        case WASM_EXCE_UNDEFINED_ELEMENT:
+            return "out of table bounds";
+        case WASM_EXCE_UNINITIALIZED_ELEMENT:
+            return "uninitialized element";
+        case WASM_EXCE_CALL_TYPE_MISMATCH:
+            return "type of an indirect call";
+        case WASM_EXCE_ARRAY_OUT_OF_BOUNDS:
+            return "out of array bounds";
+        case WASM_EXCE_CAST_FAILURE:
+            return "cast";
+        case WASM_EXCE_UNCAUGHT:
+            return "exception";
+        case WASM_EXCE_OPERAND_STACK_OVERFLOW:
+        case WASM_EXCE_NATIVE_STACK_OVERFLOW:
+            return NO_STACK;
+        case WASM_EXCE_CREATE_RTT_OBJECT:
+        case WASM_EXCE_CREATE_STRUCT:
+        case WASM_EXCE_CREATE_ARRAY:
+        case WASM_EXCE_CREATE_FUNC:
+        case WASM_EXCE_CREATE_EXTERNREF:
+        case WASM_EXCE_CREATE_EXTERN:
+        case WASM_EXCE_CREATE_ANYREF:
+        case WASM_EXCE_CREATE_EXCEPTION:
+            return NO_MEMORY;
+        case WASM_EXCE_NULL_FUNCTION:
+        case WASM_EXCE_NULL_STRUCT:
+        case WASM_EXCE_NULL_ARRAY:
+        case WASM_EXCE_NULL_I31:
+        case WASM_EXCE_NULL_EXCEPTION:
+        case WASM_EXCE_NULL_REFERENCE:
+            return "null";
+        default:
+            fprintf(stderr, "%s\n", message);
+            finding("a trap that has no word");
+            return NULL;
     }
-    fprintf(stderr, "%s\n", message);
-    finding("a trap that has no word");
-    return NULL;
 }
 
 /* What is inside another object is not opened: there may be a cycle */
@@ -254,7 +276,9 @@ call(struct Record *record, wasm_exec_env_t exec_env,
     counts->calls++;
     if (!wasm_runtime_call_wasm(exec_env, function, type->param_cell_num,
                                 cells)) {
-        write_text(record, " trap: %s", trap_of(wasm_get_exception(instance)));
+        write_text(
+            record, " trap: %s",
+            trap_of(instance->cur_exception.id, wasm_get_exception(instance)));
         wasm_runtime_clear_exception((wasm_module_inst_t)instance);
         return;
     }
@@ -392,7 +416,8 @@ FUZZ_RUN(const uint8_t *bytes, uint32_t size, char *text, struct Counts *counts)
     else {
         if (!(instance =
                   wasm_runtime_instantiate(module, STACK_SIZE, 0, &error)))
-            write_text(&record, "instantiation: %s\n", trap_of(error.text));
+            write_text(&record, "instantiation: %s\n",
+                       trap_of(error.exception, error.text));
         else {
             run_instance(&record, (WASMModuleInstance *)instance, counts);
             wasm_runtime_deinstantiate(instance);

@@ -77,8 +77,8 @@ class InstructionMeteringTest : public testing::Test
 
     bool limit_exceeded()
     {
-        const char *exception = wasm_runtime_get_exception(module_inst);
-        return exception && strstr(exception, "instruction limit exceeded");
+        return wasm_runtime_get_exception_id(module_inst)
+               == WASM_EXCE_INSTRUCTION_LIMIT;
     }
 
   public:

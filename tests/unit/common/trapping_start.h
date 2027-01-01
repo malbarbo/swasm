@@ -5,8 +5,6 @@
 
 #pragma once
 
-#include <string.h>
-
 #include "module_bytes.h"
 #include "wasm_export.h"
 
@@ -42,5 +40,5 @@ instantiate_trapping_start(wasm_exec_env_t exec_env)
     if (inst)
         wasm_runtime_deinstantiate(inst);
     wasm_runtime_unload(module);
-    return inst ? 2 : strstr(error.text, "unreachable") ? 7 : 3;
+    return inst ? 2 : error.exception == WASM_EXCE_UNREACHABLE ? 7 : 3;
 }
