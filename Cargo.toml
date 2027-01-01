@@ -20,10 +20,6 @@ undocumented_unsafe_blocks = "deny"
 # A panic in a function of the host ends the process.
 unwrap_used = "deny"
 
-[dependencies]
-# Reads the imports, the exports and the names of a module.
-wasmparser = { version = "0.254", default-features = false, features = ["std"] }
-
 [build-dependencies]
 # Compiles the C. `parallel` compiles its files at the same time.
 cc = { version = "1.1", default-features = false, features = ["parallel"] }
@@ -31,3 +27,6 @@ cc = { version = "1.1", default-features = false, features = ["parallel"] }
 [dev-dependencies]
 # The tests write their modules in the text format.
 wat = "1.254"
+# Counts the imports of a module, and reads the names of one to compare them with what
+# the crate reads.
+wasmparser = { version = "0.254", default-features = false, features = ["std"] }
