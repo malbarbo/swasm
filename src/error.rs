@@ -74,8 +74,7 @@ pub enum Limit {
     /// A function has more than 65,535 blocks inside one another, with its own.
     Blocks,
     /// The parameters, the locals and the operands of a function take more than
-    /// about 32,767 cells. A function that no start function calls is only refused
-    /// when it is called, with a [`Trap`].
+    /// about 32,767 cells.
     FunctionSize,
 }
 

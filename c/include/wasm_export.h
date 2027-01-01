@@ -586,7 +586,7 @@ wasm_runtime_set_module_reader(const module_reader reader,
  *
  * @param module_name indicate a name
  * @param module the target module
- * @param error output of why it failed, or NULL
+ * @param error output of why it failed, and not NULL
  *
  * @return true means success, false means failed
  */
