@@ -2716,7 +2716,11 @@ wasm_store_exception(WASMModuleInstance *module_inst,
                      const WASMException *exception)
 {
     exception_lock(module_inst);
-    module_inst->cur_exception = *exception;
+    /* each call from the host clears it, and no one reads the text of none */
+    if (exception->id == WASM_EXCE_NONE)
+        module_inst->cur_exception.id = WASM_EXCE_NONE;
+    else
+        module_inst->cur_exception = *exception;
     exception_unlock(module_inst);
 }
 
@@ -2728,12 +2732,12 @@ wasm_set_exception_local(WASMModuleInstance *module_inst, WASMExceptionId id)
     wasm_store_exception(module_inst, &exception);
 }
 
+static const WASMException no_exception = { .id = WASM_EXCE_NONE };
+
 void
 wasm_clear_exception_local(WASMModuleInstance *module_inst)
 {
-    const WASMException none = { .id = WASM_EXCE_NONE };
-
-    wasm_store_exception(module_inst, &none);
+    wasm_store_exception(module_inst, &no_exception);
 }
 
 void
@@ -2778,9 +2782,7 @@ wasm_set_exception_text(WASMModuleInstance *module_inst, WASMExceptionId id,
 void
 wasm_clear_exception(WASMModuleInstance *module_inst)
 {
-    const WASMException none = { .id = WASM_EXCE_NONE };
-
-    spread_exception(module_inst, &none);
+    spread_exception(module_inst, &no_exception);
 }
 
 const char *
@@ -2829,12 +2831,13 @@ wasm_runtime_set_exception_id(WASMModuleInstanceCommon *module_inst_comm,
 WASMExceptionId
 wasm_runtime_get_exception_id(WASMModuleInstanceCommon *module_inst_comm)
 {
-    WASMException exception;
+    WASMModuleInstance *module_inst = (WASMModuleInstance *)module_inst_comm;
+    WASMExceptionId id;
 
-    return wasm_copy_exception((WASMModuleInstance *)module_inst_comm,
-                               &exception)
-               ? exception.id
-               : WASM_EXCE_NONE;
+    exception_lock(module_inst);
+    id = module_inst->cur_exception.id;
+    exception_unlock(module_inst);
+    return id;
 }
 
 const char *
