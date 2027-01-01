@@ -52,7 +52,7 @@ Not here:
   when what failed is a call that had no stack. It would need a position for each instruction that
   can trap.
 - The line of a tail call, which leaves no frame.
-- The C API and the classic interpreter ("Decisions", 3).
+- The C API and the classic interpreter ("Decisions").
 
 ## The problem
 
@@ -147,8 +147,9 @@ with images has 300 to 420 kB and up to 4,000 calls, so its table takes at most 
    in the REPL: each frame has the name of its program, and a call into another program needs
    nothing more. No snapshot of today changes, as all of them have calls on one line. The item of
    its `PENDING.md` ends. `first_cycle` of `stack_overflow.rs` compares the functions, and each one
-   shows once with its lines, as "Decisions" says. With the new revision a tail call to another program takes no stack, so the test
-   `tail_calls_between_two_programs_overflow_the_stack` never ends, and changes.
+   shows once with its lines, as "Decisions" says. With the new revision a tail call to another
+   program takes no stack, so the test `tail_calls_between_two_programs_overflow_the_stack` never
+   ends, and changes.
 
 Steps 3 and 4 are in other repositories and wait for a push of swasm, as srepl names it by its
 revision.
@@ -185,13 +186,6 @@ Open, for the user:
    so, and wasmtime and the browsers give it so.
 2. **The table is always there in the crate, with no option.** Recommended: an option would save
    little, and give a `Trap` with two forms.
-3. **The C API and the classic interpreter stay as they are.** Recommended. `create_call_stack`,
-   which they use, gives in `func_offset` the place in `code_compiled` in the fast interpreter,
-   which means nothing to who has only the module, and the place after the call in the module in the
-   classic one. No project of the user reads it. To correct it takes a table in the classic
-   interpreter, a value of `wasm_frame_func_offset` and `wasm_frame_module_offset` for no offset,
-   and another way to test where an access out of bounds traps, which `trap-call-stack` reads from
-   there. It would go to `PENDING.md`.
 
 Taken by the user:
 
@@ -200,3 +194,10 @@ Taken by the user:
   a recursion that takes one call or the other by its data showed 100 calls in the prototype, and
   with another number only one of the two lines, as the last two calls were equal. The page does
   the same, as it has the same code.
+- **The C API and the classic interpreter stay as they are**, and the close of the plan puts a line in
+  `PENDING.md`. `create_call_stack`, which they use, gives in `func_offset` the place in
+  `code_compiled` in the fast interpreter, which means nothing to who has only the module, and the
+  place after the call in the module in the classic one. No project of the user reads it. To
+  correct it takes a table in the classic interpreter, a value of `wasm_frame_func_offset` and
+  `wasm_frame_module_offset` for no offset, and another way to test where an access out of bounds
+  traps, which `trap-call-stack` reads from there.
