@@ -1340,7 +1340,7 @@ call_func_of_other_inst(WASMModuleInstance *module_inst, WASMExecEnv *exec_env,
     /* set ip NULL to make call_func_bytecode return after executing
        this function */
     prev_frame->ip = NULL;
-#if WASM_ENABLE_GC != 0
+#if WASM_HAS_IMPORT_CALL_IP != 0
     /* the frame of wasm_interp_call_wasm has no ip */
     if (ip)
         prev_frame->import_call_ip = ip;

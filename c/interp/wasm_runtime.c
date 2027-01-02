@@ -1337,7 +1337,8 @@ wasm_interp_traverse_gc_rootset(WASMExecEnv *exec_env, void *heap)
     const WASMGCStackMap *map;
     const uint16 *cells;
     uint32 *cell_base;
-    uint8 *frame_ref, *ip;
+    uint8 *frame_ref;
+    const uint8 *ip;
     uint32 local_cell_num, i;
 
     frame = wasm_exec_env_get_cur_frame(exec_env);
@@ -1373,11 +1374,7 @@ wasm_interp_traverse_gc_rootset(WASMExecEnv *exec_env, void *heap)
             continue;
 
         /* the operands, from the map of the instruction the frame is at */
-        ip = frame->ip;
-#if WASM_ENABLE_MULTI_MODULE != 0
-        if (!ip)
-            ip = frame->import_call_ip;
-#endif
+        ip = wasm_interp_get_waiting_ip(frame);
         if (!ip)
             continue;
         map = find_gc_stack_map(cur_func->u.func,
@@ -4757,14 +4754,10 @@ get_call_offset(const WASMInterpFrame *frame, const WASMModule *module)
     const WASMFunctionInstance *func_inst = frame->function;
     const WASMFunction *func;
     const WASMCallSite *site;
-    const uint8 *ip = frame->ip;
+    const uint8 *ip = wasm_interp_get_waiting_ip(frame);
 
     if (func_inst->is_import_func)
         return WASM_NO_OFFSET;
-#if WASM_HAS_IMPORT_CALL_IP != 0
-    if (!ip)
-        ip = frame->import_call_ip;
-#endif
     func = func_inst->u.func;
     site = wasm_find_call_site(func, (uint32)(ip - func->code_compiled));
     if (site)

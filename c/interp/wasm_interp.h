@@ -88,6 +88,17 @@ typedef struct WASMInterpFrame {
 #endif /* end of WASM_ENABLE_FAST_INTERP != 0 */
 } WASMInterpFrame;
 
+/* Where a frame that waits for a call is, or NULL if it has not run */
+static inline const uint8 *
+wasm_interp_get_waiting_ip(const WASMInterpFrame *frame)
+{
+#if WASM_HAS_IMPORT_CALL_IP != 0
+    if (!frame->ip)
+        return frame->import_call_ip;
+#endif
+    return frame->ip;
+}
+
 /* The cells of a frame, its constants, params, locals and operands, start at
    a multiple of this, so that a value of 8 bytes at an even cell doesn't cross
    the end of a page or of a cache line, which would be slow. Nothing else may
