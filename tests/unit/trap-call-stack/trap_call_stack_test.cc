@@ -3,8 +3,10 @@
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
  */
 
+#include <algorithm>
 #include <cinttypes>
 #include <cstdio>
+#include <vector>
 
 #include "module_bytes.h"
 #include "test_helper.h"
@@ -170,6 +172,67 @@ TEST_F(TrapCallStackTest, CallerOfATailCallThatDoesNotFit)
         EXPECT_EQ(n, tail ? 0u : 1u) << buf;
     }
     EXPECT_EQ(offset_of_f[0], offset_of_f[1]);
+}
+
+static std::vector<WASMCApiFrame> copied;
+
+static void
+copy_frames(wasm_exec_env_t exec_env)
+{
+    WASMError error = {};
+
+    for (uint32_t skip = 0; skip < 2; skip++) {
+        WASMCApiFrame frames[4];
+        uint32_t count = wasm_copy_callstack(exec_env, frames, 4, skip, &error);
+        copied.insert(copied.end(), frames, frames + count);
+    }
+}
+
+/* Each frame but the innermost says where its call is in the module. The
+   classic interpreter does not know. */
+TEST_F(TrapCallStackTest, TheCopyHasTheOffsetOfEachCall)
+{
+    Bytes m = { 0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00 };
+    const Bytes trap_if = { 0x20, 0x00, 0x04, 0x40, 0x00, 0x0b };
+    /* (call $g (i32.const 0)) (call $g (local.get 0)) */
+    const Bytes calls = { 0x41, 0x00, 0x10, 0x01, 0x20, 0x00, 0x10, 0x01 };
+    Bytes code = { 0x02 };
+
+    append_section(m, 0x01, { 0x01, 0x60, 0x01, 0x7f, 0x00 });
+    append_section(m, 0x03, { 0x02, 0x00, 0x00 });
+    append_section(m, 0x07, { 0x01, 0x03, 'r', 'u', 'n', 0x00, 0x00 });
+    append(code, code_entry({ 0x00 }, calls));
+    append(code, code_entry({ 0x00 }, trap_if));
+    append_section(m, 0x0a, code);
+    uint32_t second_call =
+        (uint32_t)(std::search(m.begin(), m.end(), calls.begin(), calls.end())
+                   - m.begin())
+        + 6;
+
+    WasmModule two_calls(m.data(), (uint32_t)m.size());
+    ASSERT_NE(two_calls.get(), nullptr);
+    WasmInstance inst(two_calls, 16 * 1024, 0);
+    WasmExecEnv exec_env(inst, 16 * 1024);
+    uint32_t argv[1] = { 1 };
+
+    copied.clear();
+    wasm_runtime_set_failed_call_callback(copy_frames);
+    EXPECT_FALSE(wasm_runtime_call_wasm(
+        exec_env.get(),
+        wasm_runtime_lookup_function(inst.get(), wasm_name_of("run")), 1,
+        argv));
+    wasm_runtime_set_failed_call_callback(nullptr);
+
+#if WASM_ENABLE_FAST_INTERP == 0
+    second_call = WASM_NO_OFFSET;
+#endif
+    /* g and its caller, and then the caller alone */
+    ASSERT_EQ(copied.size(), 3u);
+    EXPECT_EQ(copied[0].module_offset, WASM_NO_OFFSET);
+    EXPECT_EQ(copied[1].module_offset, second_call);
+    EXPECT_EQ(copied[2].module_offset, second_call);
+    for (const WASMCApiFrame &frame : copied)
+        EXPECT_EQ(frame.func_offset, WASM_NO_OFFSET);
 }
 
 /* A call whose arguments do not fit in the stack leaves nothing on it */

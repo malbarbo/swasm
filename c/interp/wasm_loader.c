@@ -7324,6 +7324,10 @@ wasm_loader_unload(WASMModule *module)
                                       - module->functions[i]->code_padding);
                 if (module->functions[i]->consts)
                     wasm_runtime_free(module->functions[i]->consts);
+#if WASM_HAS_CALL_SITES != 0
+                if (module->functions[i]->call_sites)
+                    wasm_runtime_free(module->functions[i]->call_sites);
+#endif
 #if WASM_ENABLE_EXCE_HANDLING != 0
                 if (module->functions[i]->eh_handlers)
                     wasm_runtime_free(module->functions[i]->eh_handlers);
@@ -8661,6 +8665,12 @@ struct WASMLoaderContext {
     uint32 eh_clause_count;
     uint32 eh_clause_max;
 #endif
+#if WASM_HAS_CALL_SITES != 0
+    /* The calls of the traverse that emits, for func->call_sites */
+    WASMCallSite *call_sites;
+    uint32 call_site_count;
+    uint32 call_site_max;
+#endif
 #endif
 
 #if WASM_HAS_BLOCK_ENDS != 0
@@ -9001,6 +9011,10 @@ wasm_loader_ctx_destroy(WASMLoaderContext *ctx)
             wasm_runtime_free(ctx->exits);
         if (ctx->locals_set_in_blocks)
             wasm_runtime_free(ctx->locals_set_in_blocks);
+#if WASM_HAS_CALL_SITES != 0
+        if (ctx->call_sites)
+            wasm_runtime_free(ctx->call_sites);
+#endif
 #if WASM_ENABLE_EXCE_HANDLING != 0
         if (ctx->eh_handlers)
             wasm_runtime_free(ctx->eh_handlers);
@@ -10183,6 +10197,9 @@ wasm_loader_ctx_reinit(WASMLoaderContext *ctx)
     ctx->eh_handler_count = 0;
     ctx->eh_clause_count = 0;
 #endif
+#if WASM_HAS_CALL_SITES != 0
+    ctx->call_site_count = 0;
+#endif
 
     /* the constants keep their offsets */
     return true;
@@ -10250,6 +10267,27 @@ get_code_offset(const WASMLoaderContext *ctx)
                : ctx->code_compiled_size;
 }
 
+#if WASM_HAS_CALL_SITES != 0
+/* Keep the call whose opcode is at offset in the code of the function, and
+   whose operands were the last ones emitted */
+static bool
+add_call_site(WASMLoaderContext *ctx, uint32 offset, WASMError *error)
+{
+    WASMCallSite *site;
+
+    if (!ctx->p_code_compiled)
+        return true;
+    GROW_ARRAY(ctx->call_sites, ctx->call_site_count, ctx->call_site_max, 4);
+    site = ctx->call_sites + ctx->call_site_count++;
+    site->code_end = get_code_offset(ctx);
+    site->offset = offset;
+    bh_assert(ctx->call_site_count == 1 || site[-1].code_end < site->code_end);
+    return true;
+fail:
+    return false;
+}
+#endif
+
 #if ALIGN_CODE_ADDRESSES != 0
 /* Add to costs (see get_code_start_costs) the one of an address at offset: it
    crosses a line if the code starts at one of the steps, or never if it's
@@ -10278,7 +10316,8 @@ fail:
     return false;
 }
 
-#if WASM_ENABLE_GC != 0 || WASM_ENABLE_EXCE_HANDLING != 0
+#if WASM_ENABLE_GC != 0 || WASM_ENABLE_EXCE_HANDLING != 0 \
+    || WASM_HAS_CALL_SITES != 0
 /* Shrink a block to size bytes; if that fails, it stays as it is */
 static void *
 trim_block(void *block, uint32 size)
@@ -10430,7 +10469,7 @@ create_consts(const WASMLoaderContext *ctx, uint8 **p_consts, WASMError *error)
 }
 
 /* Hand the code of the last traverse to the function, with its constants, its
-   stack maps and its EH tables */
+   stack maps, its EH tables and its call sites */
 static bool
 finish_translation(WASMLoaderContext *loader_ctx, WASMFunction *func,
                    WASMError *error)
@@ -10483,6 +10522,15 @@ finish_translation(WASMLoaderContext *loader_ctx, WASMFunction *func,
                                       (uint32)sizeof(WASMFastEHClause)
                                           * loader_ctx->eh_clause_count);
         loader_ctx->eh_clauses = NULL;
+    }
+#endif
+#if WASM_HAS_CALL_SITES != 0
+    if (loader_ctx->call_site_count > 0) {
+        func->call_sites = trim_block(loader_ctx->call_sites,
+                                      (uint32)sizeof(WASMCallSite)
+                                          * loader_ctx->call_site_count);
+        func->call_site_count = loader_ctx->call_site_count;
+        loader_ctx->call_sites = NULL;
     }
 #endif
 
@@ -15170,6 +15218,11 @@ re_scan:
                         PUSH_RESULT_OFFSET(func_type, i);
 #endif
                     }
+#if WASM_HAS_CALL_SITES != 0
+                    if (!add_call_site(loader_ctx,
+                                       (uint32)(p_org - 1 - func->code), error))
+                        goto fail;
+#endif
 #if WASM_ENABLE_TAIL_CALL != 0 || WASM_ENABLE_GC != 0
                 }
                 else {
@@ -15320,6 +15373,11 @@ re_scan:
                         PUSH_RESULT_OFFSET(func_type, i);
 #endif
                     }
+#if WASM_HAS_CALL_SITES != 0
+                    if (!add_call_site(loader_ctx,
+                                       (uint32)(p_org - 1 - func->code), error))
+                        goto fail;
+#endif
 #if WASM_ENABLE_TAIL_CALL != 0
                 }
                 else {

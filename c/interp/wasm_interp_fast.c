@@ -1479,7 +1479,7 @@ call_func_of_other_inst(WASMModuleInstance *module_inst, WASMExecEnv *exec_env,
     /* set ip NULL to make call_func_bytecode return after executing
        this function */
     prev_frame->ip = NULL;
-#if WASM_ENABLE_GC != 0
+#if WASM_HAS_IMPORT_CALL_IP != 0
     /* the frame of wasm_interp_call_wasm has no ip */
     if (ip)
         prev_frame->import_call_ip = ip;
@@ -1738,6 +1738,31 @@ static void **global_handle_table;
     } while (0)
 #endif
 
+#if WASM_HAS_CALL_SITES != 0 && BH_DEBUG != 0
+/* Whether the loader kept the call that the ip of the frame is at the end of */
+static bool
+is_at_call_site(const WASMInterpFrame *frame)
+{
+    const WASMFunction *func = frame->function->u.func;
+    const WASMCallSite *site =
+        wasm_find_call_site(func, (uint32)(frame->ip - func->code_compiled));
+
+    if (!site)
+        return false;
+    switch (func->code[site->offset]) {
+        case WASM_OP_CALL:
+        case WASM_OP_CALL_INDIRECT:
+        case WASM_OP_CALL_REF:
+            return true;
+        default:
+            return false;
+    }
+}
+#define ASSERT_CALL_SITE(frame) bh_assert(is_at_call_site(frame))
+#else
+#define ASSERT_CALL_SITE(frame) (void)0
+#endif
+
 /* Skip the call_size bytes of the operands and results, and keep in the frame
    where the callee returns to: the offset of the first result, which the others
    follow, and the next instruction. Without results it reads some other bytes
@@ -1747,6 +1772,7 @@ static void **global_handle_table;
         frame->ret_offset = *((int16 *)frame_ip + cur_func->param_count); \
         frame_ip += call_size;                                            \
         SYNC_ALL_TO_FRAME();                                              \
+        ASSERT_CALL_SITE(frame);                                          \
     } while (0)
 
 /* The sum of the cells is below 1 MB: the loader checks that each kind is no

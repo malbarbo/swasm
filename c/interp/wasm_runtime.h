@@ -1035,6 +1035,13 @@ wasm_interp_report_stop(WASMModuleInstance *module_inst,
 
 #if WASM_ENABLE_DUMP_CALL_STACK != 0
 
+#if WASM_HAS_CALL_SITES != 0
+/* The call of func whose operands end at code_end in its code_compiled, or
+   NULL */
+const WASMCallSite *
+wasm_find_call_site(const WASMFunction *func, uint32 code_end);
+#endif
+
 #if WASM_ENABLE_COPY_CALL_STACK != 0
 uint32
 wasm_interp_copy_callstack(WASMExecEnv *exec_env, WASMCApiFrame *buffer,

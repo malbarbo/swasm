@@ -4727,7 +4727,55 @@ wasm_get_module_inst_mem_consumption(const WASMModuleInstance *module_inst,
 #endif /* end of (WASM_ENABLE_MEMORY_PROFILING != 0) \
                  || (WASM_ENABLE_MEMORY_TRACING != 0) */
 
+#if WASM_HAS_CALL_SITES != 0
+const WASMCallSite *
+wasm_find_call_site(const WASMFunction *func, uint32 code_end)
+{
+    const WASMCallSite *sites = func->call_sites;
+    uint32 low = 0, high = func->call_site_count, mid;
+
+    while (low < high) {
+        mid = low + (high - low) / 2;
+        if (sites[mid].code_end < code_end)
+            low = mid + 1;
+        else
+            high = mid;
+    }
+    return low < func->call_site_count && sites[low].code_end == code_end
+               ? sites + low
+               : NULL;
+}
+#endif
+
 #if WASM_ENABLE_COPY_CALL_STACK != 0
+/* Where the call that the frame waits for is in the bytes of its module. The
+   frame must not be the innermost one, whose ip may be an old one. */
+static uint32
+get_call_offset(const WASMInterpFrame *frame, const WASMModule *module)
+{
+#if WASM_HAS_CALL_SITES != 0
+    const WASMFunctionInstance *func_inst = frame->function;
+    const WASMFunction *func;
+    const WASMCallSite *site;
+    const uint8 *ip = frame->ip;
+
+    if (func_inst->is_import_func)
+        return WASM_NO_OFFSET;
+#if WASM_HAS_IMPORT_CALL_IP != 0
+    if (!ip)
+        ip = frame->import_call_ip;
+#endif
+    func = func_inst->u.func;
+    site = wasm_find_call_site(func, (uint32)(ip - func->code_compiled));
+    if (site)
+        return (uint32)(func->code - module->load_addr) + site->offset;
+#else
+    (void)frame;
+    (void)module;
+#endif
+    return WASM_NO_OFFSET;
+}
+
 uint32
 wasm_interp_copy_callstack(WASMExecEnv *exec_env, WASMCApiFrame *buffer,
                            uint32 length, uint32 skip_n, WASMError *error)
@@ -4738,9 +4786,10 @@ wasm_interp_copy_callstack(WASMExecEnv *exec_env, WASMCApiFrame *buffer,
      * - any allocations/freeing memory
      * - dereferencing any pointers other than: exec_env, exec_env->module_inst,
      * exec_env->module_inst->module, pointers between stack's bottom and
-     * top_boundary, and with multi-module the functions of the frames, for
-     * their instances. For more details check wasm_copy_callstack in
-     * wasm_export.h
+     * top_boundary, the functions of the frames, with their WASMFunction and
+     * its call sites, and with multi-module their instances and modules. They
+     * live as long as the instance, and do not change after the function runs.
+     * For more details check wasm_copy_callstack in wasm_export.h
      */
     WASMModuleInstance *module_inst =
         (WASMModuleInstance *)wasm_exec_env_get_module_inst(exec_env);
@@ -4768,7 +4817,10 @@ wasm_interp_copy_callstack(WASMExecEnv *exec_env, WASMCApiFrame *buffer,
         module_inst = cur_frame->function->module_inst;
 #endif
         record_frame.instance = module_inst;
-        record_frame.module_offset = 0;
+        record_frame.module_offset =
+            count == 0 ? WASM_NO_OFFSET
+                       : get_call_offset(cur_frame, module_inst->module);
+        record_frame.func_offset = WASM_NO_OFFSET;
         // It's safe to dereference module_inst->e because "e" is asigned only
         // once in wasm_instantiate
         record_frame.func_index =

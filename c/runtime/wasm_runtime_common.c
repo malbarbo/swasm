@@ -1549,8 +1549,8 @@ wasm_copy_callstack(const wasm_exec_env_t exec_env, WASMCApiFrame *buffer,
      * - any allocations/freeing memory
      * - dereferencing any pointers other than: exec_env, exec_env->module_inst,
      * exec_env->module_inst->module, pointers between stack's bottom and
-     * top_boundary For more details check wasm_copy_callstack in
-     * wasm_export.h
+     * top_boundary, and what the functions of the frames point to. For more
+     * details check wasm_copy_callstack in wasm_export.h
      */
 #if WASM_ENABLE_DUMP_CALL_STACK
     WASMModuleInstance *module_inst =

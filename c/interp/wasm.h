@@ -854,6 +854,24 @@ typedef struct WASMBlockEnd {
 } WASMBlockEnd;
 #endif
 
+#if WASM_ENABLE_FAST_INTERP != 0 && WASM_ENABLE_COPY_CALL_STACK != 0
+/* Whether a frame that made a call can tell where the call is in the module */
+#define WASM_HAS_CALL_SITES 1
+#else
+#define WASM_HAS_CALL_SITES 0
+#endif
+
+#if WASM_HAS_CALL_SITES != 0
+/* A call that is no tail call */
+typedef struct WASMCallSite {
+    /* where its operands end in code_compiled, the ip of a frame that waits
+       for the callee */
+    uint32 code_end;
+    /* where its opcode is in code */
+    uint32 offset;
+} WASMCallSite;
+#endif
+
 struct WASMFunction {
 #if WASM_ENABLE_CUSTOM_NAME_SECTION != 0
     WASMName field_name;
@@ -900,13 +918,18 @@ struct WASMFunction {
     /* The first cell of each reference the maps list */
     uint16 *gc_stack_map_cells;
 #endif
+#if WASM_HAS_CALL_SITES != 0
+    /* sorted by code_end */
+    WASMCallSite *call_sites;
+    uint32 call_site_count;
+#endif
 #if WASM_ENABLE_FAST_INTERP != 0
     /* With lazy translation, code_compiled stays NULL until the function's
        first call, and so do the fields its translation fills: the size of
        the code, consts, const_cell_num, frame_cell_num, max_stack_cell_num,
-       max_block_num, the stack maps and the contents of the EH tables. It is
-       set last, so a thread that reads it set may read them. The load sets the
-       rest. */
+       max_block_num, the stack maps, the call sites and the contents of the
+       EH tables. It is set last, so a thread that reads it set may read them.
+       The load sets the rest. */
     uint32 code_compiled_size;
     /* the constants, the parameters, the locals and the operands */
     uint32 frame_cell_num;

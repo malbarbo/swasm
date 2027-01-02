@@ -127,6 +127,9 @@ typedef WASMFunctionInstanceCommon *wasm_function_inst_t;
 struct WASMMemoryInstance;
 typedef struct WASMMemoryInstance *wasm_memory_inst_t;
 
+/* An offset of a frame of wasm_copy_callstack that is not known */
+#define WASM_NO_OFFSET UINT32_MAX
+
 typedef struct wasm_frame_t {
     /*  wasm_instance_t */
     void *instance;
@@ -1112,7 +1115,13 @@ wasm_runtime_destroy_exec_env(wasm_exec_env_t exec_env);
  * - exec_env
  * - exec_env->module_inst
  * - exec_env->module_inst->module
- * - with multi-module, the instances that have a function on the stack
+ * - with multi-module, the instances that have a function on the stack, and
+ *   their modules
+ *
+ * The module_offset of a frame is where the call that it waits for is in the
+ * bytes of the module, from the opcode on. It is WASM_NO_OFFSET in the
+ * innermost frame, which waits for no call, in the ones of native functions,
+ * and in the classic interpreter. func_offset is always WASM_NO_OFFSET.
  *
  * @param exec_env the execution environment that containes frames
  * @param buffer the buffer of size equal length * sizeof(wasm_frame_t) to copy

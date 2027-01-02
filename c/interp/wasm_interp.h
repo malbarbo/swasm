@@ -9,6 +9,14 @@
 
 #include "interp/wasm.h"
 
+/* Who reads the ip of a frame that waits for a function of another module */
+#if WASM_ENABLE_MULTI_MODULE != 0 \
+    && (WASM_ENABLE_GC != 0 || WASM_HAS_CALL_SITES != 0)
+#define WASM_HAS_IMPORT_CALL_IP 1
+#else
+#define WASM_HAS_IMPORT_CALL_IP 0
+#endif
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -41,15 +49,15 @@ typedef struct WASMInterpFrame {
     uint8 *ret_ip;
 #if WASM_ENABLE_GC != 0
     uint8 *frame_ref;
-#if WASM_ENABLE_MULTI_MODULE != 0
+#endif
+#if WASM_HAS_IMPORT_CALL_IP != 0
     /* The ip while the frame calls a function of another module, when ip is
        NULL */
     uint8 *import_call_ip;
 #endif
-#endif
     uint32 operand[1];
 #else /* else of WASM_ENABLE_FAST_INTERP != 0 */
-#if WASM_ENABLE_GC != 0 && WASM_ENABLE_MULTI_MODULE != 0
+#if WASM_HAS_IMPORT_CALL_IP != 0
     /* The ip while the frame calls a function of another module, when ip is
        NULL */
     uint8 *import_call_ip;
