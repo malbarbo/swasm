@@ -8505,6 +8505,14 @@ typedef struct LoaderInstr {
 } LoaderInstr;
 #endif
 
+/* Whether a tail call of a function to itself is EXT_OP_RESTART */
+#if WASM_ENABLE_FAST_INTERP != 0 && WASM_HAS_WIDE_OPCODES != 0 \
+    && WASM_ENABLE_TAIL_CALL != 0
+#define HAS_RESTART 1
+#else
+#define HAS_RESTART 0
+#endif
+
 #if WASM_ENABLE_FAST_INTERP != 0
 #if WASM_HAS_WIDE_OPCODES != 0 && UINTPTR_MAX == UINT64_MAX \
     && WASM_CPU_SUPPORTS_UNALIGNED_ADDR_ACCESS != 0
@@ -11855,6 +11863,111 @@ drop_frame_offset(WASMLoaderContext *ctx, uint32 cell_num)
     give_back_cells(ctx);
 }
 
+#if HAS_RESTART != 0
+/* The cells of the parameters that a tail call of a function to itself may
+   have; with more it is one like the others */
+#define MAX_RESTART_CELLS 64
+
+/* Whether the return_call of func_idx that func is at is a tail call to itself
+   that emit_restart can do. Past a branch the stack may not have the
+   arguments. */
+static bool
+can_restart(const WASMLoaderContext *ctx, const WASMModule *module,
+            const WASMFunction *func, uint32 func_idx)
+{
+    return !ctx->validate_only && !ctx->frame_csp[-1].is_stack_polymorphic
+           && func->param_cell_num <= MAX_RESTART_CELLS
+           && func_idx >= module->import_function_count
+           && module->functions[func_idx - module->import_function_count]
+                  == func;
+}
+
+static void
+emit_param_copy(WASMLoaderContext *loader_ctx, int16 src, int16 dst,
+                uint32 cell_num)
+{
+    emit_copy_label(loader_ctx, cell_num);
+    emit_operand(loader_ctx, src);
+    emit_operand(loader_ctx, dst);
+}
+
+/* Put in place of the last label a tail call of func to itself: a copy of each
+   argument that is not its own parameter already, then EXT_OP_RESTART. The
+   arguments are the top of the offset stack, and their types are checked.
+
+   The copies are parallel, as an argument may be a parameter that another one
+   writes. One that is a parameter has its type, and so the same cells: no two
+   overlap in part. */
+static bool
+emit_restart(WASMLoaderContext *loader_ctx, const WASMFunction *func,
+             WASMError *error)
+{
+    const WASMFuncType *type = func->func_type;
+    const int16 param_cell_num = (int16)func->param_cell_num;
+    const int16 *args = loader_ctx->frame_offset - param_cell_num;
+    /* By the first cell of each parameter: what goes there, which is the cell
+       itself if nothing is left to do; how many cells it takes; and how many
+       of the copies left read it */
+    int16 sources[MAX_RESTART_CELLS];
+    uint8 cell_nums[MAX_RESTART_CELLS], uses[MAX_RESTART_CELLS] = { 0 };
+    int16 cell, src, dst, spare;
+    uint32 i;
+
+    bh_assert(param_cell_num <= MAX_RESTART_CELLS);
+    for (i = 0, cell = 0; i < type->param_count; i++, cell += cell_nums[cell]) {
+        cell_nums[cell] = (uint8)wasm_value_type_cell_num(type->types[i]);
+        src = sources[cell] = args[cell];
+        if (src != cell && src >= 0 && src < param_cell_num)
+            uses[src]++;
+    }
+
+    skip_label();
+
+    /* A parameter that no copy reads can be written, and then maybe the one
+       that the copy read */
+    for (i = 0, cell = 0; i < type->param_count; i++, cell += cell_nums[cell]) {
+        for (dst = cell; sources[dst] != dst && uses[dst] == 0; dst = src) {
+            src = sources[dst];
+            emit_param_copy(loader_ctx, src, dst, cell_nums[dst]);
+            sources[dst] = dst;
+            if (src < 0 || src >= param_cell_num)
+                break;
+            uses[src]--;
+        }
+    }
+
+    /* Each one left is read by one copy: they are cycles, which take turns with
+       the cells after the arguments */
+    for (i = 0, cell = 0; i < type->param_count; i++, cell += cell_nums[cell]) {
+        if (sources[cell] == cell)
+            continue;
+        spare = next_operand_offset(loader_ctx, type->types[i]);
+        if (!reserve_dynamic_cells(loader_ctx, (uint32)spare + cell_nums[cell],
+                                   error))
+            return false;
+        emit_param_copy(loader_ctx, cell, spare, cell_nums[cell]);
+        for (dst = cell; (src = sources[dst]) != cell; dst = src) {
+            emit_param_copy(loader_ctx, src, dst, cell_nums[dst]);
+            sources[dst] = dst;
+        }
+        emit_param_copy(loader_ctx, spare, dst, cell_nums[dst]);
+        sources[dst] = dst;
+    }
+
+    emit_label(EXT_OP_RESTART);
+    emit_operand(loader_ctx, param_cell_num);
+    wasm_loader_emit_int16(loader_ctx, (int16)func->local_cell_num);
+    if (!add_code_ptr(loader_ctx, error))
+        return false;
+    wasm_loader_emit_ptr(loader_ctx, loader_ctx->code_compiled);
+
+    for (i = type->param_count; i > 0; i--)
+        drop_frame_offset(loader_ctx,
+                          wasm_value_type_cell_num(type->types[i - 1]));
+    return true;
+}
+#endif
+
 /* Emit, after the label of a call or return_call, what the function it calls
    takes in the code before the arguments */
 static void
@@ -15133,6 +15246,9 @@ re_scan:
             {
                 WASMFuncType *func_type;
                 int32 idx;
+#if HAS_RESTART != 0
+                bool restarts = false;
+#endif
 #if WASM_ENABLE_GC != 0
                 WASMRefType *ref_type;
                 int32 j;
@@ -15175,8 +15291,14 @@ re_scan:
                                 ->func_type;
 
 #if WASM_ENABLE_FAST_INTERP != 0
-                    emit_callee(loader_ctx, module, opcode, func_idx,
-                                func_type);
+#if HAS_RESTART != 0
+                    restarts =
+                        opcode == WASM_OP_RETURN_CALL
+                        && can_restart(loader_ctx, module, func, func_idx);
+                    if (!restarts)
+#endif
+                        emit_callee(loader_ctx, module, opcode, func_idx,
+                                    func_type);
 #endif
                 }
 
@@ -15196,7 +15318,10 @@ re_scan:
                         }
 #endif
 #if WASM_ENABLE_FAST_INTERP != 0
-                        POP_OFFSET_TYPE(func_type->types[idx]);
+#if HAS_RESTART != 0
+                        if (!restarts)
+#endif
+                            POP_OFFSET_TYPE(func_type->types[idx]);
 #endif
                         POP_TYPE(func_type->types[idx]);
                     }
@@ -15240,6 +15365,10 @@ re_scan:
                                                  func->func_type, error)) {
                         goto fail;
                     }
+#if HAS_RESTART != 0
+                    if (restarts && !emit_restart(loader_ctx, func, error))
+                        goto fail;
+#endif
                     RESET_STACK();
                     SET_CUR_BLOCK_STACK_POLYMORPHIC_STATE(true);
                 }

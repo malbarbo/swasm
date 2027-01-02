@@ -1213,6 +1213,26 @@ clear_locals(uint32 *dest, uint32 num)
     memset(dest + 8, 0, (num - 8) * sizeof(uint32));
 }
 
+#if WASM_ENABLE_REF_TYPES != 0 && WASM_ENABLE_GC == 0
+/* After clear_locals, as an externref or a funcref should be NULL_REF rather
+   than 0 */
+static inline void
+set_null_locals(uint32 *lp, const WASMFunction *func)
+{
+    const uint16 *offsets = func->local_offsets + func->func_type->param_count;
+    uint32 i;
+
+    for (i = 0; i < func->local_count; i++) {
+        if (func->local_types[i] == VALUE_TYPE_EXTERNREF
+            || func->local_types[i] == VALUE_TYPE_FUNCREF)
+            lp[offsets[i]] = NULL_REF;
+    }
+}
+#define SET_NULL_LOCALS(lp, func) set_null_locals(lp, func)
+#else
+#define SET_NULL_LOCALS(lp, func) (void)0
+#endif
+
 #if WASM_ENABLE_LAZY_TRANSLATION != 0
 /* Whether a function is translated already, read without the lock. Where a
    pointer cannot be read so, the load translates every function. */
@@ -7990,6 +8010,20 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
                 READ_WASM_CALLEE();
                 goto return_call_wasm_func;
             }
+
+            /* The arguments are in the parameters already, and the frame, the
+               constants and the memory are those of the next turn. What can
+               run the GC stores the ip, as in a loop. After the cells of the
+               locals comes the start of the code. */
+            HANDLE_OP(EXT_OP_RESTART)
+            {
+                clear_locals(frame_lp + LOAD_U16(frame_ip),
+                             LOAD_U16(frame_ip + sizeof(uint16)));
+                SET_NULL_LOCALS(frame_lp, frame->function->u.func);
+                frame_ip = (uint8 *)LOAD_PTR(frame_ip + 2 * sizeof(uint16));
+                CHECK_SUSPEND_FLAGS();
+                HANDLE_OP_END();
+            }
 #endif
 #endif
 
@@ -8021,6 +8055,7 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
         HANDLE_OP(WASM_OP_RETURN_CALL)
         HANDLE_OP(WASM_OP_RETURN_CALL_INDIRECT)
         HANDLE_OP(EXT_OP_RETURN_CALL_WASM)
+        HANDLE_OP(EXT_OP_RESTART)
 #endif
 #if WASM_ENABLE_SHARED_MEMORY == 0
         HANDLE_OP(WASM_OP_ATOMIC_PREFIX)
@@ -8248,11 +8283,6 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
 
     init_callee_frame:
     {
-#if WASM_ENABLE_REF_TYPES != 0 && WASM_ENABLE_GC == 0
-        const uint16 *offsets;
-        uint32 i;
-#endif
-
 #if WASM_ENABLE_LAZY_TRANSLATION != 0
         /* the caller translated it */
         bh_assert(IS_TRANSLATED(callee));
@@ -8269,16 +8299,7 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
         clear_locals(frame_lp + cur_func->param_cell_num,
                      callee->local_cell_num);
 
-#if WASM_ENABLE_REF_TYPES != 0 && WASM_ENABLE_GC == 0
-        /* externref/funcref should be NULL_REF rather than 0 */
-        offsets = callee->local_offsets + cur_func->param_count;
-        for (i = 0; i < callee->local_count; i++) {
-            if (callee->local_types[i] == VALUE_TYPE_EXTERNREF
-                || callee->local_types[i] == VALUE_TYPE_FUNCREF) {
-                *(frame_lp + offsets[i]) = NULL_REF;
-            }
-        }
-#endif
+        SET_NULL_LOCALS(frame_lp, callee);
 
 #if WASM_ENABLE_GC != 0
         /* frame->ip is used during GC root set enumeration, so we must

@@ -43,6 +43,7 @@ unit_test_copy_wasm_files(lazy_translation_test
         ${CMAKE_CURRENT_SOURCE_DIR}/wasm-apps/chain.wasm
         ${CMAKE_CURRENT_SOURCE_DIR}/wasm-apps/one_traverse.wasm
         ${CMAKE_CURRENT_SOURCE_DIR}/wasm-apps/params.wasm
+        ${CMAKE_CURRENT_SOURCE_DIR}/wasm-apps/self_tail_v128.wasm
         ${CMAKE_CURRENT_SOURCE_DIR}/wasm-apps/start_callees.wasm
         ${CMAKE_CURRENT_SOURCE_DIR}/wasm-apps/tail.wasm
         ${CMAKE_CURRENT_SOURCE_DIR}/wasm-apps/tail_args.wasm

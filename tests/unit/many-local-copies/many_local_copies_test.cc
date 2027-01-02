@@ -3,6 +3,8 @@
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
  */
 
+#include <algorithm>
+
 #include "module_bytes.h"
 #include "test_helper.h"
 #include "gtest/gtest.h"
@@ -43,17 +45,20 @@ dead_copies(uint32_t times)
     return body;
 }
 
-/* Call `run` of the module, loaded so that its function is translated at load
-   or on the call; return whether the load and the call succeeded, with its i32
-   result, or the low half of its i64, in result, and else the error */
+/* Call `run` of the module with args, which are i32, loaded so that its
+   function is translated at load or on the call; return whether the load and
+   the call succeeded, with its i32 result, or the low half of its i64, in
+   result, and else the error */
 static bool
 call_run(Bytes bytes, bool translate_at_load, uint32_t *result,
-         WASMError *error)
+         WASMError *error, const std::vector<uint32_t> &args_of_run)
 {
     LoadArgs args = {};
-    uint32_t argv[2] = { 0 };
+    std::vector<uint32_t> argv = args_of_run;
     bool ok = false;
 
+    /* room for an i64, the largest result */
+    argv.resize(std::max<size_t>(argv.size(), 2));
     args.wasm_binary_freeable = translate_at_load;
     wasm_module_t module = wasm_runtime_load_ex(
         bytes.data(), (uint32_t)bytes.size(), &args, error);
@@ -67,7 +72,7 @@ call_run(Bytes bytes, bool translate_at_load, uint32_t *result,
 
         ok = wasm_runtime_call_wasm(
             exec_env, wasm_runtime_lookup_function(inst, wasm_name_of("run")),
-            0, argv);
+            (uint32_t)args_of_run.size(), argv.data());
         if (!ok)
             snprintf(error->text, sizeof(error->text), "%s",
                      wasm_runtime_get_exception(inst));
@@ -81,12 +86,12 @@ call_run(Bytes bytes, bool translate_at_load, uint32_t *result,
 
 /* The result of `run`, which must succeed */
 static uint32_t
-run(Bytes bytes, bool translate_at_load)
+run(Bytes bytes, bool translate_at_load, const std::vector<uint32_t> &args = {})
 {
     WASMError error = {};
     uint32_t result = 0;
 
-    EXPECT_TRUE(call_run(bytes, translate_at_load, &result, &error))
+    EXPECT_TRUE(call_run(bytes, translate_at_load, &result, &error, args))
         << error.text;
     return result;
 }
@@ -198,6 +203,52 @@ TEST_P(ManyLocalCopiesTest, LongFunctionThatFitsOnlyUnaligned)
     append(body, pairs_of_operands(count));
     EXPECT_EQ(run(module_with({}, { 0x7f }, { 0x7f, 0x7f }, body), GetParam()),
               count);
+}
+
+/* (func $run (param $n i32) (param $a i32) (param $b i32) (result i32)
+     (local i32)
+     the code of each_turn
+     (if (i32.eqz (local.get $n))
+       (then (return (i32.add (i32.mul (local.get $a) (i32.const 10))
+                              (local.get $b)))))
+     (return_call $run (i32.sub (local.get $n) (i32.const 1))
+       (local.get $b) (local.get $a))) */
+static Bytes
+self_tail_call(const Bytes &each_turn)
+{
+    Bytes body = each_turn;
+
+    append(body, { 0x20, 0x00, 0x45, 0x04, 0x40, 0x20, 0x01, 0x41, 0x0a,
+                   0x6c, 0x20, 0x02, 0x6a, 0x0f, 0x0b, 0x20, 0x00, 0x41,
+                   0x01, 0x6b, 0x20, 0x02, 0x20, 0x01, 0x12, 0x00 });
+    return module_with({ 0x7f, 0x7f, 0x7f }, { 0x7f }, { 0x7f }, body);
+}
+
+/* More copies of local 3 than an int16 addresses, so each argument of the tail
+   call has cells of its own */
+TEST_P(ManyLocalCopiesTest, SelfTailCallWithEachLocalGetCopied)
+{
+    Bytes each_turn;
+
+    append(each_turn, { 0x20, 0x03, 0x41, 0x01, 0x21, 0x03, 0x1a }, 33000);
+    Bytes m = self_tail_call(each_turn);
+    EXPECT_EQ(run(m, GetParam(), { 2, 1, 2 }), 12u);
+    EXPECT_EQ(run(m, GetParam(), { 3, 1, 2 }), 21u);
+}
+
+/* The targets of a br_table take more code than the buffer of the only traverse
+   of the fast interpreter has, so the function is traversed twice */
+TEST_P(ManyLocalCopiesTest, SelfTailCallInCodeThatIsMeasured)
+{
+    const uint32_t targets = 5000;
+    Bytes each_turn = { 0x02, 0x40, 0x20, 0x00, 0x0e };
+
+    append_leb(each_turn, targets);
+    append(each_turn, { 0x00 }, targets + 1);
+    append(each_turn, { 0x0b });
+    Bytes m = self_tail_call(each_turn);
+    EXPECT_EQ(run(m, GetParam(), { 2, 1, 2 }), 12u);
+    EXPECT_EQ(run(m, GetParam(), { 3, 1, 2 }), 21u);
 }
 
 INSTANTIATE_TEST_SUITE_P(Translation, ManyLocalCopiesTest, testing::Bool(),

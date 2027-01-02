@@ -10,6 +10,8 @@ if(NOT UNIT_TEST_SUITE_ENABLED)
   return()
 endif()
 
+set(SWASM_BUILD_TAIL_CALL 1)
+
 include(../unit_common.cmake)
 
 include_directories(${CMAKE_CURRENT_SOURCE_DIR})

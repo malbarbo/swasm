@@ -1,0 +1,211 @@
+;; Tail calls of a function to itself. The arguments are written as if at once,
+;; and each turn starts as a call does, with its locals at 0.
+
+(module
+  (type $s (struct (field i32)))
+
+  ;; two parameters change places, and $kept stays
+  (func $swap (export "swap") (param $n i32) (param $a i64) (param $b i64)
+              (param $kept f64) (result i64)
+    (if (i32.eqz (local.get $n))
+      (then (return (i64.add (i64.mul (local.get $a) (i64.const 10))
+                             (i64.add (local.get $b)
+                                      (i64.trunc_f64_s (local.get $kept)))))))
+    (return_call $swap (i32.sub (local.get $n) (i32.const 1))
+      (local.get $b) (local.get $a) (local.get $kept)))
+
+  ;; three rotate, and two others, of another size, change places
+  (func $rotate (export "rotate") (param $n i32) (param $a f64) (param $x i32)
+                (param $b f64) (param $y i32) (param $c f64) (result f64)
+    (if (i32.eqz (local.get $n))
+      (then (return
+        (f64.add (f64.add (f64.mul (local.get $a) (f64.const 10000))
+                          (f64.mul (local.get $b) (f64.const 1000)))
+                 (f64.add (f64.mul (local.get $c) (f64.const 100))
+                          (f64.convert_i32_s
+                            (i32.add (i32.mul (local.get $x) (i32.const 10))
+                                     (local.get $y))))))))
+    (return_call $rotate (i32.sub (local.get $n) (i32.const 1))
+      (local.get $b) (local.get $y) (local.get $c) (local.get $x)
+      (local.get $a)))
+
+  ;; a chain that ends at a parameter that two arguments read, and one of a
+  ;; cycle that an argument out of it reads too
+  (func $shared (export "shared") (param $n i32) (param $a i32) (param $b i32)
+                (param $c i32) (param $d i32) (param $e i32) (result i32)
+    (if (i32.eqz (local.get $n))
+      (then (return
+        (i32.add (i32.mul (local.get $a) (i32.const 10000))
+          (i32.add (i32.mul (local.get $b) (i32.const 1000))
+            (i32.add (i32.mul (local.get $c) (i32.const 100))
+              (i32.add (i32.mul (local.get $d) (i32.const 10))
+                       (local.get $e))))))))
+    (return_call $shared (i32.sub (local.get $n) (i32.const 1))
+      (local.get $b) (local.get $a) (local.get $a) (local.get $c)
+      (local.get $c)))
+
+  ;; from a constant, a local that is not a parameter, the value that a
+  ;; parameter had, and an expression
+  (func $kinds (export "kinds") (param $n i32) (param $a i64) (param $b i64)
+               (param $c i64) (param $d i64) (result i64)
+    (local $l i64)
+    (if (i32.eqz (local.get $n))
+      (then (return
+        (i64.add (i64.mul (local.get $a) (i64.const 1000))
+          (i64.add (i64.mul (local.get $b) (i64.const 100))
+            (i64.add (i64.mul (local.get $c) (i64.const 10))
+                     (local.get $d)))))))
+    (local.set $l (i64.add (local.get $l) (i64.const 2)))
+    (i32.sub (local.get $n) (i32.const 1))
+    (i64.const 1)
+    (local.get $l)
+    (local.get $d)
+    (local.set $d (i64.const 50))
+    (i64.sub (local.get $d) (i64.const 46))
+    (return_call $kinds))
+
+  ;; the locals are 0 and null in each turn
+  (func $locals (export "locals") (param $n i32) (param $sum i32) (result i32)
+    (local $i i32) (local $r (ref null $s)) (local $w i64) (local $f f64)
+    (local $v (ref null $s)) (local $x externref)
+    (if (i32.eqz (local.get $n)) (then (return (local.get $sum))))
+    (if (i32.or (local.get $i)
+          (i32.or (i64.ne (local.get $w) (i64.const 0))
+                  (f64.ne (local.get $f) (f64.const 0))))
+      (then (return (i32.const -1))))
+    (if (i32.eqz (i32.and (ref.is_null (local.get $r))
+          (i32.and (ref.is_null (local.get $v)) (ref.is_null (local.get $x)))))
+      (then (return (i32.const -2))))
+    (local.set $i (i32.const 7))
+    (local.set $w (i64.const -1))
+    (local.set $f (f64.const 1))
+    (local.set $r (struct.new $s (i32.const 1)))
+    (local.set $v (local.get $r))
+    (local.set $x (extern.convert_any (local.get $r)))
+    (return_call $locals (i32.sub (local.get $n) (i32.const 1))
+      (i32.add (local.get $sum) (struct.get $s 0 (local.get $v)))))
+
+  ;; references change places, with an object made in each turn
+  (func $refs (param $n i32) (param $a (ref $s)) (param $x i32)
+              (param $b (ref $s)) (param $c (ref null $s)) (result i32)
+    (local $new (ref null $s))
+    (if (i32.eqz (local.get $n))
+      (then (return
+        (i32.add (i32.mul (struct.get $s 0 (local.get $a)) (i32.const 10000))
+          (i32.add (i32.mul (struct.get $s 0 (local.get $b)) (i32.const 1000))
+                   (struct.get $s 0 (local.get $c)))))))
+    (local.set $new (struct.new $s (local.get $n)))
+    (return_call $refs (i32.sub (local.get $n) (i32.const 1))
+      (local.get $b) (local.get $x) (local.get $a) (local.get $new)))
+  (func (export "refs") (param i32) (result i32)
+    (call $refs (local.get 0) (struct.new $s (i32.const 1)) (i32.const 0)
+      (struct.new $s (i32.const 2)) (ref.null $s)))
+
+  ;; no parameter
+  (global $g (mut i32) (i32.const 0))
+  (func $none (export "none") (result i32) (local $l i32)
+    (if (i32.ge_u (global.get $g) (i32.const 1000000))
+      (then (return (local.get $l))))
+    (local.set $l (i32.const 1))
+    (global.set $g (i32.add (global.get $g) (i32.const 1)))
+    (return_call $none))
+
+  ;; in a block, a loop and an if, which have values of their own below
+  (func $blocks (export "blocks") (param $n i32) (param $a i32) (param $b i32)
+                (result i32)
+    (i32.add (i32.const 1)
+      (block (result i32)
+        (i32.const 5)
+        (loop (result i32)
+          (if (result i32) (local.get $n)
+            (then
+              (i32.const 6)
+              (return_call $blocks (i32.sub (local.get $n) (i32.const 1))
+                (local.get $b) (i32.add (local.get $a) (i32.const 1))))
+            (else (i32.sub (local.get $a) (local.get $b)))))
+        (i32.add))))
+
+  ;; after a branch, where the stack has any type
+  (func $dead (export "dead") (param $n i32) (param $a i64) (result i32)
+    (block
+      (br_if 0 (i32.eqz (local.get $n)))
+      (return_call $dead (i32.sub (local.get $n) (i32.const 1))
+        (local.get $a))
+      (i64.const 1)
+      (return_call $dead))
+    (i32.const 3)
+    (return)
+    (return_call $dead))
+
+  ;; 40 parameters of two cells
+  (func $many (export "many") (param $n i64)
+      (param i64 i64 i64 i64 i64 i64 i64 i64 i64 i64 i64 i64 i64)
+      (param i64 i64 i64 i64 i64 i64 i64 i64 i64 i64 i64 i64 i64)
+      (param i64 i64 i64 i64 i64 i64 i64 i64 i64 i64 i64 i64 i64)
+      (result i64)
+    (if (i64.eqz (local.get $n)) (then (return
+      (i64.add (i64.mul (local.get 1) (i64.const 100)) (local.get 39)))))
+    (return_call $many (i64.sub (local.get $n) (i64.const 1))
+      (local.get 2) (local.get 3) (local.get 4) (local.get 5) (local.get 6)
+      (local.get 7) (local.get 8) (local.get 9) (local.get 10) (local.get 11)
+      (local.get 12) (local.get 13) (local.get 14) (local.get 15)
+      (local.get 16) (local.get 17) (local.get 18) (local.get 19)
+      (local.get 20) (local.get 21) (local.get 22) (local.get 23)
+      (local.get 24) (local.get 25) (local.get 26) (local.get 27)
+      (local.get 28) (local.get 29) (local.get 30) (local.get 31)
+      (local.get 32) (local.get 33) (local.get 34) (local.get 35)
+      (local.get 36) (local.get 37) (local.get 38) (local.get 39)
+      (local.get 1)))
+  (func (export "many_rotations") (param i64) (result i64)
+    (call $many (local.get 0)
+      (i64.const 1) (i64.const 2) (i64.const 3) (i64.const 4) (i64.const 5)
+      (i64.const 6) (i64.const 7) (i64.const 8) (i64.const 9) (i64.const 10)
+      (i64.const 11) (i64.const 12) (i64.const 13) (i64.const 14)
+      (i64.const 15) (i64.const 16) (i64.const 17) (i64.const 18)
+      (i64.const 19) (i64.const 20) (i64.const 21) (i64.const 22)
+      (i64.const 23) (i64.const 24) (i64.const 25) (i64.const 26)
+      (i64.const 27) (i64.const 28) (i64.const 29) (i64.const 30)
+      (i64.const 31) (i64.const 32) (i64.const 33) (i64.const 34)
+      (i64.const 35) (i64.const 36) (i64.const 37) (i64.const 38)
+      (i64.const 39)))
+
+  ;; the memory that a turn grows is the one of the next
+  (memory 1)
+  (func $grow (export "grow") (param $n i32) (result i32)
+    (if (i32.eqz (local.get $n))
+      (then (return (i32.load (i32.sub (i32.mul (memory.size) (i32.const 65536))
+                                       (i32.const 4))))))
+    (drop (memory.grow (i32.const 1)))
+    (i32.store (i32.sub (i32.mul (memory.size) (i32.const 65536)) (i32.const 4))
+      (local.get $n))
+    (return_call $grow (i32.sub (local.get $n) (i32.const 1)))))
+
+(assert_return (invoke "swap" (i32.const 0) (i64.const 1) (i64.const 2) (f64.const 300)) (i64.const 312))
+(assert_return (invoke "swap" (i32.const 1) (i64.const 1) (i64.const 2) (f64.const 300)) (i64.const 321))
+(assert_return (invoke "swap" (i32.const 10000000) (i64.const 1) (i64.const 2) (f64.const 300)) (i64.const 312))
+(assert_return (invoke "rotate" (i32.const 1) (f64.const 1) (i32.const 4) (f64.const 2) (i32.const 5) (f64.const 3)) (f64.const 23154))
+(assert_return (invoke "rotate" (i32.const 5) (f64.const 1) (i32.const 4) (f64.const 2) (i32.const 5) (f64.const 3)) (f64.const 31254))
+(assert_return (invoke "shared" (i32.const 1) (i32.const 1) (i32.const 2) (i32.const 3) (i32.const 4) (i32.const 5)) (i32.const 21133))
+(assert_return (invoke "shared" (i32.const 2) (i32.const 1) (i32.const 2) (i32.const 3) (i32.const 4) (i32.const 5)) (i32.const 12211))
+(assert_return (invoke "kinds" (i32.const 1) (i64.const 9) (i64.const 9) (i64.const 9) (i64.const 7)) (i64.const 1274))
+(assert_return (invoke "kinds" (i32.const 3) (i64.const 9) (i64.const 9) (i64.const 9) (i64.const 7)) (i64.const 1244))
+(assert_return (invoke "locals" (i32.const 100000) (i32.const 0)) (i32.const 100000))
+(assert_return (invoke "refs" (i32.const 1)) (i32.const 21001))
+(assert_return (invoke "refs" (i32.const 1000)) (i32.const 12001))
+(assert_return (invoke "none") (i32.const 0))
+(assert_return (invoke "blocks" (i32.const 0) (i32.const 9) (i32.const 2)) (i32.const 13))
+(assert_return (invoke "blocks" (i32.const 3) (i32.const 9) (i32.const 2)) (i32.const -2))
+(assert_return (invoke "dead" (i32.const 3) (i64.const 2)) (i32.const 3))
+(assert_return (invoke "many_rotations" (i64.const 0)) (i64.const 139))
+(assert_return (invoke "many_rotations" (i64.const 40)) (i64.const 201))
+(assert_return (invoke "grow" (i32.const 5)) (i32.const 1))
+
+(assert_invalid
+  (module (func $f (param i32 i64) (return_call $f (i64.const 1) (i32.const 1))))
+  "type mismatch")
+(assert_invalid
+  (module (func $f (param i32 i64) (i64.const 1) (return_call $f)))
+  "type mismatch")
+(assert_invalid
+  (module (func $f (param i32) (i32.const 1) (block (return_call $f))))
+  "type mismatch")

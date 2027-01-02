@@ -1108,9 +1108,11 @@ typedef enum WASMCatchKind {
 #if WASM_HAS_WIDE_OPCODES != 0
 /* COPY_Ixx_Ixx: two copies of one or two cells, in the order emit_copy_label
    counts on. CALL_WASM and RETURN_CALL_WASM fuse nothing: a call of a function
-   that is not an import, whose WASMFunction is in the code. COPY_AND_BR: an
-   EXT_OP_COPY_STACK_TOP or _I64, then a jump, which is also a br of one value.
-   BR_IF_I32_NEZ: a br_if without values and with no test joined to it.
+   that is not an import, whose WASMFunction is in the code. RESTART: the end of
+   a tail call of a function to itself, after the copies of its arguments.
+   COPY_AND_BR: an EXT_OP_COPY_STACK_TOP or _I64, then a jump, which is also a
+   br of one value. BR_IF_I32_NEZ: a br_if without values and with no test
+   joined to it.
    I32_AND_EQZ: an i32.and, then an i32.eqz. I32_SHR_U_AND: an i32.shr_u, then
    an i32.and. BR_IF_ has only the target after its operands,
    BR_IF_WITH_VALUES_ the whole branch info. */
@@ -1121,6 +1123,7 @@ typedef enum WASMCatchKind {
     V(EXT_OP_COPY_I64_I64)                          \
     V(EXT_OP_CALL_WASM)                             \
     V(EXT_OP_RETURN_CALL_WASM)                      \
+    V(EXT_OP_RESTART)                               \
     V(EXT_OP_COPY_AND_BR)                           \
     V(EXT_OP_COPY_AND_BR_I64)                       \
     V(EXT_OP_BR_IF_I32_NEZ)                         \

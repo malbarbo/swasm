@@ -700,6 +700,14 @@ TEST_F(LazyTranslationTest, a_v128_is_copied_whole)
     returns("v128.wasm",
             { { "block", 0, 2 }, { "select", 0, 4 }, { "select", 1, 2 } });
 }
+
+TEST_F(LazyTranslationTest, a_self_tail_call_exchanges_v128_parameters)
+{
+    returns("self_tail_v128.wasm", { { "low", 1, 542311 },
+                                     { "high", 1, 546754 },
+                                     { "high", 2, 457564 },
+                                     { "low", 1000000, 452311 } });
+}
 #endif
 
 /* The load leaves no EH table to a function that may never be called */
