@@ -178,6 +178,19 @@ revision.
 "The cost" again with the final code, and `run.py measure`, which should not change, as the loop is
 the same.
 
+After steps 1 and 2, the least of 6 runs of the same program, before and after:
+
+| `All.wasm` | instructions | memory |
+| --- | --- | --- |
+| translated at the first call | 2,441 to 2,460 million (0.8%) | 135.3 to 136.4 MB |
+| translated as a whole | 5,168 to 5,266 million (1.9%) | 216.2 to 222.3 MB |
+
+`WASMFunction` gets 8 bytes and not 16, as the count is in a hole of the structure. The 16 programs
+of `run.py measure`, with multi-module and the copy of the stack, have the same instructions, but
+for the load, which takes 6 million more in the ones of Java, 0.6% of `java.none`. The programs of
+`accept.py` need the two options too in a debug build for the assertion of the calls to be there,
+and it holds for the 951 of them.
+
 ## Decisions
 
 Taken by the user:
