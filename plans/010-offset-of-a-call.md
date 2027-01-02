@@ -1,6 +1,6 @@
 # The offset of each call in a trap
 
-Status: reviewed
+Status: in progress, from 9790c929
 
 Reviewed, by a subagent, which checked each claim against the code at `fa5d657d` and wrote a
 prototype of steps 1 and 2 in a worktree outside the repository, and of steps 3 and 4 in copies of
