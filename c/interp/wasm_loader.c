@@ -10268,10 +10268,11 @@ get_code_offset(const WASMLoaderContext *ctx)
 }
 
 #if WASM_HAS_CALL_SITES != 0
-/* Keep the call whose opcode is at offset in the code of the function, and
-   whose operands were the last ones emitted */
+/* Keep the call of the function whose opcode is at opcode, and whose operands
+   were the last ones emitted */
 static bool
-add_call_site(WASMLoaderContext *ctx, uint32 offset, WASMError *error)
+add_call_site(WASMLoaderContext *ctx, const WASMFunction *func,
+              const uint8 *opcode, WASMError *error)
 {
     WASMCallSite *site;
 
@@ -10280,7 +10281,9 @@ add_call_site(WASMLoaderContext *ctx, uint32 offset, WASMError *error)
     GROW_ARRAY(ctx->call_sites, ctx->call_site_count, ctx->call_site_max, 4);
     site = ctx->call_sites + ctx->call_site_count++;
     site->code_end = get_code_offset(ctx);
-    site->offset = offset;
+    site->offset = (uint32)(opcode - func->code);
+    bh_assert(*opcode == WASM_OP_CALL || *opcode == WASM_OP_CALL_INDIRECT
+              || *opcode == WASM_OP_CALL_REF);
     bh_assert(ctx->call_site_count == 1 || site[-1].code_end < site->code_end);
     return true;
 fail:
@@ -15219,8 +15222,7 @@ re_scan:
 #endif
                     }
 #if WASM_HAS_CALL_SITES != 0
-                    if (!add_call_site(loader_ctx,
-                                       (uint32)(p_org - 1 - func->code), error))
+                    if (!add_call_site(loader_ctx, func, p_org - 1, error))
                         goto fail;
 #endif
 #if WASM_ENABLE_TAIL_CALL != 0 || WASM_ENABLE_GC != 0
@@ -15374,8 +15376,7 @@ re_scan:
 #endif
                     }
 #if WASM_HAS_CALL_SITES != 0
-                    if (!add_call_site(loader_ctx,
-                                       (uint32)(p_org - 1 - func->code), error))
+                    if (!add_call_site(loader_ctx, func, p_org - 1, error))
                         goto fail;
 #endif
 #if WASM_ENABLE_TAIL_CALL != 0

@@ -1738,27 +1738,12 @@ static void **global_handle_table;
     } while (0)
 #endif
 
-#if WASM_HAS_CALL_SITES != 0 && BH_DEBUG != 0
-/* Whether the loader kept the call that the ip of the frame is at the end of */
-static bool
-is_at_call_site(const WASMInterpFrame *frame)
-{
-    const WASMFunction *func = frame->function->u.func;
-    const WASMCallSite *site =
-        wasm_find_call_site(func, (uint32)(frame->ip - func->code_compiled));
-
-    if (!site)
-        return false;
-    switch (func->code[site->offset]) {
-        case WASM_OP_CALL:
-        case WASM_OP_CALL_INDIRECT:
-        case WASM_OP_CALL_REF:
-            return true;
-        default:
-            return false;
-    }
-}
-#define ASSERT_CALL_SITE(frame) bh_assert(is_at_call_site(frame))
+#if WASM_HAS_CALL_SITES != 0
+/* The loader kept the call that the ip of the frame is at the end of */
+#define ASSERT_CALL_SITE(frame)    \
+    bh_assert(wasm_find_call_site( \
+        (frame)->function->u.func, \
+        (uint32)((frame)->ip - (frame)->function->u.func->code_compiled)))
 #else
 #define ASSERT_CALL_SITE(frame) (void)0
 #endif
