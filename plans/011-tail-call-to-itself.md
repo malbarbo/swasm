@@ -18,7 +18,10 @@ What changed in the plan: the chosen option, which was the first; the stop, the 
 memory and the exceptions, which need less than the draft said; the limit of parameters; the code
 past a branch; the numbers, which are of today's code; what option 5 gives; and "Tests". Not tried:
 `--test-gc 97` on the programs of jwonder, which did not end in six minutes, the coverage, the
-fuzzers, `fast-threads`, AArch64, Windows and macOS.
+fuzzers, `fast-threads`, Windows and macOS.
+
+The user approved the plan, to start after plan 010, and asked for the test on a phone. The
+prototype ran there, see "On a phone".
 
 ## Goal
 
@@ -130,6 +133,24 @@ one with a `br_table` of thousands of targets, and one with the copies of `local
 At the end, `check.py --sanitize`, which sees the read past a branch, and
 `accept.py run --test-gc 97`, as the roots of the collector move.
 
+### On a phone
+
+AArch64 is run on a phone with Android, by `adb`, and not only under qemu: the build of the shell
+`.#aarch64` is static, and runs there as it is. At the end of the work, with the final code:
+
+1. `cargo test --release --target aarch64-unknown-linux-musl --tests --no-run`, then `adb push` of
+   the three executables to a directory of their own in `/data/local/tmp`, run with `TMPDIR` in it.
+2. `tests/runner/main.c`, built by the compiler of that shell with `libswasm.a` of the crate
+   (`SWASM_SPEC_TEST=1`) and the definitions of `c/crate.txt`. `runtest.py --no-pty --interpreter`
+   takes a script that pushes each `.wasm` and calls the runner with `adb shell -T`. The cases are the
+   two new ones and `return_call` of the suite.
+3. The programs of "Measurements", before and after, on the fastest core (`taskset`).
+4. The directory in the phone is removed.
+
+With the prototype, the three cases pass, and one with a wrong value fails. Of the 144 tests of the
+crate 140 pass. The other four need what the phone does not have: two read files of the repository,
+and two make a hard link, which Android refuses to the shell.
+
 ## Measurements
 
 The library of the crate, in the release profile of sgleam, before and after, on one performance
@@ -160,6 +181,16 @@ all of them takes 218 ms.
 The six loads of Java and the five of Python have the same instructions, to 0.03%, and their cycles
 move by at most 1%, up and down, but for one of 2.5% in one of the builds. Measure again with the
 final code.
+
+On the phone, the time of the process on the fastest core, the least of 7 runs that take turns, less
+an empty program:
+
+| program | before | after | loop, before and after |
+| --- | --- | --- | --- |
+| 2,000 products, 7 parameters | 1,109 ms | 938 ms | 844 and 889 ms |
+| 10 million turns, 4 parameters | 542 ms | 417 ms | 413 and 411 ms |
+
+The loop has the same code in both builds, so its 5% is what a build or the noise moves.
 
 ## Decisions
 
