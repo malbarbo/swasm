@@ -1,6 +1,6 @@
 # A tail call of a function to itself
 
-Status: reviewed
+Status: in progress, from 4a0728c4
 
 Reviewed, by a subagent, which checked each claim against the code at `33df20e3` and wrote a
 prototype of steps 1 and 2 in a worktree outside the repository, and smaller ones of options 1 and 5
