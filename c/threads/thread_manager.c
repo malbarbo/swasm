@@ -437,24 +437,35 @@ wasm_cluster_del_exec_env(WASMCluster *cluster, WASMExecEnv *exec_env)
     return wasm_cluster_del_exec_env_internal(cluster, exec_env, true);
 }
 
+/* Find an exec_env that runs in the instance, and lock its cluster and the list
+   of clusters, with which it is not deleted: unlock_cluster ends both. Gives
+   NULL, and locks nothing, if there is none. */
 static WASMExecEnv *
-wasm_cluster_search_exec_env(WASMCluster *cluster,
-                             WASMModuleInstanceCommon *module_inst)
+lock_exec_env_of(const WASMModuleInstanceCommon *module_inst)
 {
-    WASMExecEnv *node = NULL;
+    WASMCluster *cluster;
+    WASMExecEnv *exec_env;
 
-    os_mutex_lock(&cluster->lock);
-    node = bh_list_first_elem(&cluster->exec_env_list);
-    while (node) {
-        if (node->module_inst == module_inst) {
-            os_mutex_unlock(&cluster->lock);
-            return node;
+    os_mutex_lock(&cluster_list_lock);
+    for (cluster = bh_list_first_elem(cluster_list); cluster;
+         cluster = bh_list_elem_next(cluster)) {
+        os_mutex_lock(&cluster->lock);
+        for (exec_env = bh_list_first_elem(&cluster->exec_env_list); exec_env;
+             exec_env = bh_list_elem_next(exec_env)) {
+            if (exec_env->module_inst == module_inst)
+                return exec_env;
         }
-        node = bh_list_elem_next(node);
+        os_mutex_unlock(&cluster->lock);
     }
-
-    os_mutex_unlock(&cluster->lock);
+    os_mutex_unlock(&cluster_list_lock);
     return NULL;
+}
+
+static void
+unlock_cluster(WASMCluster *cluster)
+{
+    os_mutex_unlock(&cluster->lock);
+    os_mutex_unlock(&cluster_list_lock);
 }
 
 /* search the global cluster list to find if the given
@@ -462,22 +473,11 @@ wasm_cluster_search_exec_env(WASMCluster *cluster,
 WASMExecEnv *
 wasm_clusters_search_exec_env(WASMModuleInstanceCommon *module_inst)
 {
-    WASMCluster *cluster = NULL;
-    WASMExecEnv *exec_env = NULL;
+    WASMExecEnv *exec_env = lock_exec_env_of(module_inst);
 
-    os_mutex_lock(&cluster_list_lock);
-    cluster = bh_list_first_elem(cluster_list);
-    while (cluster) {
-        exec_env = wasm_cluster_search_exec_env(cluster, module_inst);
-        if (exec_env) {
-            os_mutex_unlock(&cluster_list_lock);
-            return exec_env;
-        }
-        cluster = bh_list_elem_next(cluster);
-    }
-
-    os_mutex_unlock(&cluster_list_lock);
-    return NULL;
+    if (exec_env)
+        unlock_cluster(exec_env->cluster);
+    return exec_env;
 }
 
 WASMExecEnv *
@@ -1256,22 +1256,25 @@ keep_exception_frames(WASMCluster *cluster, WASMExecEnv *exec_env)
 }
 #endif
 
-void
-wasm_cluster_set_exception(WASMExecEnv *exec_env,
-                           const WASMException *exception)
+bool
+wasm_clusters_set_exception(WASMModuleInstanceCommon *module_inst,
+                            const WASMException *exception)
 {
-    WASMCluster *cluster = wasm_exec_env_get_cluster(exec_env);
-    bh_assert(cluster);
+    WASMExecEnv *exec_env = lock_exec_env_of(module_inst);
+    WASMCluster *cluster;
 
-    os_mutex_lock(&cluster->lock);
+    if (!exec_env)
+        return false;
+    cluster = exec_env->cluster;
 #if WASM_ENABLE_DUMP_CALL_STACK != 0
     if (exception->id != WASM_EXCE_NONE)
         keep_exception_frames(cluster, exec_env);
 #endif
     spread_exception(cluster, exception, WASM_SUSPEND_FLAG_TRAP);
-    os_mutex_unlock(&cluster->lock);
+    unlock_cluster(cluster);
     if (exception->id != WASM_EXCE_NONE)
         wake_ended_threads(is_in_cluster, cluster);
+    return true;
 }
 
 typedef bool (*exec_env_test)(const WASMExecEnv *exec_env,
@@ -1370,22 +1373,16 @@ void
 wasm_cluster_spread_custom_data(WASMModuleInstanceCommon *module_inst,
                                 void *custom_data)
 {
-    WASMExecEnv *exec_env = wasm_clusters_search_exec_env(module_inst);
+    WASMExecEnv *exec_env = lock_exec_env_of(module_inst);
 
     if (exec_env == NULL) {
         /* Maybe threads have not been started yet. */
         wasm_runtime_set_custom_data_internal(module_inst, custom_data);
     }
     else {
-        WASMCluster *cluster;
-
-        cluster = wasm_exec_env_get_cluster(exec_env);
-        bh_assert(cluster);
-
-        os_mutex_lock(&cluster->lock);
-        traverse_list(&cluster->exec_env_list, set_custom_data_visitor,
-                      custom_data);
-        os_mutex_unlock(&cluster->lock);
+        traverse_list(&exec_env->cluster->exec_env_list,
+                      set_custom_data_visitor, custom_data);
+        unlock_cluster(exec_env->cluster);
     }
 }
 
@@ -1409,24 +1406,18 @@ void
 wasm_cluster_set_context(WASMModuleInstanceCommon *module_inst, void *key,
                          void *ctx)
 {
-    WASMExecEnv *exec_env = wasm_clusters_search_exec_env(module_inst);
+    WASMExecEnv *exec_env = lock_exec_env_of(module_inst);
 
     if (exec_env == NULL) {
         /* Maybe threads have not been started yet. */
         wasm_runtime_set_context(module_inst, key, ctx);
     }
     else {
-        WASMCluster *cluster;
-        struct inst_set_context_data data;
-        data.key = key;
-        data.ctx = ctx;
+        struct inst_set_context_data data = { key, ctx };
 
-        cluster = wasm_exec_env_get_cluster(exec_env);
-        bh_assert(cluster);
-
-        os_mutex_lock(&cluster->lock);
-        traverse_list(&cluster->exec_env_list, set_context_visitor, &data);
-        os_mutex_unlock(&cluster->lock);
+        traverse_list(&exec_env->cluster->exec_env_list, set_context_visitor,
+                      &data);
+        unlock_cluster(exec_env->cluster);
     }
 }
 #endif /* WASM_ENABLE_MODULE_INST_CONTEXT != 0 */

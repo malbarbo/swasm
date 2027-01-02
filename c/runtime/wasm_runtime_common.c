@@ -2786,12 +2786,9 @@ spread_exception(WASMModuleInstance *module_inst,
                  const WASMException *exception)
 {
 #if WASM_ENABLE_THREAD_MGR != 0
-    WASMExecEnv *exec_env =
-        wasm_clusters_search_exec_env((WASMModuleInstanceCommon *)module_inst);
-    if (exec_env) {
-        wasm_cluster_set_exception(exec_env, exception);
+    if (wasm_clusters_set_exception((WASMModuleInstanceCommon *)module_inst,
+                                    exception))
         return;
-    }
 #endif
     wasm_store_exception(module_inst, exception);
 }

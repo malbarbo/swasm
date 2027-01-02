@@ -612,6 +612,72 @@ TEST_F(StopThreadsTest, AnExceptionKeepsNoFramesOfAnotherThread)
     thread.join();
 }
 
+/* What the host gives to the threads of an instance goes to none that was
+   deleted. The blocks are of the system, so ASan sees a read of a freed one. */
+class SpreadTest : public testing::Test
+{
+  protected:
+    void SetUp() override
+    {
+        RuntimeInitArgs args = {};
+
+        args.mem_alloc_type = Alloc_With_System_Allocator;
+        ASSERT_TRUE(wasm_runtime_full_init(&args));
+        loaded.reset(
+            new LoadedModule({ 0x00, 'a', 's', 'm', 0x01, 0x00, 0x00, 0x00 }));
+        ASSERT_TRUE(loaded->instantiate(STACK_SIZE));
+        inst = loaded->inst;
+    }
+
+    void TearDown() override
+    {
+        loaded.reset();
+        wasm_runtime_destroy();
+    }
+
+    /* Calls spread while another thread makes exec_envs and deletes them */
+    void while_exec_envs_go(std::function<void()> spread)
+    {
+        std::atomic<bool> gone{ false };
+        std::thread thread([&] {
+            for (int i = 0; i < 20000; i++)
+                wasm_runtime_destroy_exec_env(
+                    wasm_runtime_create_exec_env(inst, STACK_SIZE));
+            gone = true;
+        });
+
+        while (!gone)
+            spread();
+        thread.join();
+    }
+
+    std::unique_ptr<LoadedModule> loaded;
+    wasm_module_inst_t inst = nullptr;
+};
+
+TEST_F(SpreadTest, AnExceptionWhileExecEnvsGo)
+{
+    while_exec_envs_go([this] { wasm_runtime_set_exception(inst, "a test"); });
+    EXPECT_EQ("Exception: a test", loaded->exception());
+}
+
+TEST_F(SpreadTest, CustomDataWhileExecEnvsGo)
+{
+    while_exec_envs_go([this] { wasm_runtime_set_custom_data(inst, this); });
+    EXPECT_EQ(this, wasm_runtime_get_custom_data(inst));
+}
+
+TEST_F(SpreadTest, AContextWhileExecEnvsGo)
+{
+    void *key = wasm_runtime_create_context_key(nullptr);
+
+    ASSERT_NE(nullptr, key);
+    while_exec_envs_go(
+        [&] { wasm_runtime_set_context_spread(inst, key, this); });
+    EXPECT_EQ(this, wasm_runtime_get_context(inst, key));
+    wasm_runtime_destroy_context_key(key);
+}
+
 /* Threads of the cluster of an instance, which end when they are told to */
 class ClusterThreadsTest : public FailingAllocTest
 {
