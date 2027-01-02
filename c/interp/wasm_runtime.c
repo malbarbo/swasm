@@ -2584,9 +2584,9 @@ restore_module_inst(WASMExecEnv *exec_env, WASMModuleInstance *module_inst,
 #endif
 }
 
-/* Calls a function of the module that allocates or frees, in exec_env, or in
-   the one that it finds or makes if it is NULL, and then second_func, if there
-   is one, with the result as its argument */
+/* Calls a function of the module that allocates or frees, in exec_env, and then
+   second_func, if there is one, with the result as its argument. If exec_env is
+   NULL, it is the one that this thread runs, or one only for the call. */
 static bool
 call_heap_function(WASMModuleInstance *module_inst, WASMExecEnv *exec_env,
                    WASMFunctionInstance *func,
@@ -2614,9 +2614,10 @@ call_heap_function(WASMModuleInstance *module_inst, WASMExecEnv *exec_env,
         exec_env = exec_env_tls;
 #endif
 #if WASM_ENABLE_THREAD_MGR != 0
-        if (!exec_env)
-            exec_env = wasm_clusters_search_exec_env(
-                (WASMModuleInstanceCommon *)module_inst);
+        if (!exec_env
+            && !wasm_clusters_find_exec_env_to_call(
+                (WASMModuleInstanceCommon *)module_inst, &exec_env))
+            return false;
 #endif
         if (!exec_env) {
             if (!(exec_env = exec_env_created = wasm_exec_env_create(

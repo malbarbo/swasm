@@ -288,6 +288,68 @@ TEST_F(StopThreadsTest, TheHostAllocatesOnlyWithANewExecEnv)
     wasm_runtime_destroy_exec_env(other);
 }
 
+/* They run on the stack of the thread that calls them, and not on the one of an
+   exec_env that runs in another */
+TEST_F(StopThreadsTest, TheHostAllocatesWhileAnotherThreadRuns)
+{
+    /* malloc calls the host, and gives 16 */
+    ASSERT_NO_FATAL_FAILURE(start(module_bytes({ 0x10, 0x00, 0x41, 0x10 })));
+    const std::thread::id here = std::this_thread::get_id();
+    std::promise<void> in_host, go_on;
+    wasm_exec_env_t allocates = nullptr;
+
+    on_host = [&](wasm_exec_env_t env) {
+        if (std::this_thread::get_id() == here) {
+            allocates = env;
+            return;
+        }
+        in_host.set_value();
+        go_on.get_future().wait();
+    };
+    std::thread thread([this] {
+        ASSERT_TRUE(wasm_runtime_init_thread_env());
+        EXPECT_EQ("", call(exec_env, "after_host"));
+        EXPECT_EQ(7u, result);
+        wasm_runtime_destroy_thread_env();
+    });
+    in_host.get_future().wait();
+    const WASMInterpFrame *frame = wasm_exec_env_get_cur_frame(exec_env);
+
+    EXPECT_EQ(16u, wasm_runtime_module_malloc(inst, 8, nullptr));
+    EXPECT_NE(nullptr, allocates);
+    EXPECT_NE(exec_env, allocates);
+    wasm_runtime_module_free(inst, 16);
+    EXPECT_EQ(frame, wasm_exec_env_get_cur_frame(exec_env));
+    go_on.set_value();
+    thread.join();
+}
+
+/* The function of the host has no exec_env to give, and the one of its call is
+   found */
+TEST_F(StopThreadsTest, AFunctionOfTheHostAllocatesOnItsStack)
+{
+    ASSERT_NO_FATAL_FAILURE(start(module_bytes({ 0x10, 0x00, 0x41, 0x10 })));
+    std::vector<wasm_exec_env_t> running;
+
+    on_host = [&](wasm_exec_env_t env) {
+        running.push_back(env);
+        if (running.size() == 1) {
+            EXPECT_EQ(16u, wasm_runtime_module_malloc(inst, 8, nullptr));
+        }
+    };
+    EXPECT_EQ("", call(exec_env, "after_host"));
+    EXPECT_EQ(7u, result);
+    EXPECT_EQ((std::vector<wasm_exec_env_t>{ exec_env, exec_env }), running);
+}
+
+/* A cancel has no exception */
+TEST_F(StopThreadsTest, TheHostAllocatesNothingWithACancelledExecEnv)
+{
+    wasm_cluster_cancel_thread(exec_env);
+    EXPECT_EQ(0u, wasm_runtime_module_malloc(inst, 8, nullptr));
+    EXPECT_EQ("", loaded->exception());
+}
+
 /* The code of an instance ends also while it calls another one */
 TEST_F(StopThreadsTest, ATerminateFindsACallInAnotherInstance)
 {

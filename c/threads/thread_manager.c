@@ -1445,6 +1445,58 @@ wasm_cluster_is_ended_for_good(WASMExecEnv *exec_env)
     return has_any_flag(exec_env, WASM_SUSPEND_FLAG_FOR_GOOD_MASK);
 }
 
+/* Whether this thread is in a call of the exec_env. A call of another one sets
+   the handle, with the lock, before its first frame. */
+static bool
+runs_here(WASMExecEnv *exec_env)
+{
+    os_mutex_lock(&exec_env->wait_lock);
+    bool runs = exec_env->handle == os_self_thread()
+                && wasm_exec_env_get_cur_frame(exec_env);
+    os_mutex_unlock(&exec_env->wait_lock);
+
+    return runs;
+}
+
+bool
+wasm_clusters_find_exec_env_to_call(WASMModuleInstanceCommon *module_inst,
+                                    WASMExecEnv **p_exec_env)
+{
+    WASMModuleInstance *wasm_inst = (WASMModuleInstance *)module_inst;
+    WASMCluster *cluster;
+    WASMExecEnv *exec_env;
+    bool any_ended = false, any_stopped = false, any_goes_on = false;
+
+    *p_exec_env = NULL;
+    os_mutex_lock(&cluster_list_lock);
+    for (cluster = bh_list_first_elem(cluster_list); cluster && !*p_exec_env;
+         cluster = bh_list_elem_next(cluster)) {
+        os_mutex_lock(&cluster->lock);
+        for (exec_env = bh_list_first_elem(&cluster->exec_env_list); exec_env;
+             exec_env = bh_list_elem_next(exec_env)) {
+            if (exec_env->module_inst != module_inst)
+                continue;
+            if (runs_here(exec_env)) {
+                *p_exec_env = exec_env;
+                break;
+            }
+            if (!wasm_cluster_is_ended_for_good(exec_env))
+                any_goes_on = true;
+            else
+                any_ended = true;
+            any_stopped |= has_any_flag(exec_env, WASM_SUSPEND_FLAG_STOP);
+        }
+        os_mutex_unlock(&cluster->lock);
+    }
+    os_mutex_unlock(&cluster_list_lock);
+
+    if (*p_exec_env || any_goes_on || !any_ended)
+        return true;
+    if (any_stopped && !wasm_copy_exception(wasm_inst, NULL))
+        wasm_set_exception_local(wasm_inst, WASM_STOP_EXCEPTION);
+    return false;
+}
+
 void
 exception_lock(WASMModuleInstance *module_inst)
 {

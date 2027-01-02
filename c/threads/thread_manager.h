@@ -147,6 +147,15 @@ wasm_cluster_del_exec_env(WASMCluster *cluster, WASMExecEnv *exec_env);
 WASMExecEnv *
 wasm_clusters_search_exec_env(WASMModuleInstanceCommon *module_inst);
 
+/* Finds the exec_env for a call that the host makes in the instance with none:
+   the one that this thread runs in it, or NULL, and then the call needs a new
+   one. Another thread may run the others. Gives false, with the exception of a
+   stop if there was one, if all the exec_envs of the instance ended for good.
+ */
+bool
+wasm_clusters_find_exec_env_to_call(WASMModuleInstanceCommon *module_inst,
+                                    WASMExecEnv **p_exec_env);
+
 /* Gives the exception, or none, to the instances of the cluster of an exec_env
    that runs in this one, and ends their code. Gives false, and does nothing, if
    there is no such exec_env. */

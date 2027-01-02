@@ -85,6 +85,7 @@ foreach(_suite
     stop
     stop/legacy
     stop/threads
+    stop/threads-software-checks
     table/general-32
     table/general-64
     thread/pthread
