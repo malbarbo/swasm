@@ -242,6 +242,9 @@ wasm_engine_new_with_args(mem_alloc_type_t type, const MemAllocOption *opts);
 
 // Store
 
+// Only one thread at a time may use a store and what is made in it, such as
+// its instances and functions.
+
 WASM_DECLARE_OWN(store)
 
 WASM_API_EXTERN own wasm_store_t* wasm_store_new(wasm_engine_t*);
