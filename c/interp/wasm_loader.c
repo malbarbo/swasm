@@ -11946,12 +11946,12 @@ emit_restart(WASMLoaderContext *loader_ctx, const WASMFunction *func,
                                    error))
             return false;
         emit_param_copy(loader_ctx, cell, spare, cell_nums[cell]);
-        for (dst = cell; (src = sources[dst]) != cell; dst = src) {
-            emit_param_copy(loader_ctx, src, dst, cell_nums[dst]);
+        for (dst = cell; sources[dst] != dst; dst = src) {
+            src = sources[dst];
+            emit_param_copy(loader_ctx, src == cell ? spare : src, dst,
+                            cell_nums[dst]);
             sources[dst] = dst;
         }
-        emit_param_copy(loader_ctx, spare, dst, cell_nums[dst]);
-        sources[dst] = dst;
     }
 
     emit_label(EXT_OP_RESTART);
@@ -15246,7 +15246,7 @@ re_scan:
             {
                 WASMFuncType *func_type;
                 int32 idx;
-#if HAS_RESTART != 0
+#if WASM_ENABLE_FAST_INTERP != 0
                 bool restarts = false;
 #endif
 #if WASM_ENABLE_GC != 0
@@ -15295,8 +15295,8 @@ re_scan:
                     restarts =
                         opcode == WASM_OP_RETURN_CALL
                         && can_restart(loader_ctx, module, func, func_idx);
-                    if (!restarts)
 #endif
+                    if (!restarts)
                         emit_callee(loader_ctx, module, opcode, func_idx,
                                     func_type);
 #endif
@@ -15318,9 +15318,7 @@ re_scan:
                         }
 #endif
 #if WASM_ENABLE_FAST_INTERP != 0
-#if HAS_RESTART != 0
                         if (!restarts)
-#endif
                             POP_OFFSET_TYPE(func_type->types[idx]);
 #endif
                         POP_TYPE(func_type->types[idx]);
