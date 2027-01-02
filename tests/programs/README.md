@@ -43,7 +43,7 @@ compares what each program prints and its exit code with a reference:
   tests leave in `target/e2e`;
 - spython: `compiler/tests/probes`, with wasmtime as the reference (its stderr
   is compared too, and a trap by its message);
-- sgleam: `cli/tests/inputs` and `cli/tests/images` of the branch `wasm-gleam`,
+- sgleam: `cli/tests/inputs` and `cli/tests/images` of the branch `main`,
   with the snapshots that sgleam keeps of them as the reference. sgleam runs
   its programs on a swasm of its own, so the build stops if it does not print
   the snapshot. `sgleam_keep_wasm.patch`, applied to a copy of the branch,

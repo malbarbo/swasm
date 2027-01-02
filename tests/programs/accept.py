@@ -25,7 +25,7 @@ SPYTHON_PROBES = pathlib.Path(
     os.environ.get("SPYTHON_PROBES", PROJECTS / "spython/compiler/tests/probes")
 )
 SGLEAM_REPO = pathlib.Path(os.environ.get("SGLEAM_REPO", PROJECTS / "sgleam"))
-SGLEAM_BRANCH = os.environ.get("SGLEAM_BRANCH", "wasm-gleam")
+SGLEAM_BRANCH = os.environ.get("SGLEAM_BRANCH", "main")
 
 WASMTIME = ["wasmtime", "run", "-C", "collector=drc", "-O", "opt-level=0", "-W"]
 WASMTIME += ["gc,function-references,tail-call,exceptions,max-wasm-stack=8388608"]
@@ -154,15 +154,20 @@ def read_snapshot(path):
     return path.read_bytes().decode("latin-1").split("\n---\n", 1)[1]
 
 
-def is_snapshot(snapshot, expected, stdout, stderr):
-    """If sgleam printed the snapshot, which has no line ends at its end."""
+def is_snapshot(snapshot, expected, status, stdout, stderr):
+    """If sgleam did what the snapshot says, which has no line ends at its end."""
+    expected = expected.rstrip("\n")
     if snapshot == "run_images":
-        return expected.rstrip("\n") == stdout.rstrip("\n")
+        return status == 0 and expected == stdout.rstrip("\n")
+    start = f"STDOUT\n{stdout}"
+    end = f"STDERR\n{stderr}"
+    if status != 0:
+        end += f"EXIT CODE\n{status}\n"
+    end = end.rstrip("\n")
     if snapshot == "run_tests":
         # the coverage comes after what the program prints
-        return expected.startswith(f"STDOUT\n{stdout}")
-    both = f"STDOUT\n{stdout}STDERR\n{stderr}"
-    return expected.rstrip("\n") == both.rstrip("\n")
+        return expected.startswith(start) and expected[len(start) :].endswith(end)
+    return expected == start + end
 
 
 def build_sgleam(out, pool):
@@ -207,7 +212,7 @@ def build_sgleam(out, pool):
         if not wasm.exists():
             return None
         path = tests / f"snapshots/integration__{snapshot}@{source.name}.snap"
-        if not is_snapshot(snapshot, read_snapshot(path), stdout, stderr):
+        if not is_snapshot(snapshot, read_snapshot(path), status, stdout, stderr):
             sys.exit(f"sgleam: {name} does not print its snapshot")
         # sgleam's stderr has the warnings of the compiler
         result = case(name, wasm.name, [], status, stdout)
