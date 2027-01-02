@@ -6,6 +6,7 @@ mod host;
 mod limits;
 mod link;
 mod names;
+mod offsets;
 mod overflow;
 mod program;
 mod stop;

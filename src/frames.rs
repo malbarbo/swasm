@@ -5,10 +5,12 @@ use std::collections::{HashMap, HashSet};
 use crate::error::Frame;
 use crate::ffi::Module;
 
-/// A call that was running, by the module and the index of its function.
+/// A call that was running, by the module and the index of its function, with the
+/// offset of the call that it was making.
 pub(crate) struct Call {
     pub module: *mut Module,
     pub func: u32,
+    pub offset: Option<usize>,
 }
 
 /// The frames of `calls`. `section` gives the contents of the name section of a
@@ -31,6 +33,7 @@ pub(crate) fn frames<'a>(calls: &[Call], section: impl Fn(*mut Module) -> &'a [u
                 module: names.module.clone(),
                 func: names.funcs.get(&call.func).cloned(),
                 index: call.func,
+                offset: call.offset,
             }
         })
         .collect()

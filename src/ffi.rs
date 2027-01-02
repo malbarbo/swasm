@@ -134,6 +134,9 @@ pub(crate) struct FunctionValue {
 pub(crate) type LinkImport =
     unsafe extern "C" fn(*const ImportRequest, *mut ImportValue, *mut c_void) -> bool;
 
+/// `WASM_NO_OFFSET`.
+pub(crate) const NO_OFFSET: u32 = u32::MAX;
+
 /// `wasm_frame_t`.
 #[repr(C)]
 #[derive(Clone, Copy, Default)]

@@ -314,6 +314,8 @@ pub(crate) extern "C" fn record_failed_call(env: *mut ExecEnv) {
                 .map(|frame| Call {
                     module: ffi::wasm_runtime_get_module(frame.instance),
                     func: frame.func_index,
+                    offset: (frame.module_offset != ffi::NO_OFFSET)
+                        .then_some(frame.module_offset as usize),
                 })
                 .collect();
         }

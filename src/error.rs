@@ -302,6 +302,10 @@ pub struct Frame {
     pub func: Option<String>,
     /// The index of the function in the module.
     pub index: u32,
+    /// Where the call that the function was making is in the bytes of the module,
+    /// from its opcode on. The innermost frame has none, also when what failed is a
+    /// call that had no stack, and neither does a function of the host.
+    pub offset: Option<usize>,
 }
 
 #[cfg(test)]
