@@ -406,9 +406,9 @@ wasm_cluster_add_exec_env(WASMCluster *cluster, WASMExecEnv *exec_env)
     return ret;
 }
 
+/* The caller must lock cluster->lock */
 static bool
-wasm_cluster_del_exec_env_internal(WASMCluster *cluster, WASMExecEnv *exec_env,
-                                   bool can_destroy_cluster)
+wasm_cluster_del_exec_env_internal(WASMCluster *cluster, WASMExecEnv *exec_env)
 {
     bool ret = true;
     bh_assert(exec_env->cluster == cluster);
@@ -417,24 +417,23 @@ wasm_cluster_del_exec_env_internal(WASMCluster *cluster, WASMExecEnv *exec_env,
         ret = false;
     os_cond_broadcast(&cluster->exec_env_left);
 
-    if (can_destroy_cluster) {
-        if (cluster->exec_env_list.len == 0) {
-            /* exec_env_list empty, destroy the cluster */
-            wasm_cluster_destroy(cluster);
-        }
-    }
-    else {
-        /* Don't destroy cluster as cluster->lock is being used */
-    }
-
     return ret;
 }
 
-/* The caller should lock cluster->lock for thread safety */
 bool
 wasm_cluster_del_exec_env(WASMCluster *cluster, WASMExecEnv *exec_env)
 {
-    return wasm_cluster_del_exec_env_internal(cluster, exec_env, true);
+    bool ret, is_empty;
+
+    os_mutex_lock(&cluster->lock);
+    ret = wasm_cluster_del_exec_env_internal(cluster, exec_env);
+    is_empty = cluster->exec_env_list.len == 0;
+    os_mutex_unlock(&cluster->lock);
+
+    /* It takes cluster_list_lock, which comes before the lock of a cluster */
+    if (is_empty)
+        wasm_cluster_destroy(cluster);
+    return ret;
 }
 
 /* Find an exec_env that runs in the instance, and lock its cluster and the list
@@ -612,7 +611,7 @@ wasm_cluster_destroy_spawned_exec_env(WASMExecEnv *exec_env)
     os_mutex_lock(&cluster->lock);
 
     /* Remove exec_env */
-    wasm_cluster_del_exec_env_internal(cluster, exec_env, false);
+    wasm_cluster_del_exec_env_internal(cluster, exec_env);
     /* Destroy exec_env */
     wasm_exec_env_destroy_internal(exec_env);
     /* Routine exit, destroy instance */
@@ -679,7 +678,7 @@ thread_manager_start_routine(void *arg)
 #endif
 
     /* Remove exec_env */
-    wasm_cluster_del_exec_env_internal(cluster, exec_env, false);
+    wasm_cluster_del_exec_env_internal(cluster, exec_env);
     /* Destroy exec_env */
     wasm_exec_env_destroy_internal(exec_env);
     /* Routine exit, destroy instance */
@@ -763,7 +762,7 @@ wasm_cluster_create_thread(WASMExecEnv *exec_env,
     return 0;
 
 fail3:
-    wasm_cluster_del_exec_env_internal(cluster, new_exec_env, false);
+    wasm_cluster_del_exec_env_internal(cluster, new_exec_env);
 fail2:
     wasm_exec_env_destroy_internal(new_exec_env);
 fail1:
@@ -940,7 +939,7 @@ wasm_cluster_exit_thread(WASMExecEnv *exec_env, void *retval)
     module_inst = exec_env->module_inst;
 
     /* Remove exec_env */
-    wasm_cluster_del_exec_env_internal(cluster, exec_env, false);
+    wasm_cluster_del_exec_env_internal(cluster, exec_env);
     /* Destroy exec_env */
     wasm_exec_env_destroy_internal(exec_env);
     /* Routine exit, destroy instance */

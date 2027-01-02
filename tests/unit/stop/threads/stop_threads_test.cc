@@ -573,6 +573,28 @@ TEST_F(StopThreadsTest, TheTrapOfAThreadGivesItsNumberToTheOthers)
     wasm_exec_env_destroy_internal(other);
 }
 
+/* wasm_clusters_stop reads the list of each cluster with its lock */
+TEST_F(StopThreadsTest, AnExecEnvLeavesItsClusterWithTheLock)
+{
+    WASMExecEnv *other = wasm_exec_env_create_internal(inst, STACK_SIZE);
+    ASSERT_NE(nullptr, other);
+    WASMCluster *cluster = wasm_exec_env_get_cluster(exec_env);
+    other->cluster = cluster;
+    ASSERT_EQ(BH_LIST_SUCCESS, bh_list_insert(&cluster->exec_env_list, other));
+
+    os_mutex_lock(&cluster->lock);
+    std::future<bool> leaves = std::async(std::launch::async, [&] {
+        return wasm_cluster_del_exec_env(cluster, other);
+    });
+    EXPECT_EQ(std::future_status::timeout,
+              leaves.wait_for(std::chrono::milliseconds(100)));
+    EXPECT_EQ(2u, cluster->exec_env_list.len);
+    os_mutex_unlock(&cluster->lock);
+    EXPECT_TRUE(leaves.get());
+    EXPECT_EQ(1u, cluster->exec_env_list.len);
+    wasm_exec_env_destroy_internal(other);
+}
+
 TEST_F(StopThreadsTest, ATerminateHasItsNumber)
 {
     wasm_runtime_terminate(inst);

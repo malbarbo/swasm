@@ -14,9 +14,6 @@ closes an item deletes its line; the commit that opens an item adds it.
   fast interpreter `wasm_frame_func_offset` is a place in `code_compiled`, and in the
   classic one it is after the call. `wasm_copy_callstack` gives none in the classic one
   (`plans/done/010-offset-of-a-call.md`, "Decisions").
-- **`wasm_exec_env_destroy` takes its `exec_env` out of the cluster without the lock**, and
-  `wasm_clusters_stop` may read the list meanwhile: a data race for TSan. It reads no freed
-  memory, as the end of the cluster waits for `cluster_list_lock`.
 - **The fuzzer has only the features of `c/crate.txt`**: the branch hints, the
   custom name section, SIMD, threads, memory64, multi-memory and stringref are not
   fuzzed.

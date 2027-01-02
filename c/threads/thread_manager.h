@@ -141,6 +141,8 @@ void
 wasm_cluster_wait_for_all_except_self(WASMCluster *cluster,
                                       WASMExecEnv *exec_env);
 
+/* Take the exec_env out of its cluster, and destroy the cluster if it was the
+   last one. The caller must not have the lock of the cluster. */
 bool
 wasm_cluster_del_exec_env(WASMCluster *cluster, WASMExecEnv *exec_env);
 
