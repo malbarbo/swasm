@@ -1,6 +1,6 @@
 # A tail call of a function to itself
 
-Status: in progress, from 4a0728c4
+Status: done, 2027-01-02, from 4a0728c4 to e7ae2076
 
 Reviewed, by a subagent, which checked each claim against the code at `33df20e3` and wrote a
 prototype of steps 1 and 2 in a worktree outside the repository, and smaller ones of options 1 and 5
@@ -179,8 +179,8 @@ all of them takes 218 ms.
 | `gleam.words` | 5,338 to 5,072 million | 0%, -1%, -1% |
 
 The six loads of Java and the five of Python have the same instructions, to 0.03%, and their cycles
-move by at most 1%, up and down, but for one of 2.5% in one of the builds. Measure again with the
-final code.
+move by at most 1%, up and down, but for one of 2.5% in one of the builds. The numbers of the final
+code are in "What landed".
 
 On the phone, the time of the process on the fastest core, the least of 7 runs that take turns, less
 an empty program:
@@ -195,3 +195,51 @@ The loop has the same code in both builds, so its 5% is what a build or the nois
 ## Decisions
 
 Open, for the user: none.
+
+## What landed
+
+The three steps. What differs from the design:
+
+- The two tests that were left to write are in `many-local-copies`, which has the tail calls now.
+  Each one was seen failing with a fault put in the loader that the other tests did not see.
+- `/simplify` joined the last copy of a cycle with the loop before it. `/code-review medium` found
+  nothing important.
+
+Measured again, on one performance core, the least of 9 runs less an empty program:
+
+| program | before | after | loop |
+| --- | --- | --- | --- |
+| 2,000 products of numbers of 1,000 digits, 7 parameters | 281 ms | 173 ms | 169 ms |
+| the same, million instructions | 9,199 | 4,286 | 4,178 |
+| 10 million turns of a function of 4 parameters | 154 ms | 119 ms | 115 ms |
+| the same, million instructions | 4,802 | 3,152 | 3,172 |
+
+`run.py measure --starts 16`, in the same three builds, before the change of `/simplify`, which is
+only in the loader:
+
+| load | instructions | cycles, in the three builds |
+| --- | --- | --- |
+| `gleam.num` | 5,653 to 2,425 million | -32%, -32%, -32% |
+| `gleam.queens` | 1,784 to 1,593 million | -5%, -5%, -6% |
+| `gleam.sort` | 4,590 to 4,373 million | -3%, -1%, 0% |
+| `gleam.parse` | 14,817 to 14,440 million | -2%, -1%, 0% |
+| `gleam.words` | 5,344 to 5,070 million | -2%, -1%, 0% |
+
+The loads of Java and Python have the same instructions, to 0.1%, and their cycles move by at most
+1.4%, up and down.
+
+On the phone, the time of the process on the fastest core, the least of 9 runs less an empty
+program. The three cases pass there, the one with a wrong value fails, and the same four of the 144
+tests of the crate fail, for what the phone does not have:
+
+| program | before | after | loop, before and after |
+| --- | --- | --- | --- |
+| 2,000 products, 7 parameters | 1,100 ms | 944 ms | 838 and 888 ms |
+| 10 million turns, 4 parameters | 542 ms | 415 ms | 418 and 418 ms |
+
+`check.py --slow`, `--coverage` (96.3% of `src/`, 82.2% of `c/`) and `--sanitize` pass, and
+`accept.py run` on its three interpreters, with the programs of sgleam from an older build. With
+`--test-gc 97` it passes in the fast interpreter, and in the classic one without the programs of
+jwonder. The fuzzers, Windows and macOS were not run.
+
+Left out: a faster tail call to another function, in `PENDING.md`.

@@ -49,7 +49,7 @@ closes an item deletes its line; the commit that opens an item adds it.
 - **A tail call to another function copies its arguments twice** in the fast interpreter,
   past the end of the frame and back. A small version that reads up to four to registers
   took 16% fewer cycles in two functions that call each other, and under 3% in the loads
-  of Gleam (`plans/011-tail-call-to-itself.md`, "Options", 5).
+  of Gleam (`plans/done/011-tail-call-to-itself.md`, "Options", 5).
 - **`call_ref` checks the suspend flags twice in the fast interpreter** when its
   callee is a wasm function: only an import needs the first check.
 - **`acc` exists only on x86-64 and AArch64**: `WASM_HAS_ACC` requires unaligned
