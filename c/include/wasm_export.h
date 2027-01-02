@@ -1120,8 +1120,9 @@ wasm_runtime_destroy_exec_env(wasm_exec_env_t exec_env);
  *
  * The module_offset of a frame is where the call that it waits for is in the
  * bytes of the module, from the opcode on. It is WASM_NO_OFFSET in the
- * innermost frame, which waits for no call, in the ones of native functions,
- * and in the classic interpreter. func_offset is always WASM_NO_OFFSET.
+ * innermost frame, which waits for no call, in the ones of native functions
+ * and of a module loaded from sections, and in the classic interpreter.
+ * func_offset is always WASM_NO_OFFSET.
  *
  * @param exec_env the execution environment that containes frames
  * @param buffer the buffer of size equal length * sizeof(wasm_frame_t) to copy

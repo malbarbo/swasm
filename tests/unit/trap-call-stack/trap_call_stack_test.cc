@@ -279,6 +279,27 @@ TEST_F(TrapCallStackTest, TheCopyHasTheOffsetsWithTheBytesFreed)
     wasm_runtime_unload(two_calls);
 }
 
+/* Sections that are apart have no offset in a module */
+TEST_F(TrapCallStackTest, TheCopyHasNoOffsetInALoadFromSections)
+{
+    TwoCalls calls;
+    WASMError error = {};
+    std::vector<wasm_section_t> sections(calls.sections.size());
+
+    for (size_t i = 0; i < sections.size(); i++) {
+        Bytes &contents = calls.sections[i].second;
+        sections[i].next = i + 1 < sections.size() ? &sections[i + 1] : nullptr;
+        sections[i].section_type = calls.sections[i].first;
+        sections[i].section_body = contents.data();
+        sections[i].section_body_size = (uint32_t)contents.size();
+    }
+    wasm_module_t two_calls =
+        wasm_runtime_load_from_sections(sections.data(), false, &error);
+    ASSERT_NE(two_calls, nullptr) << error.text;
+    check_copy_of_two_calls(two_calls, WASM_NO_OFFSET);
+    wasm_runtime_unload(two_calls);
+}
+
 /* A call whose arguments do not fit in the stack leaves nothing on it */
 TEST_F(TrapCallStackTest, ArgumentsThatDoNotFit)
 {

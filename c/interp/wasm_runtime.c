@@ -4745,8 +4745,9 @@ wasm_find_call_site(const WASMFunction *func, uint32 code_end)
 #endif
 
 #if WASM_ENABLE_COPY_CALL_STACK != 0
-/* Where the call that the frame waits for is in the bytes of its module. The
-   frame must not be the innermost one, whose ip may be an old one. */
+/* Where the call that the frame waits for is in the bytes of its module, if it
+   was not loaded from sections. The frame must not be the innermost one, whose
+   ip may be an old one. */
 static uint32
 get_call_offset(const WASMInterpFrame *frame, const WASMModule *module)
 {
@@ -4756,7 +4757,7 @@ get_call_offset(const WASMInterpFrame *frame, const WASMModule *module)
     const WASMCallSite *site;
     const uint8 *ip = wasm_interp_get_waiting_ip(frame);
 
-    if (func_inst->is_import_func)
+    if (func_inst->is_import_func || !module->load_addr)
         return WASM_NO_OFFSET;
     func = func_inst->u.func;
     site = wasm_find_call_site(func, (uint32)(ip - func->code_compiled));
