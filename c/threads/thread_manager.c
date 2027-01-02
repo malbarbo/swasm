@@ -1226,6 +1226,36 @@ spread_exception(WASMCluster *cluster, const WASMException *exception,
     traverse_list(&cluster->exec_env_list, set_exception_visitor, &data);
 }
 
+#if WASM_ENABLE_DUMP_CALL_STACK != 0
+/* Save the stack frames of the crashed thread into the cluster. exec_env may be
+   the one of another thread, which goes on and changes its frames: that one
+   writes them when it ends. Assumes cluster->lock is locked. */
+static void
+keep_exception_frames(WASMCluster *cluster, WASMExecEnv *exec_env)
+{
+    WASMModuleInstance *module_inst =
+        (WASMModuleInstance *)get_module_inst(exec_env);
+
+    bh_vector_destroy(&cluster->exception_frames);
+    /* With a callback, nothing reads these frames */
+    if (module_inst->module_type != Wasm_Module_Bytecode
+        || wasm_interp_has_failed_call_callback())
+        return;
+
+    /* A call of another thread sets the handle before its first frame, and
+       waits for this lock to do it */
+    os_mutex_lock(&exec_env->wait_lock);
+    if (exec_env->handle == os_self_thread()
+        && wasm_interp_create_call_stack(exec_env)) {
+        exception_lock(module_inst);
+        wasm_frame_vec_clone_internal(module_inst->frames,
+                                      &cluster->exception_frames);
+        exception_unlock(module_inst);
+    }
+    os_mutex_unlock(&exec_env->wait_lock);
+}
+#endif
+
 void
 wasm_cluster_set_exception(WASMExecEnv *exec_env,
                            const WASMException *exception)
@@ -1235,22 +1265,8 @@ wasm_cluster_set_exception(WASMExecEnv *exec_env,
 
     os_mutex_lock(&cluster->lock);
 #if WASM_ENABLE_DUMP_CALL_STACK != 0
-    if (exception->id != WASM_EXCE_NONE) {
-        /* Save the stack frames of the crashed thread into the cluster */
-        WASMModuleInstance *module_inst =
-            (WASMModuleInstance *)get_module_inst(exec_env);
-
-        /* With a callback, nothing reads these frames. This may be another
-           thread than the one of exec_env, whose frames change meanwhile. */
-        if (module_inst->module_type == Wasm_Module_Bytecode
-            && !wasm_interp_has_failed_call_callback()
-            && wasm_interp_create_call_stack(exec_env)) {
-            exception_lock(module_inst);
-            wasm_frame_vec_clone_internal(module_inst->frames,
-                                          &cluster->exception_frames);
-            exception_unlock(module_inst);
-        }
-    }
+    if (exception->id != WASM_EXCE_NONE)
+        keep_exception_frames(cluster, exec_env);
 #endif
     spread_exception(cluster, exception, WASM_SUSPEND_FLAG_TRAP);
     os_mutex_unlock(&cluster->lock);

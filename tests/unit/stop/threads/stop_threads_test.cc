@@ -586,6 +586,32 @@ TEST_F(StopThreadsTest, TheEndOfABlockedThreadLeavesTheOthers)
     }
 }
 
+/* The frames of a thread that runs change while another one reads them, so an
+   exception keeps only the ones of the thread that raises it */
+TEST_F(StopThreadsTest, AnExceptionKeepsNoFramesOfAnotherThread)
+{
+    WASMCluster *cluster = wasm_exec_env_get_cluster(exec_env);
+    std::promise<void> in_host, go_on;
+
+    on_host = [&](wasm_exec_env_t) {
+        wasm_runtime_set_exception(inst, "of its thread");
+        /* the function of the host, and the one that calls it */
+        EXPECT_EQ(2u, cluster->exception_frames.num_elems);
+        in_host.set_value();
+        go_on.get_future().wait();
+    };
+    std::thread thread([this] {
+        ASSERT_TRUE(wasm_runtime_init_thread_env());
+        EXPECT_EQ("Exception: of another thread", call(exec_env, "after_host"));
+        wasm_runtime_destroy_thread_env();
+    });
+    in_host.get_future().wait();
+    wasm_runtime_set_exception(inst, "of another thread");
+    EXPECT_EQ(0u, cluster->exception_frames.num_elems);
+    go_on.set_value();
+    thread.join();
+}
+
 /* Threads of the cluster of an instance, which end when they are told to */
 class ClusterThreadsTest : public FailingAllocTest
 {
