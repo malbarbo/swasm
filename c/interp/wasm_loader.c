@@ -11855,6 +11855,50 @@ drop_frame_offset(WASMLoaderContext *ctx, uint32 cell_num)
     give_back_cells(ctx);
 }
 
+/* Emit, after the label of a call or return_call, what the function it calls
+   takes in the code before the arguments */
+static void
+emit_callee(WASMLoaderContext *loader_ctx, WASMModule *module, uint8 opcode,
+            uint32 func_idx, const WASMFuncType *func_type)
+{
+#if WASM_HAS_WIDE_OPCODES != 0
+    uint32 operand_count =
+        (uint32)func_type->param_count + func_type->result_count;
+    bool is_wasm_callee = func_idx >= module->import_function_count
+                          && operand_count <= UINT16_MAX;
+
+    if (is_wasm_callee) {
+        replace_label(loader_ctx, get_code_offset(loader_ctx),
+                      opcode == WASM_OP_CALL ? EXT_OP_CALL_WASM
+                                             : EXT_OP_RETURN_CALL_WASM);
+#if ALIGN_CODE_ADDRESSES != 0
+        add_code_start_cost(loader_ctx->call_costs, get_code_offset(loader_ctx),
+                            1);
+#endif
+        wasm_loader_emit_ptr(
+            loader_ctx,
+            module->functions[func_idx - module->import_function_count]);
+    }
+#else
+    (void)opcode;
+    (void)func_type;
+#endif
+#if WASM_ENABLE_LAZY_TRANSLATION != 0
+    /* outside of any block, the call runs if the function does, but for a
+       return, a trap or an endless loop */
+    if (module->start_callees && loader_ctx->csp_num == 1
+        && !loader_ctx->frame_csp[-1].is_stack_polymorphic)
+        add_start_callee(module, func_idx);
+#else
+    (void)module;
+#endif
+    emit_uint32(loader_ctx, func_idx);
+#if WASM_HAS_WIDE_OPCODES != 0
+    if (is_wasm_callee)
+        wasm_loader_emit_int16(loader_ctx, (int16)operand_count);
+#endif
+}
+
 static WASM_NOINLINE bool
 push_frame_ref_and_offset(WASMLoaderContext *ctx, uint8 type, bool disable_emit,
                           int16 operand_offset, WASMError *error)
@@ -15089,10 +15133,6 @@ re_scan:
             {
                 WASMFuncType *func_type;
                 int32 idx;
-#if WASM_ENABLE_FAST_INTERP != 0 && WASM_HAS_WIDE_OPCODES != 0
-                uint32 call_operand_count;
-                bool is_wasm_callee;
-#endif
 #if WASM_ENABLE_GC != 0
                 WASMRefType *ref_type;
                 int32 j;
@@ -15135,40 +15175,8 @@ re_scan:
                                 ->func_type;
 
 #if WASM_ENABLE_FAST_INTERP != 0
-#if WASM_HAS_WIDE_OPCODES != 0
-                    call_operand_count = (uint32)func_type->param_count
-                                         + func_type->result_count;
-                    is_wasm_callee = func_idx >= module->import_function_count
-                                     && call_operand_count <= UINT16_MAX;
-                    if (is_wasm_callee) {
-                        replace_label(loader_ctx, get_code_offset(loader_ctx),
-                                      opcode == WASM_OP_CALL
-                                          ? EXT_OP_CALL_WASM
-                                          : EXT_OP_RETURN_CALL_WASM);
-#if ALIGN_CODE_ADDRESSES != 0
-                        add_code_start_cost(loader_ctx->call_costs,
-                                            get_code_offset(loader_ctx), 1);
-#endif
-                        wasm_loader_emit_ptr(
-                            loader_ctx,
-                            module->functions[func_idx
-                                              - module->import_function_count]);
-                    }
-#endif
-#if WASM_ENABLE_LAZY_TRANSLATION != 0
-                    /* outside of any block, the call runs if the function
-                       does, but for a return, a trap or an endless loop */
-                    if (module->start_callees && loader_ctx->csp_num == 1
-                        && !loader_ctx->frame_csp[-1].is_stack_polymorphic)
-                        add_start_callee(module, func_idx);
-#endif
-                    /* we need to emit func_idx before arguments */
-                    emit_uint32(loader_ctx, func_idx);
-#if WASM_HAS_WIDE_OPCODES != 0
-                    if (is_wasm_callee)
-                        wasm_loader_emit_int16(loader_ctx,
-                                               (int16)call_operand_count);
-#endif
+                    emit_callee(loader_ctx, module, opcode, func_idx,
+                                func_type);
 #endif
                 }
 
