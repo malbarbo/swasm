@@ -3,7 +3,7 @@
 use swasm::{Frame, HostFunction, Options, Session, Trap, TrapKind};
 use wasmparser::{Operator, Parser, Payload};
 
-use crate::{call_run, instantiate, link, run, session, trap, with};
+use crate::{call_run, exports, link, run, session, trap, with};
 
 /// The offsets of the calls that are no tail call in the function `index` of `wat`,
 /// counted without the imports.
@@ -32,8 +32,10 @@ fn calls_of(wat: &str, index: usize) -> Vec<usize> {
 }
 
 fn names_and_offsets(frames: &[Frame]) -> Vec<(&str, Option<usize>)> {
-    let name = |frame: &Frame| frame.func.as_deref().unwrap().to_string().leak() as &str;
-    frames.iter().map(|f| (name(f), f.offset)).collect()
+    frames
+        .iter()
+        .map(|f| (f.func.as_deref().unwrap(), f.offset))
+        .collect()
 }
 
 /// Traps in each call that `code` makes, which are in the order of the text, and
@@ -56,20 +58,20 @@ fn check_each_call(code: &str) {
             (func $f (export "run") (local $x i32) (local $y i64) (local $z i32) {code}))"#
         )
     };
-    let count = calls_of(&wat(0), 4).len();
-    assert!(count > 0);
-    for left in 0..count {
-        let wat = wat(left);
-        let trap = trap(run(&mut session(), &wat));
+    let calls = calls_of(&wat(0), 4);
+    // `left` takes one byte of the module, so it does not move the calls
+    assert!((1..64).contains(&calls.len()));
+    for (left, call) in calls.iter().enumerate() {
+        let trap = trap(run(&mut session(), &wat(left)));
         assert_eq!(trap.kind, TrapKind::Unreachable);
         let [count, callee, f] = &trap.frames[..] else {
             panic!("{:?}", trap.frames);
         };
         assert_eq!(count.offset, None);
         assert!(callee.offset.is_some());
-        assert_eq!(f.offset, Some(calls_of(&wat, 4)[left]), "call {left}");
+        assert_eq!(f.offset, Some(*call), "call {left}");
     }
-    assert_eq!(run(&mut session(), &wat(count)), Ok(()));
+    assert_eq!(run(&mut session(), &wat(calls.len())), Ok(()));
 }
 
 /// The code of a call of each kind to `$none`, `$one` and `$two`.
@@ -138,21 +140,23 @@ fn a_call_in_code_that_is_made_again_has_its_offset() {
 
 #[test]
 fn the_innermost_frame_has_no_offset() {
-    for (code, calls) in [
-        ("(func $f (export \"run\") (call $f))", 1),
-        (
-            "(func $f (param i32) (call $f (local.get 0)))
-            (func (export \"run\") (call $f (i32.const 1)))",
-            1,
-        ),
+    for code in [
+        "(func $f (export \"run\") (call $f))",
+        "(func $f (param i32) (call $f (local.get 0)))
+        (func (export \"run\") (call $f (i32.const 1)))",
     ] {
         let wat = format!("(module {code})");
         let trap = trap(run(&mut session(), &wat));
         assert_eq!(trap.kind, TrapKind::StackOverflow);
-        assert_eq!(calls_of(&wat, 0).len(), calls);
         assert_eq!(trap.frames[0].offset, None);
-        let call = Some(calls_of(&wat, 0)[0]);
-        assert!(trap.frames[1..].iter().all(|frame| frame.offset == call));
+        let [call] = calls_of(&wat, 0)[..] else {
+            panic!("not one call in {wat}");
+        };
+        assert!(
+            trap.frames[1..]
+                .iter()
+                .all(|frame| frame.offset == Some(call))
+        );
     }
     let wat = r#"(module (func $g) (func (export "run") (call $g) unreachable))"#;
     let trap = trap(run(&mut session(), wat));
@@ -179,8 +183,7 @@ fn a_call_of_another_instance_has_its_offset() {
     let outer = r#"(module (import "repl" "inner" (func $inner))
         (func $pad) (func $run (export "run") (call $pad) (call $pad) (call $inner)))"#;
     let mut session = session();
-    let instance = instantiate(&mut session, inner).unwrap();
-    let export = session.export(instance, "inner").unwrap();
+    let [export] = exports(&mut session, inner, ["inner"]);
     let instance = link(&mut session, outer, &[&export]).unwrap();
     let trap = trap(call_run(&mut session, instance));
     assert_eq!(
@@ -215,8 +218,7 @@ fn an_overflow_inside_another_instance_has_all_the_offsets() {
         ..Options::default()
     };
     let mut session = Session::with_host(Vec::new(), options, vec![try_]).unwrap();
-    let instance = instantiate(&mut session, &inner).unwrap();
-    let export = session.export(instance, "inner").unwrap();
+    let [export] = exports(&mut session, &inner, ["inner"]);
     let instance = link(&mut session, outer, &[&export]).unwrap();
     assert_eq!(call_run(&mut session, instance), Ok(()));
     let [trap] = &session.state_mut()[..] else {
