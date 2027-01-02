@@ -2584,17 +2584,82 @@ restore_module_inst(WASMExecEnv *exec_env, WASMModuleInstance *module_inst,
 #endif
 }
 
+/* Calls a function of the module that allocates or frees, in exec_env, or in
+   the one that it finds or makes if it is NULL, and then second_func, if there
+   is one, with the result as its argument */
 static bool
-execute_malloc_function(WASMModuleInstance *module_inst, WASMExecEnv *exec_env,
-                        WASMFunctionInstance *malloc_func,
-                        WASMFunctionInstance *retain_func, uint64 size,
-                        uint64 *p_result)
+call_heap_function(WASMModuleInstance *module_inst, WASMExecEnv *exec_env,
+                   WASMFunctionInstance *func,
+                   WASMFunctionInstance *second_func, uint32 argc, uint32 *argv)
 {
 #ifdef OS_ENABLE_HW_BOUND_CHECK
     WASMExecEnv *exec_env_tls = wasm_runtime_get_exec_env_tls();
 #endif
     WASMExecEnv *exec_env_created = NULL;
     WASMModuleInstanceCommon *module_inst_old = NULL;
+    bool ret;
+
+    if (exec_env) {
+#ifdef OS_ENABLE_HW_BOUND_CHECK
+        if (exec_env_tls) {
+            bh_assert(exec_env_tls == exec_env);
+        }
+#endif
+        bh_assert(exec_env->module_inst
+                  == (WASMModuleInstanceCommon *)module_inst);
+    }
+    else {
+        /* Try using the existing exec_env */
+#ifdef OS_ENABLE_HW_BOUND_CHECK
+        exec_env = exec_env_tls;
+#endif
+#if WASM_ENABLE_THREAD_MGR != 0
+        if (!exec_env)
+            exec_env = wasm_clusters_search_exec_env(
+                (WASMModuleInstanceCommon *)module_inst);
+#endif
+        if (!exec_env) {
+            if (!(exec_env = exec_env_created = wasm_exec_env_create(
+                      (WASMModuleInstanceCommon *)module_inst,
+                      module_inst->default_wasm_stack_size))) {
+                wasm_set_exception(module_inst, WASM_EXCE_ALLOCATE_MEMORY);
+                return false;
+            }
+        }
+        else {
+#if WASM_ENABLE_THREAD_MGR != 0
+            if (is_ended_elsewhere(exec_env, module_inst))
+                return false;
+#endif
+            /* Temporarily replace exec_env's module inst with current
+               module inst to ensure that the exec_env's module inst
+               is the correct one. */
+            module_inst_old = exec_env->module_inst;
+            wasm_exec_env_set_module_inst(
+                exec_env, (WASMModuleInstanceCommon *)module_inst);
+        }
+    }
+
+    ret = wasm_call_function(exec_env, func, argc, argv);
+
+    if (second_func && ret)
+        ret = wasm_call_function(exec_env, second_func, 1, argv);
+
+    if (module_inst_old)
+        restore_module_inst(exec_env, module_inst, module_inst_old);
+
+    if (exec_env_created)
+        wasm_exec_env_destroy(exec_env_created);
+
+    return ret;
+}
+
+static bool
+execute_malloc_function(WASMModuleInstance *module_inst, WASMExecEnv *exec_env,
+                        WASMFunctionInstance *malloc_func,
+                        WASMFunctionInstance *retain_func, uint64 size,
+                        uint64 *p_result)
+{
     union {
         uint32 u32[3];
         uint64 u64;
@@ -2626,57 +2691,8 @@ execute_malloc_function(WASMModuleInstance *module_inst, WASMExecEnv *exec_env,
         argc++;
     }
 
-    if (exec_env) {
-#ifdef OS_ENABLE_HW_BOUND_CHECK
-        if (exec_env_tls) {
-            bh_assert(exec_env_tls == exec_env);
-        }
-#endif
-        bh_assert(exec_env->module_inst
-                  == (WASMModuleInstanceCommon *)module_inst);
-    }
-    else {
-        /* Try using the existing exec_env */
-#ifdef OS_ENABLE_HW_BOUND_CHECK
-        exec_env = exec_env_tls;
-#endif
-#if WASM_ENABLE_THREAD_MGR != 0
-        if (!exec_env)
-            exec_env = wasm_clusters_search_exec_env(
-                (WASMModuleInstanceCommon *)module_inst);
-#endif
-        if (!exec_env) {
-            if (!(exec_env = exec_env_created = wasm_exec_env_create(
-                      (WASMModuleInstanceCommon *)module_inst,
-                      module_inst->default_wasm_stack_size))) {
-                wasm_set_exception(module_inst, WASM_EXCE_ALLOCATE_MEMORY);
-                return false;
-            }
-        }
-        else {
-#if WASM_ENABLE_THREAD_MGR != 0
-            if (is_ended_elsewhere(exec_env, module_inst))
-                return false;
-#endif
-            /* Temporarily replace exec_env's module inst with current
-               module inst to ensure that the exec_env's module inst
-               is the correct one. */
-            module_inst_old = exec_env->module_inst;
-            wasm_exec_env_set_module_inst(
-                exec_env, (WASMModuleInstanceCommon *)module_inst);
-        }
-    }
-
-    ret = wasm_call_function(exec_env, malloc_func, argc, argv.u32);
-
-    if (retain_func && ret)
-        ret = wasm_call_function(exec_env, retain_func, 1, argv.u32);
-
-    if (module_inst_old)
-        restore_module_inst(exec_env, module_inst, module_inst_old);
-
-    if (exec_env_created)
-        wasm_exec_env_destroy(exec_env_created);
+    ret = call_heap_function(module_inst, exec_env, malloc_func, retain_func,
+                             argc, argv.u32);
 
     if (ret) {
 #if WASM_ENABLE_MEMORY64 != 0
@@ -2695,17 +2711,11 @@ static bool
 execute_free_function(WASMModuleInstance *module_inst, WASMExecEnv *exec_env,
                       WASMFunctionInstance *free_func, uint64 offset)
 {
-#ifdef OS_ENABLE_HW_BOUND_CHECK
-    WASMExecEnv *exec_env_tls = wasm_runtime_get_exec_env_tls();
-#endif
-    WASMExecEnv *exec_env_created = NULL;
-    WASMModuleInstanceCommon *module_inst_old = NULL;
     union {
         uint32 u32[2];
         uint64 u64;
     } argv;
     uint32 argc;
-    bool ret;
 
 #if WASM_ENABLE_MEMORY64 != 0
     if (wasm_get_default_memory(module_inst)->is_memory64) {
@@ -2719,56 +2729,8 @@ execute_free_function(WASMModuleInstance *module_inst, WASMExecEnv *exec_env,
         argc = 1;
     }
 
-    if (exec_env) {
-#ifdef OS_ENABLE_HW_BOUND_CHECK
-        if (exec_env_tls) {
-            bh_assert(exec_env_tls == exec_env);
-        }
-#endif
-        bh_assert(exec_env->module_inst
-                  == (WASMModuleInstanceCommon *)module_inst);
-    }
-    else {
-        /* Try using the existing exec_env */
-#ifdef OS_ENABLE_HW_BOUND_CHECK
-        exec_env = exec_env_tls;
-#endif
-#if WASM_ENABLE_THREAD_MGR != 0
-        if (!exec_env)
-            exec_env = wasm_clusters_search_exec_env(
-                (WASMModuleInstanceCommon *)module_inst);
-#endif
-        if (!exec_env) {
-            if (!(exec_env = exec_env_created = wasm_exec_env_create(
-                      (WASMModuleInstanceCommon *)module_inst,
-                      module_inst->default_wasm_stack_size))) {
-                wasm_set_exception(module_inst, WASM_EXCE_ALLOCATE_MEMORY);
-                return false;
-            }
-        }
-        else {
-#if WASM_ENABLE_THREAD_MGR != 0
-            if (is_ended_elsewhere(exec_env, module_inst))
-                return false;
-#endif
-            /* Temporarily replace exec_env's module inst with current
-               module inst to ensure that the exec_env's module inst
-               is the correct one. */
-            module_inst_old = exec_env->module_inst;
-            wasm_exec_env_set_module_inst(
-                exec_env, (WASMModuleInstanceCommon *)module_inst);
-        }
-    }
-
-    ret = wasm_call_function(exec_env, free_func, argc, argv.u32);
-
-    if (module_inst_old)
-        restore_module_inst(exec_env, module_inst, module_inst_old);
-
-    if (exec_env_created)
-        wasm_exec_env_destroy(exec_env_created);
-
-    return ret;
+    return call_heap_function(module_inst, exec_env, free_func, NULL, argc,
+                              argv.u32);
 }
 
 /* An import nothing could be linked to.  Every assert_unlinkable in the suite
