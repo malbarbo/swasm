@@ -901,6 +901,10 @@ struct WASMFunction {
     uint32 max_stack_cell_num;
     uint32 max_block_num;
     uint32 code_size;
+#if WASM_HAS_CALL_SITES != 0
+    /* of call_sites; here it takes no more memory */
+    uint32 call_site_count;
+#endif
     uint8 *code;
 #if WASM_HAS_BLOCK_ENDS != 0
     /* the blocks of BLOCK_END_MIN_SIZE bytes or more, in the order they
@@ -921,7 +925,6 @@ struct WASMFunction {
 #if WASM_HAS_CALL_SITES != 0
     /* sorted by code_end */
     WASMCallSite *call_sites;
-    uint32 call_site_count;
 #endif
 #if WASM_ENABLE_FAST_INTERP != 0
     /* With lazy translation, code_compiled stays NULL until the function's
