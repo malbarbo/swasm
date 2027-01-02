@@ -1,6 +1,6 @@
 # The offset of each call in a trap
 
-Status: in progress, from 9790c929
+Status: done, 2027-01-01, from 9790c929 to 698525c3
 
 Reviewed, by a subagent, which checked each claim against the code at `fa5d657d` and wrote a
 prototype of steps 1 and 2 in a worktree outside the repository, and of steps 3 and 4 in copies of
@@ -211,3 +211,27 @@ Taken by the user:
   cost" says, and give a `Trap` with two forms.
 - **`offset` is the one in the module, not in the function**, as wasmtime and the browsers give it
   and srepl has it.
+
+## What landed
+
+The four steps. Step 3 is srepl `e02a9b3` to `70f5bcb`, and step 4 is sgleam `063b6c931` and
+`072d1dc38`. What differs from the design:
+
+- `/code-review medium` found three defects of step 1, corrected with it: a build with the copy of
+  the stack and no dump did not compile, a module loaded from sections got a part of an address as
+  the offset, and the assertion of each call read the bytes of the module, which the host may have
+  freed. The loader checks the opcode now, and the call only that it has an entry.
+- `call_site_count` is in a hole of `WASMFunction`, so a function takes 8 bytes more, and not 16.
+- In srepl, `Error::Limit` ends in `Why::Full`, whose text is now "the runtime can not take the
+  module", as the next one can still run.
+- sgleam does not look for a period in the functions. A recursion that chooses its calls by its data
+  has none, and the last two calls, when equal, hid the others. It shows each function that is
+  between two calls of one function, in the outermost recursion. A function with no name shows once
+  for each line, as all the ones of a file have the same name. What it still gets wrong is in its
+  `PENDING.md`.
+
+`check.py --slow`, `--coverage` (96.3% of `src/`, 82.1% of `c/`) and `--sanitize` pass, and
+`accept.py run` on its three interpreters, on two of them also with `--test-gc 97`. The CI passed
+on its five systems. The fuzzers were not run.
+
+Left out: the C API and the classic interpreter, in `PENDING.md`.
