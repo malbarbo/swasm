@@ -21,7 +21,7 @@
  *     (drop (i32.load (local.get $addr)))
  *     unreachable))
  */
-static uint8_t three_traps_wasm[] = {
+static const Bytes three_traps_wasm = {
     0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 0x01, 0x07, 0x01,
     0x60, 0x02, 0x7f, 0x7f, 0x01, 0x7f, 0x03, 0x02, 0x01, 0x00, 0x05,
     0x03, 0x01, 0x00, 0x01, 0x07, 0x07, 0x01, 0x03, 0x72, 0x75, 0x6e,
@@ -33,8 +33,9 @@ class TrapCallStackTest : public testing::Test
 {
   protected:
     WasmRuntimeRAII<512 * 1024> runtime;
-    /* the loader changes the bytes it reads: load them once */
-    WasmModule module{ three_traps_wasm, sizeof(three_traps_wasm) };
+    /* the loader changes the bytes it reads: each test loads its own, once */
+    Bytes bytes = three_traps_wasm;
+    WasmModule module{ bytes.data(), (uint32_t)bytes.size() };
 
     /* Call run(early, addr), which must trap, and return the offset of the
        top frame in the dump of the call stack the trap left */

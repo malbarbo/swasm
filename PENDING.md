@@ -17,10 +17,6 @@ closes an item deletes its line; the commit that opens an item adds it.
 - **`wasm_exec_env_destroy` takes its `exec_env` out of the cluster without the lock**, and
   `wasm_clusters_stop` may read the list meanwhile: a data race for TSan. It reads no freed
   memory, as the end of the cluster waits for `cluster_list_lock`.
-- **`trap_call_stack_test` aborts in the classic interpreter if one process runs all its
-  tests**, in `TheCallbackGetsTheFailedCall`. In `ctest`, which gives each test a process,
-  they pass. Not looked into: maybe as the loader changes the bytes of
-  `three_traps_wasm`, which each test loads again.
 - **The fuzzer has only the features of `c/crate.txt`**: the branch hints, the
   custom name section, SIMD, threads, memory64, multi-memory and stringref are not
   fuzzed.
