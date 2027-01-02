@@ -854,8 +854,10 @@ typedef struct WASMBlockEnd {
 } WASMBlockEnd;
 #endif
 
-#if WASM_ENABLE_FAST_INTERP != 0 && WASM_ENABLE_COPY_CALL_STACK != 0
-/* Whether a frame that made a call can tell where the call is in the module */
+#if WASM_ENABLE_FAST_INTERP != 0 && WASM_ENABLE_COPY_CALL_STACK != 0 \
+    && WASM_ENABLE_DUMP_CALL_STACK != 0
+/* Whether a frame that made a call can tell where the call is in the module,
+   for the copy of the call stack, which does nothing without the dump */
 #define WASM_HAS_CALL_SITES 1
 #else
 #define WASM_HAS_CALL_SITES 0
